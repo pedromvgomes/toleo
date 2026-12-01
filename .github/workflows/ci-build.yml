@@ -1,0 +1,56 @@
+# ci-build — this file is yours.
+#
+# gt created it once and will never modify or delete it again. Put this
+# repository's build steps here; the orchestration around it stays gt's.
+#
+# It is called by ci-orchestration.yml and must keep `workflow_call`, or the
+# orchestrator loses the stage.
+name: ci-build
+
+on:
+  workflow_call:
+
+# A called workflow may only ever NARROW what its caller grants, never widen
+# it — so this block is a ceiling on the whole stage, not a floor. Two
+# consequences worth knowing before editing it:
+#
+#   * packages: read matches the orchestrator's baseline. Dropping it here
+#     breaks any step resolving a private @scope dependency, and the failure
+#     names the registry rather than this file.
+#   * A stage widened via pipeline.{ci,cd}.stage_permissions still has to
+#     declare the extra scope HERE too. Granting security-events: write in the
+#     spec and leaving this at contents: read means the SARIF upload silently
+#     stops publishing — the caller offered the scope and the leaf declined it.
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  build:
+    name: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The toolchain is the `go` directive of go.mod.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: go.mod and go.sum are tidy
+        run: |
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [[ -n "$unformatted" ]]; then
+            echo "::error::gofmt would change:"; echo "$unformatted"
+            exit 1
+          fi
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.14.0
+      - run: go vet ./...
+      - run: go build ./...

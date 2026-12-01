@@ -32,3 +32,12 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# Agentic toolkit generated config
+/.claude/
+/CLAUDE.md
+/.mcp.json
+/.codex/
+/AGENTS.md
+/.agents/
+/.agentic-toolkit.lock.yaml
