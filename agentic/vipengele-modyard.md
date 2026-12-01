@@ -78,6 +78,11 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   require against the tags that exist, lists the modules changed since their latest tag, and gives
   the order a release would tag them in. It exits non-zero (code `failed`) on a violation or an
   unresolved require; `--json` prints the envelope.
+- `internal/notes` is the pure release-notes and changelog text: `Generate` groups a module's
+  `commits.Message`s into a `Section` (Breaking, Features, Fixes, Other; a breaking commit appears
+  under Breaking only), `Section.String` renders it, and `Prepend` and `Extract` write and read a
+  version's `## ` section of a `CHANGELOG.md` (`Extract` returns `NotFoundError` as a value). It
+  reads no files and runs no git commands.
 - Releases are signed with the minisign key embedded from `internal/app/minisign.pub`.
 
 ## Coverage
