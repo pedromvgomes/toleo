@@ -323,7 +323,7 @@ func (p *parser) modules(n *yaml.Node, cfg *Config) {
 			s, ok := p.text(v, key+".tag_prefix")
 			prefixNode, prefixKnown = v, ok
 			if ok {
-				mod.TagPrefix = s
+				mod.TagPrefix = withTrailingSlash(s)
 			}
 		}
 		if prefixKnown {
@@ -363,6 +363,15 @@ func defaultTagPrefix(path string) string {
 		return ""
 	}
 	return path + "/"
+}
+
+// withTrailingSlash writes a tag prefix the way [Module.TagPrefix] holds it:
+// "libs/a" and "libs/a/" both name the prefix "libs/a/", and "" stays bare.
+func withTrailingSlash(prefix string) string {
+	if prefix == "" || strings.HasSuffix(prefix, "/") {
+		return prefix
+	}
+	return prefix + "/"
 }
 
 // crossChecks validates what refers to the module list: every bump_on entry

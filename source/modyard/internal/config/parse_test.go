@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
-
 )
 
 var update = flag.Bool("update", false, "rewrite the expected error listings in testdata/errors")
@@ -97,6 +96,20 @@ func TestParseRootModuleHasBareTags(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got.Modules, want) {
 		t.Errorf("modules mismatch : got %#v, want %#v", got.Modules, want)
+	}
+}
+
+func TestParseTagPrefixWithoutTrailingSlashGainsOne(t *testing.T) {
+	got, err := Parse(readFixture(t, "valid/tag_prefix_forms.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var prefixes []string
+	for _, m := range got.Modules {
+		prefixes = append(prefixes, m.TagPrefix)
+	}
+	if want := []string{"libs/a/", "libs/b/", ""}; !reflect.DeepEqual(prefixes, want) {
+		t.Errorf("tag prefixes = %q, want %q", prefixes, want)
 	}
 }
 
