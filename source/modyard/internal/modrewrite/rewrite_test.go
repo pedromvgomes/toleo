@@ -93,6 +93,16 @@ func TestRewriteLeavesModulesOutsideThePlan(t *testing.T) {
 	}
 }
 
+func TestRewriteDoesNotReadModulesOutsideThePlan(t *testing.T) {
+	fsys := files(map[string]string{"a/go.mod": modA, "c/go.mod": modC})
+	ws := load(t, fsys, "a", "c")
+	delete(fsys, "c/go.mod")
+	got, err := Rewrite(fsys, ws, map[string]string{"example.com/a": "v0.2.0"})
+	if err != nil || len(got) != 0 {
+		t.Fatalf("got %v, %v; want no changes", got, err)
+	}
+}
+
 func TestRewriteReplacesPseudoVersionKeepingIndirectMark(t *testing.T) {
 	fsys := files(map[string]string{"a/go.mod": modA, "p/go.mod": modPseud})
 	ws := load(t, fsys, "a", "p")

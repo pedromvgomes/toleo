@@ -44,7 +44,7 @@ type WritableFS interface {
 func Rewrite(fsys fs.FS, ws *workspace.Workspace, planned map[string]string) ([]Change, error) {
 	var changes []Change
 	for _, m := range ws.Modules {
-		if _, ok := planned[m.Path]; !ok || !requiresPlanned(m, planned) {
+		if _, ok := planned[m.Path]; !ok {
 			continue
 		}
 		file := path.Join(m.Dir, "go.mod")
@@ -69,15 +69,6 @@ func Rewrite(fsys fs.FS, ws *workspace.Workspace, planned map[string]string) ([]
 		}
 	}
 	return changes, nil
-}
-
-func requiresPlanned(m *workspace.Module, planned map[string]string) bool {
-	for _, r := range m.Requires {
-		if _, ok := planned[r.Path]; ok {
-			return true
-		}
-	}
-	return false
 }
 
 // Apply writes every change to fsys, each as a step of fx described as
