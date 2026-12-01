@@ -1,0 +1,254 @@
+package history
+
+import (
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/vipengele/modyard/internal/config"
+	"github.com/vipengele/modyard/internal/git"
+	"github.com/vipengele/modyard/internal/git/gittest"
+	"github.com/vipengele/modyard/internal/workspace"
+)
+
+func module(dir, prefix, bootstrap string) *workspace.Module {
+	return &workspace.Module{Dir: dir, Config: config.Module{Path: dir, TagPrefix: prefix, BootstrapSHA: bootstrap}}
+}
+
+func shas(commits []git.Commit) []string {
+	out := []string{}
+	for _, c := range commits {
+		out = append(out, c.SHA)
+	}
+	return out
+}
+
+// summary is a Module with each commit reduced to its SHA, so results compare at a glance.
+type summary struct {
+	Dir, TagPrefix, Version, Start string
+	Latest                         git.Tag
+	StartKind                      StartKind
+	Commits                        []string
+}
+
+func summarise(h History) []summary {
+	var out []summary
+	for _, m := range h.Modules {
+		out = append(out, summary{m.Dir, m.TagPrefix, m.Version, m.Start, m.Latest, m.StartKind, shas(m.Commits)})
+	}
+	return out
+}
+
+func TestCollectStartsEachModuleFromItsTagBootstrapOrGoMod(t *testing.T) {
+	r := gittest.NewRepo(t)
+	r.Write("go.mod", "module example.com/r\n")
+	r.Write("README.md", "one\n")
+	r.Write("services/c/go.mod", "module example.com/r/services/c\n")
+	c1 := r.Commit("chore: init", ".")
+	r.Write("libs/a/go.mod", "module example.com/r/libs/a\n")
+	c2 := r.Commit("feat(a): add a", "libs/a")
+	r.Tag("libs/a/v0.1.0")
+	r.Write("libs/a/x.go", "package a\n")
+	r.Write("libs/b/go.mod", "module example.com/r/libs/b\n")
+	c3 := r.Commit("feat: add b and x", "libs")
+	r.AnnotatedTag("libs/a/v1.0.0", "libs/a v1.0.0")
+	r.Write("libs/a/y.go", "package a\n")
+	c4 := r.Commit("fix(a): y", "libs/a")
+	r.Tag("libs/a/v1")
+	r.Tag("libs/a/vnext")
+	r.Write("README.md", "two\n")
+	r.Write("services/c/main.go", "package main\n")
+	c5 := r.Commit("docs: readme and c", ".")
+	r.Write("libs/b/z.go", "package b\n")
+	c6 := r.Commit("feat(b): z", "libs/b")
+
+	ws := workspace.Workspace{Modules: []*workspace.Module{
+		module("services/c", "services/c/", c4),
+		module("libs/b", "libs/b/", ""),
+		module("libs/a", "libs/a/", ""),
+		module(".", "", ""),
+	}}
+	h, err := Collect(r.Git(), ws, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.Head != "HEAD" {
+		t.Errorf("Head = %q, want HEAD", h.Head)
+	}
+	want := []summary{
+		{Dir: ".", StartKind: FromGoMod, Start: c1, Commits: []string{c6, c5, c4, c3, c2, c1}},
+		{Dir: "libs/a", TagPrefix: "libs/a/", Version: "v1.0.0", Latest: git.Tag{Name: "libs/a/v1.0.0", Commit: c3},
+			StartKind: FromTag, Start: c3, Commits: []string{c4}},
+		{Dir: "libs/b", TagPrefix: "libs/b/", StartKind: FromGoMod, Start: c3, Commits: []string{c6, c3}},
+		{Dir: "services/c", TagPrefix: "services/c/", StartKind: FromBootstrap, Start: c4, Commits: []string{c5}},
+	}
+	if got := summarise(h); !reflect.DeepEqual(got, want) {
+		t.Errorf("Collect =\n%+v\nwant\n%+v", got, want)
+	}
+
+	// Files lists everything a commit touched, in every module.
+	b := h.Modules[2]
+	if got, want := b.Commits[1].Files, []string{"libs/a/x.go", "libs/b/go.mod"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("libs/b commit %s Files = %v, want %v", c3, got, want)
+	}
+	if got := b.Commits[1].Subject; got != "feat: add b and x" {
+		t.Errorf("libs/b commit %s Subject = %q", c3, got)
+	}
+}
+
+func TestCollectIncludesABootstrapCommitThatTouchesTheModule(t *testing.T) {
+	f := gittest.NewFake()
+	f.AddCommit("chore: init", "", "go.mod")
+	c2 := f.AddCommit("refactor: move a", "", "a/go.mod", "a/a.go")
+	c3 := f.AddCommit("feat(a): more", "", "a/b.go")
+
+	h, err := Collect(f, workspace.Workspace{Modules: []*workspace.Module{module("a", "a/", c2)}}, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := shas(h.Modules[0].Commits), []string{c3, c2}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Commits = %v, want %v", got, want)
+	}
+}
+
+func TestCollectOfNoModulesIsEmpty(t *testing.T) {
+	h, err := Collect(gittest.NewFake(), workspace.Workspace{}, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h.Modules) != 0 {
+		t.Errorf("Modules = %v, want none", h.Modules)
+	}
+}
+
+func TestLatestOrdersBySemverAndSkipsNonCanonicalVersions(t *testing.T) {
+	tags := func(names ...string) []git.Tag {
+		var out []git.Tag
+		for _, n := range names {
+			out = append(out, git.Tag{Name: n, Commit: "sha-" + n})
+		}
+		return out
+	}
+	tests := []struct {
+		name    string
+		tags    []git.Tag
+		prefix  string
+		version string
+	}{
+		{"none", nil, "p/", ""},
+		{"numeric not lexical", tags("p/v1.9.0", "p/v1.10.0", "p/v1.2.0"), "p/", "v1.10.0"},
+		{"pre-release above its predecessor", tags("p/v1.0.0", "p/v1.1.0-rc.1"), "p/", "v1.1.0-rc.1"},
+		{"release above its pre-release", tags("p/v1.1.0", "p/v1.1.0-rc.2"), "p/", "v1.1.0"},
+		{"floating and partial skipped", tags("p/v1.0.0", "p/v2", "p/v1.5"), "p/", "v1.0.0"},
+		{"build metadata skipped", tags("p/v1.0.0", "p/v3.0.0+meta"), "p/", "v1.0.0"},
+		{"invalid only", tags("p/vnext", "p/v1.x.0"), "p/", ""},
+		{"bare prefix", tags("v0.2.0", "v0.10.0"), "", "v0.10.0"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tag, version := latest(tt.tags, tt.prefix)
+			if version != tt.version {
+				t.Errorf("version = %q, want %q", version, tt.version)
+			}
+			want := git.Tag{}
+			if tt.version != "" {
+				want = git.Tag{Name: tt.prefix + tt.version, Commit: "sha-" + tt.prefix + tt.version}
+			}
+			if tag != want {
+				t.Errorf("tag = %+v, want %+v", tag, want)
+			}
+		})
+	}
+}
+
+func TestStartKindString(t *testing.T) {
+	for k, want := range map[StartKind]string{
+		FromTag: "tag", FromBootstrap: "bootstrap_sha", FromGoMod: "go.mod", 0: "StartKind(0)",
+	} {
+		if got := k.String(); got != want {
+			t.Errorf("%d.String() = %q, want %q", int(k), got, want)
+		}
+	}
+}
+
+func TestCollectReportsAShallowCloneAsShallowError(t *testing.T) {
+	src := gittest.NewRepo(t)
+	src.Write("a/go.mod", "module example.com/r/a\n")
+	src.Commit("feat(a): add a", "a")
+	src.Write("a/a.go", "package a\n")
+	src.Commit("feat(a): more", "a")
+
+	clone := gittest.NewRepo(t)
+	clone.Run("fetch", "-q", "--depth=1", "file://"+src.Path(), "main")
+	clone.Run("reset", "-q", "--hard", "FETCH_HEAD")
+
+	_, err := Collect(clone.Git(), workspace.Workspace{Modules: []*workspace.Module{module("a", "a/", "")}}, "HEAD")
+	var shallow *git.ShallowError
+	if !errors.As(err, &shallow) {
+		t.Fatalf("Collect error = %v, want a *git.ShallowError", err)
+	}
+	if !strings.Contains(err.Error(), "fetch-depth: 0") || !strings.Contains(err.Error(), "module a") {
+		t.Errorf("Collect error = %q, want the module and the guidance", err)
+	}
+}
+
+func TestCollectReportsAMissingBootstrapInAShallowFakeAsShallowError(t *testing.T) {
+	f := gittest.NewFake()
+	f.AddCommit("feat(a): add a", "", "a/go.mod")
+	f.SetShallow(true)
+	missing := strings.Repeat("e", 40)
+
+	_, err := Collect(f, workspace.Workspace{Modules: []*workspace.Module{module("a", "a/", missing)}}, "HEAD")
+	var shallow *git.ShallowError
+	if !errors.As(err, &shallow) || shallow.Rev != missing {
+		t.Fatalf("Collect error = %v, want a *git.ShallowError for %s", err, missing)
+	}
+}
+
+// failingOwnLog fails the Log call that reads a start commit's own record, which is the
+// one whose since is empty.
+type failingOwnLog struct {
+	*gittest.Fake
+	err error
+}
+
+func (f failingOwnLog) Log(since, until string, paths []string) ([]git.Commit, error) {
+	if since == "" {
+		return nil, f.err
+	}
+	return f.Fake.Log(since, until, paths)
+}
+
+func TestCollectPropagatesGitFailures(t *testing.T) {
+	boom := errors.New("boom")
+	newFake := func() *gittest.Fake {
+		f := gittest.NewFake()
+		f.AddCommit("feat(a): add a", "", "a/go.mod")
+		return f
+	}
+	tests := []struct {
+		name string
+		git  func() git.Git
+	}{
+		{"tags", func() git.Git { f := newFake(); f.FailNext("Tags", boom); return f }},
+		{"first commit", func() git.Git { f := newFake(); f.FailNext("FirstCommitAdding", boom); return f }},
+		{"log", func() git.Git { f := newFake(); f.FailNext("Log", boom); return f }},
+		{"start commit log", func() git.Git { return failingOwnLog{newFake(), boom} }},
+	}
+	ws := workspace.Workspace{Modules: []*workspace.Module{module("a", "a/", "")}}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, err := Collect(tt.git(), ws, "HEAD")
+			if !errors.Is(err, boom) {
+				t.Fatalf("Collect error = %v, want boom", err)
+			}
+			if !strings.HasPrefix(err.Error(), "history of module a: ") {
+				t.Errorf("Collect error = %q, want it to name the module", err)
+			}
+			if h.Head != "" || h.Modules != nil {
+				t.Errorf("Collect history = %+v, want the zero History", h)
+			}
+		})
+	}
+}
