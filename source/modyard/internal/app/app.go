@@ -15,6 +15,8 @@ import (
 	"go.vipengele.org/cli/spec/paths"
 	"go.vipengele.org/update"
 	"go.vipengele.org/update/updatecmd"
+
+	"github.com/vipengele/modyard/internal/initcmd"
 )
 
 // PathsLayout is the directory layout of every directory modyard resolves, the
@@ -69,7 +71,7 @@ func Production() Deps {
 	return Deps{Build: buildinfo.Read()}
 }
 
-// New returns modyard's App, holding "version" and "update", with the
+// New returns modyard's App, holding "version", "update" and "init", with the
 // background update check around every command not annotated
 // [spec.SkipUpdateCheck]. A development build, whose version is not a release,
 // starts no background check, and "update" refuses it.
@@ -94,6 +96,7 @@ func newApp(d Deps, updateCfg update.Config) *cli.App {
 	for _, cmd := range updatecmd.Commands(updateCfg) {
 		a.Add(cmd)
 	}
+	a.Add(initcmd.Command())
 	return a
 }
 
