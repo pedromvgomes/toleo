@@ -97,18 +97,85 @@ func TestCollectStartsEachModuleFromItsTagBootstrapOrGoMod(t *testing.T) {
 	}
 }
 
-func TestCollectIncludesABootstrapCommitThatTouchesTheModule(t *testing.T) {
-	f := gittest.NewFake()
-	f.AddCommit("chore: init", "", "go.mod")
-	c2 := f.AddCommit("refactor: move a", "", "a/go.mod", "a/a.go")
-	c3 := f.AddCommit("feat(a): more", "", "a/b.go")
+func TestCollectIncludesABootstrapCommitOnlyWhenItTouchesTheModule(t *testing.T) {
+	r := gittest.NewRepo(t)
+	r.Write("go.mod", "module example.com/r\n")
+	c1 := r.Commit("chore: init", ".")
+	r.Write("a/go.mod", "module example.com/r/a\n")
+	r.Write("a/a.go", "package a\n")
+	c2 := r.Commit("refactor: move a", "a")
+	r.Write("README.md", "readme\n")
+	c3 := r.Commit("docs: readme", ".")
+	r.Write("a/b.go", "package a\n")
+	c4 := r.Commit("feat(a): more", "a")
 
-	h, err := Collect(f, workspace.Workspace{Modules: []*workspace.Module{module("a", "a/", c2)}}, "HEAD")
+	tests := []struct {
+		name, bootstrap string
+		want            []string
+	}{
+		{"start touches the module", c2, []string{c4, c2}},
+		{"start leaves the module alone", c3, []string{c4}},
+		{"root start leaves the module alone", c1, []string{c4, c2}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ws := workspace.Workspace{Modules: []*workspace.Module{module("a", "a/", tt.bootstrap)}}
+			h, err := Collect(r.Git(), ws, "HEAD")
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := h.Modules[0]
+			if m.StartKind != FromBootstrap || m.Start != tt.bootstrap {
+				t.Errorf("start = %v %s, want bootstrap_sha %s", m.StartKind, m.Start, tt.bootstrap)
+			}
+			if got := shas(m.Commits); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("Commits = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCollectIncludesARootStartCommitThatTouchesTheModule(t *testing.T) {
+	r := gittest.NewRepo(t)
+	r.Write("a/go.mod", "module example.com/r/a\n")
+	c1 := r.Commit("feat(a): add a", "a")
+	r.Write("a/a.go", "package a\n")
+	c2 := r.Commit("feat(a): more", "a")
+
+	for _, bootstrap := range []string{"", c1} {
+		ws := workspace.Workspace{Modules: []*workspace.Module{module("a", "a/", bootstrap)}}
+		h, err := Collect(r.Git(), ws, "HEAD")
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := h.Modules[0]
+		if m.Start != c1 {
+			t.Errorf("bootstrap %q: Start = %s, want the root commit %s", bootstrap, m.Start, c1)
+		}
+		if got, want := shas(m.Commits), []string{c2, c1}; !reflect.DeepEqual(got, want) {
+			t.Errorf("bootstrap %q: Commits = %v, want %v", bootstrap, got, want)
+		}
+		if got, want := m.Commits[1].Files, []string{"a/go.mod"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("bootstrap %q: root commit Files = %v, want %v", bootstrap, got, want)
+		}
+	}
+}
+
+func TestStartOnlyExcludesEveryAncestor(t *testing.T) {
+	r := gittest.NewRepo(t)
+	r.Write("a/go.mod", "module example.com/r/a\n")
+	r.Commit("feat(a): add a", "a")
+	r.Write("a/a.go", "package a\n")
+	c2 := r.Commit("feat(a): more", "a")
+	r.Write("a/b.go", "package a\n")
+	r.Commit("feat(a): b", "a")
+
+	got, err := r.Git().Log("", startOnly(c2), []string{"a"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := shas(h.Modules[0].Commits), []string{c3, c2}; !reflect.DeepEqual(got, want) {
-		t.Errorf("Commits = %v, want %v", got, want)
+	if want := []string{c2}; !reflect.DeepEqual(shas(got), want) {
+		t.Errorf("Log of %s = %v, want only %v", startOnly(c2), shas(got), want)
 	}
 }
 

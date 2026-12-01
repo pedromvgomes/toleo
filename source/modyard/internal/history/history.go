@@ -120,15 +120,21 @@ func collectModule(g git.Git, m *workspace.Module, head string) (Module, error) 
 		return Module{}, err
 	}
 	if hm.StartKind != FromTag {
-		own, err := g.Log("", hm.Start, paths)
+		own, err := g.Log("", startOnly(hm.Start), paths)
 		if err != nil {
 			return Module{}, err
 		}
-		if len(own) > 0 && own[0].SHA == hm.Start {
-			hm.Commits = append(hm.Commits, own[0])
-		}
+		hm.Commits = append(hm.Commits, own...)
 	}
 	return hm, nil
+}
+
+// startOnly is the revision range "<sha>^!": the start commit and none of its ancestors,
+// so reading the start commit's own record diffs that one commit instead of walking its
+// history back to the root. A root commit has no parents to exclude, so its range is the
+// root commit alone.
+func startOnly(sha string) string {
+	return sha + "^!"
 }
 
 // latest returns the tag with the highest version and that version. A tag counts only
