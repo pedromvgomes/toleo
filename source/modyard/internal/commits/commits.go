@@ -60,10 +60,9 @@ func Parse(subject, body string) Message {
 // the previous footer's value.
 func parseFooters(body string) []Footer {
 	body = strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n"))
-	para := body
-	if i := strings.LastIndex(body, "\n\n"); i >= 0 {
-		para = body[i+2:]
-	}
+	// LastIndex is -1 for a single paragraph, which keeps the whole body; otherwise the slice
+	// starts at the second newline of the separator, which TrimLeft drops.
+	para := strings.TrimLeft(body[strings.LastIndex(body, "\n\n")+1:], "\n")
 	var footers []Footer
 	for _, line := range strings.Split(para, "\n") {
 		line = strings.TrimRight(line, " \t")
