@@ -1,0 +1,6 @@
+version: 1
+modules:
+  - path: a
+    float_major: "true"
+  - path: b
+    float_major: [true]

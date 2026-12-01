@@ -1,0 +1,2 @@
+.modyard.yaml:3: exclude[0]: excludes the listed module "libs/a"
+.modyard.yaml:4: exclude[1]: excludes the listed module "tools/x"

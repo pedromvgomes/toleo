@@ -1,0 +1,6 @@
+version: 1
+modules:
+  - path: a
+    bootstrap_sha: main
+  - path: b
+    bootstrap_sha: [abc]

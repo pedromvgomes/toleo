@@ -1,0 +1,6 @@
+version: 1
+release:
+  branch: ~
+modules:
+  - path: a
+    tag_prefix:

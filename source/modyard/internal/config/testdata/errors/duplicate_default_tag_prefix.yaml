@@ -1,0 +1,9 @@
+version: 1
+modules:
+  - path: libs/a
+  - path: libs/b
+    tag_prefix: libs/a/
+  - path: .
+    tag_prefix: ""
+  - path: root
+    tag_prefix: ""

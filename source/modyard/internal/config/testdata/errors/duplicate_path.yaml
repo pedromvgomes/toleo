@@ -1,0 +1,5 @@
+version: 1
+modules:
+  - path: libs/a
+  - path: libs/b
+  - path: libs/a

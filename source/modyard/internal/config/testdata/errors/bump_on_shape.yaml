@@ -1,0 +1,9 @@
+version: 1
+defaults:
+  bump_on: some
+modules:
+  - path: a
+    bump_on:
+      - [a]
+  - path: b
+    bump_on: 3
