@@ -90,14 +90,13 @@ func ResolveToken(getenv func(string) string, ghAuthToken func() (string, error)
 // GhAuthToken returns the token `gh auth token` prints.
 func GhAuthToken() (string, error) { return ghAuthToken(runGh) }
 
-// ghRunner runs the gh binary with args and returns its standard output.
-type ghRunner func(args ...string) ([]byte, error)
+// ghRunner runs `gh auth token` and returns its standard output.
+type ghRunner func() ([]byte, error)
 
-// runGh executes the gh binary found on PATH. A failing run returns an error that carries
+// runGh executes `gh auth token` with the gh binary found on PATH. A failing run returns an error that carries
 // gh's standard error, which never holds the token.
-func runGh(args ...string) ([]byte, error) {
-	// The binary is the constant "gh", started without a shell, and the arguments are literals supplied by ghAuthToken.
-	cmd := exec.Command("gh", args...) // #nosec G204 -- constant binary, no shell, literal arguments
+func runGh() ([]byte, error) {
+	cmd := exec.Command("gh", "auth", "token")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -111,7 +110,7 @@ func runGh(args ...string) ([]byte, error) {
 }
 
 func ghAuthToken(run ghRunner) (string, error) {
-	out, err := run("auth", "token")
+	out, err := run()
 	if err != nil {
 		return "", fmt.Errorf("gh auth token: %w", err)
 	}

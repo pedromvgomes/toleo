@@ -167,19 +167,15 @@ func TestResolveTokenErrorsNeverHoldToken(t *testing.T) {
 }
 
 func TestGhAuthTokenRunner(t *testing.T) {
-	var gotArgs []string
-	tok, err := ghAuthToken(func(args ...string) ([]byte, error) {
-		gotArgs = args
-		return []byte("tok\n"), nil
-	})
-	if err != nil || tok != "tok" || strings.Join(gotArgs, " ") != "auth token" {
-		t.Fatalf("got %q, %v, %v", tok, err, gotArgs)
+	tok, err := ghAuthToken(func() ([]byte, error) { return []byte("tok\n"), nil })
+	if err != nil || tok != "tok" {
+		t.Fatalf("got %q, %v", tok, err)
 	}
-	tok, err = ghAuthToken(func(...string) ([]byte, error) { return nil, errors.New("no") })
+	tok, err = ghAuthToken(func() ([]byte, error) { return nil, errors.New("no") })
 	if err == nil || tok != "" {
 		t.Fatalf("got %q, %v", tok, err)
 	}
-	tok, err = ghAuthToken(func(...string) ([]byte, error) { return []byte("\n"), nil })
+	tok, err = ghAuthToken(func() ([]byte, error) { return []byte("\n"), nil })
 	if err != nil || tok != "" {
 		t.Fatalf("got %q, %v", tok, err)
 	}
