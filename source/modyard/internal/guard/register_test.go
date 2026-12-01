@@ -106,6 +106,18 @@ func TestRunOnTheReleaseBranchWithoutAPlanFindsNothing(t *testing.T) {
 	}
 }
 
+func TestRunLeavesGoDirectiveLowerToTheBuiltInCheck(t *testing.T) {
+	c, _ := context(t, "v0.1.0", "", false, fstest.MapFS{
+		"a/go.mod": {Data: []byte("module example.com/a\n\ngo 1.27\n")},
+	})
+	if got, err := run(c); err != nil || got != nil {
+		t.Errorf("run = %+v, %v; want no findings", got, err)
+	}
+	if v := Check(*c.Workspace, map[string]string{"b": ""}, map[string][]string{"a": {"v0.1.0"}}); len(v) != 1 || v[0].ID != GoDirectiveLower {
+		t.Fatalf("Check = %+v, want one %s violation", v, GoDirectiveLower)
+	}
+}
+
 func TestRunReportsTagsGitCannotList(t *testing.T) {
 	c, g := context(t, "v0.1.0", "", false, nil)
 	g.FailNext("Tags", errors.New("boom"))

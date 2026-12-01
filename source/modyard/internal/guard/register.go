@@ -16,7 +16,9 @@ var registerOnce sync.Once
 
 // Register adds the guardrails to "modyard check" as an error-severity check,
 // once however often it is called. Each [Violation] is one finding with the
-// violation's ID, module and detail.
+// violation's ID, module and detail. [GoDirectiveLower] is not reported: the
+// built-in go-directive-lower check of "modyard check" judges the same
+// condition at error severity, so a second finding would repeat it.
 func Register() {
 	registerOnce.Do(func() {
 		checkcmd.Register(checkcmd.Check{ID: CheckID, Run: run})
@@ -51,6 +53,9 @@ func run(c *checkcmd.Context) ([]checkcmd.Finding, error) {
 	}
 	var out []checkcmd.Finding
 	for _, v := range violations {
+		if v.ID == GoDirectiveLower {
+			continue
+		}
 		out = append(out, checkcmd.Finding{ID: v.ID, Severity: checkcmd.Error, Module: v.Module, Message: v.Detail})
 	}
 	return out, nil
