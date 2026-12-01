@@ -53,9 +53,7 @@ func Suggest(msgs []commits.Message) Bump {
 		case m.Type == "feat":
 			b = Minor
 		}
-		if b > bump {
-			bump = b
-		}
+		bump = max(bump, b)
 	}
 	return bump
 }
