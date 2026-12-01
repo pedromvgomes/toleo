@@ -174,6 +174,10 @@ func (w *Writer) compute(p Prepared) (_ []Change, err error) {
 	}
 	defer func() { err = errors.Join(err, w.files.RemoveAll(sc.dir)) }()
 
+	licence, err := sc.hasRootLicense(p.Result.Head)
+	if err != nil {
+		return nil, err
+	}
 	required := requiredVersions(ws)
 	entries := map[string]gosum.Entry{}
 	commit := p.Result.Head
@@ -193,7 +197,16 @@ func (w *Writer) compute(p Prepared) (_ []Change, err error) {
 		if commit, err = sc.commit(s.changes); err != nil {
 			return nil, err
 		}
-		tree, err := gosum.ArchiveWithRunner(w.run, sc.dir, commit)
+		// A module zip holds only files under the module's directory and the root LICENSE,
+		// so the archive is limited to those.
+		paths := make([]string, 0, len(level)+1)
+		for _, rel := range level {
+			paths = append(paths, rel.Dir)
+		}
+		if licence {
+			paths = append(paths, rootLicense)
+		}
+		tree, err := gosum.ArchiveWithRunner(w.run, sc.dir, commit, paths...)
 		if err != nil {
 			return nil, err
 		}
@@ -424,6 +437,19 @@ func (sc *scratch) stage(c Change) error {
 	_, err = gitIn(sc.w.run, sc.dir, "update-index", "--add", "--cacheinfo",
 		mode+","+strings.TrimSpace(string(sha))+","+c.File)
 	return err
+}
+
+// rootLicense is the root file a module zip falls back to for a module without a LICENSE.
+const rootLicense = "LICENSE"
+
+// hasRootLicense reports whether the tree of rev has an entry at rootLicense. An archive
+// limited to a path that names nothing fails, so the path is given only when it exists.
+func (sc *scratch) hasRootLicense(rev string) (bool, error) {
+	out, err := gitIn(sc.w.run, sc.dir, "ls-tree", "--name-only", "--end-of-options", rev, rootLicense)
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(string(out)) == rootLicense, nil
 }
 
 // entry returns the go.sum hashes of rel's planned version as the go command computes them

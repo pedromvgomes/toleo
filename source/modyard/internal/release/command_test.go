@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -389,6 +392,75 @@ func TestUnifiedDiff(t *testing.T) {
 		}
 		if got := unifiedDiff("f", before, []byte(tt.after)); got != tt.want {
 			t.Errorf("%s: unifiedDiff =\n%s\nwant\n%s", tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestUnifiedDiffOfALargeFileWithOneChangedLine(t *testing.T) {
+	const n = 50000
+	before := make([]string, n)
+	for i := range before {
+		before[i] = strconv.Itoa(i)
+	}
+	after := slices.Clone(before)
+	after[n/2] = "changed"
+	join := func(l []string) []byte { return []byte(strings.Join(l, "\n") + "\n") }
+
+	got := unifiedDiff("f", join(before), join(after))
+	want := "--- a/f\n+++ b/f\n@@ -24998,7 +24998,7 @@\n 24997\n 24998\n 24999\n-25000\n+changed\n 25001\n 25002\n 25003\n"
+	if got != want {
+		t.Errorf("unifiedDiff =\n%s\nwant\n%s", got, want)
+	}
+}
+
+// fullTableDiffOps is the edit script along the longest common subsequence table of the
+// whole of a and b, which diffOps must reproduce line for line.
+func fullTableDiffOps(a, b []string) []diffOp {
+	lcs := make([][]int, len(a)+1)
+	for i := range lcs {
+		lcs[i] = make([]int, len(b)+1)
+	}
+	for i := len(a) - 1; i >= 0; i-- {
+		for j := len(b) - 1; j >= 0; j-- {
+			if a[i] == b[j] {
+				lcs[i][j] = lcs[i+1][j+1] + 1
+			} else {
+				lcs[i][j] = max(lcs[i+1][j], lcs[i][j+1])
+			}
+		}
+	}
+	var ops []diffOp
+	i, j := 0, 0
+	for i < len(a) || j < len(b) {
+		switch {
+		case i < len(a) && j < len(b) && a[i] == b[j]:
+			ops = append(ops, diffOp{' ', a[i]})
+			i++
+			j++
+		case j == len(b) || (i < len(a) && lcs[i+1][j] >= lcs[i][j+1]):
+			ops = append(ops, diffOp{'-', a[i]})
+			i++
+		default:
+			ops = append(ops, diffOp{'+', b[j]})
+			j++
+		}
+	}
+	return ops
+}
+
+func TestDiffOpsMatchesTheFullTableEditScript(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	gen := func() []string {
+		l := make([]string, rng.IntN(8))
+		for i := range l {
+			l[i] = string(rune('x' + rng.IntN(3)))
+		}
+		return l
+	}
+	for range 20000 {
+		a, b := gen(), gen()
+		if got, want := diffOps(a, b), fullTableDiffOps(a, b); !slices.Equal(got, want) {
+			t.Fatalf("diffOps(%q, %q) = %v, want %v", a, b, got, want)
 		}
 	}
 }

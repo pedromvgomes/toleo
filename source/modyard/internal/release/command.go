@@ -356,21 +356,46 @@ func lines(data []byte) []string {
 }
 
 // diffOps returns the edit script from a to b along a longest common subsequence.
+//
+// The subsequence table covers only the region between the lines a and b share at their
+// start and at their end, so a small edit to a large file costs memory in proportion to the
+// edit rather than to the square of the file.
 func diffOps(a, b []string) []diffOp {
-	// lcs[i][j] is the length of the longest common subsequence of a[i:] and b[j:].
-	lcs := make([][]int, len(a)+1)
-	for i := range lcs {
-		lcs[i] = make([]int, len(b)+1)
+	pre := 0
+	for pre < len(a) && pre < len(b) && a[pre] == b[pre] {
+		pre++
 	}
-	for i := len(a) - 1; i >= 0; i-- {
-		for j := len(b) - 1; j >= 0; j-- {
-			if a[i] == b[j] {
-				lcs[i][j] = lcs[i+1][j+1] + 1
+	suf := 0
+	for suf < len(a)-pre && suf < len(b)-pre && a[len(a)-1-suf] == b[len(b)-1-suf] {
+		suf++
+	}
+	endA, endB := len(a)-suf, len(b)-suf
+
+	// mid[i][j] is the length of the longest common subsequence of a[pre+i:endA] and
+	// b[pre+j:endB].
+	mid := make([][]int, endA-pre+1)
+	for i := range mid {
+		mid[i] = make([]int, endB-pre+1)
+	}
+	for i := endA - pre - 1; i >= 0; i-- {
+		for j := endB - pre - 1; j >= 0; j-- {
+			if a[pre+i] == b[pre+j] {
+				mid[i][j] = mid[i+1][j+1] + 1
 			} else {
-				lcs[i][j] = max(lcs[i+1][j], lcs[i][j+1])
+				mid[i][j] = max(mid[i+1][j], mid[i][j+1])
 			}
 		}
 	}
+	// lcs is the length of the longest common subsequence of a[i:] and b[j:], for i and j at
+	// or past pre. Both end in the shared suffix, which adds its length to the changed
+	// region's; once either reaches the suffix, the shorter remainder is wholly common.
+	lcs := func(i, j int) int {
+		if i >= endA || j >= endB {
+			return min(len(a)-i, len(b)-j)
+		}
+		return mid[i-pre][j-pre] + suf
+	}
+
 	var ops []diffOp
 	i, j := 0, 0
 	for i < len(a) || j < len(b) {
@@ -379,7 +404,7 @@ func diffOps(a, b []string) []diffOp {
 			ops = append(ops, diffOp{' ', a[i]})
 			i++
 			j++
-		case j == len(b) || (i < len(a) && lcs[i+1][j] >= lcs[i][j+1]):
+		case j == len(b) || (i < len(a) && lcs(i+1, j) >= lcs(i, j+1)):
 			ops = append(ops, diffOp{'-', a[i]})
 			i++
 		default:

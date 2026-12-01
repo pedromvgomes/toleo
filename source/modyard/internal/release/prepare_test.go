@@ -392,6 +392,26 @@ func TestUntaggedModuleTakesAScriptedBumpKeyword(t *testing.T) {
 	}
 }
 
+func TestUntaggedModuleRefusesAFirstReleaseThatChangesTheModulePath(t *testing.T) {
+	g := gittest.NewFake()
+	g.AddCommit("feat: start", "", "libs/a/go.mod", "libs/b/go.mod", "libs/c/go.mod", "libs/d/go.mod")
+	a := prompt.ScriptedAnswers{Yes: true, Bump: map[string]string{"libs/a": "v2.0.0"}}
+	w := &writes{}
+
+	res, err := Prepare(deps(workspaceFiles(), g, scripted(a), w), Options{})
+	var e *Error
+	if !errors.As(err, &e) || e.Step != StepVersion {
+		t.Fatalf("error %v, want an *Error at %q", err, StepVersion)
+	}
+	want := "version of libs/a: v2.0.0 enters a new major version from v0.0.0 (untagged), which changes the module path example.com/a"
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("error %q, want it to contain %q", err, want)
+	}
+	if !reflect.DeepEqual(res, Result{}) || w.calls != nil {
+		t.Errorf("result %+v, writes %v alongside the error", res, w.calls)
+	}
+}
+
 func TestResultFileCarriesReleasesAndSkippedWithoutTrees(t *testing.T) {
 	res := Result{
 		Head: "abc",

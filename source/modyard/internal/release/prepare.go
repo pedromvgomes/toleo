@@ -309,10 +309,16 @@ func (d *decider) decide(pm plan.Module) (Release, bool, error) {
 	if err := version.Validate(current, v); err != nil {
 		return Release{}, false, &Error{Step: StepVersion, Err: fmt.Errorf("version of %s: %w", pm.Dir, err)}
 	}
-	if version.NeedsMigration(pm.Current, v) {
+	// An untagged module's path carries no /vN suffix either, so its first release is held
+	// to the same major-version rule as any other.
+	if version.NeedsMigration(current, v) {
+		from := current
+		if pm.Current == "" {
+			from += " (untagged)"
+		}
 		return Release{}, false, &Error{Step: StepVersion, Err: fmt.Errorf(
 			"version of %s: %s enters a new major version from %s, which changes the module path %s",
-			pm.Dir, v, pm.Current, m.Path)}
+			pm.Dir, v, from, m.Path)}
 	}
 	rel.Version = v
 	d.releasing[pm.Dir] = v

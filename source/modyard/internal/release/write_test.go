@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -291,6 +292,52 @@ func TestWriteHashesEveryModuleOfALevelAndEachPlannedVersionOnce(t *testing.T) {
 	}
 }
 
+func TestWriteArchivesOnlyTheReleasingModulesAndTheRootLicense(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		licence bool
+		want    []string
+	}{
+		{name: "with a root LICENSE", licence: true, want: []string{
+			"archive --format=zip --end-of-options <commit> :(literal)libs/a :(literal)LICENSE",
+			"archive --format=zip --end-of-options <commit> :(literal)libs/b :(literal)LICENSE",
+			"archive --format=zip --end-of-options <commit> :(literal)libs/c :(literal)LICENSE",
+		}},
+		{name: "without a root LICENSE", want: []string{
+			"archive --format=zip --end-of-options <commit> :(literal)libs/a",
+			"archive --format=zip --end-of-options <commit> :(literal)libs/b",
+			"archive --format=zip --end-of-options <commit> :(literal)libs/c",
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := releaseRepo(t)
+			if !tc.licence {
+				r.Run("rm", "-q", "LICENSE")
+				r.Commit("chore: drop the licence", ".")
+			}
+			var archives []string
+			w := newTestWriter(r, func(cmd string) bool {
+				if _, rest, ok := strings.Cut(cmd, " archive "); ok {
+					f := strings.Fields(rest)
+					f[2] = "<commit>"
+					archives = append(archives, "archive "+strings.Join(f, " "))
+				}
+				return false
+			}, nil, output.Real{})
+			if err := w.Write(preparedAt(t, r, releases())); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(archives, tc.want) {
+				t.Errorf("archives = %q, want %q", archives, tc.want)
+			}
+			r.Commit("chore: release", ".")
+			if got, want := readFile(t, r, "libs/b/go.sum"), goSumLines(t, r, "libs/a", "example.com/a", "v0.2.0"); got != want {
+				t.Errorf("libs/b/go.sum =\n%s\nwant\n%s", got, want)
+			}
+		})
+	}
+}
+
 func TestWriteKeepsTheModeOfAFileTheTreeHolds(t *testing.T) {
 	r := releaseRepo(t)
 	if err := os.Chmod(filepath.Join(r.Path(), "libs", "a", "CHANGELOG.md"), 0o700); err != nil {
@@ -390,6 +437,7 @@ func TestWriteFailsWhenGitFails(t *testing.T) {
 		`^update-index`,
 		`^write-tree`,
 		`commit-tree`,
+		`^ls-tree`,
 		`archive`,
 		`^cat-file blob`,
 		`^rev-parse --verify \w+:libs/c$`,
