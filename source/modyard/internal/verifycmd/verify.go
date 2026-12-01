@@ -265,14 +265,13 @@ func requires(ws *workspace.Workspace, tags map[string][]string) []Require {
 
 // changedSince reports whether the tree of the module of hm differs between
 // head and its latest tag.
-func changedSince(g git.Git, head string, hm history.Module) (bool, error) {
-	now, err := g.TreeHash(head, hm.Dir)
-	if err != nil {
-		return false, err
+func changedSince(g git.Git, head string, hm history.Module) (changed bool, err error) {
+	var now, then string
+	if now, err = g.TreeHash(head, hm.Dir); err != nil {
+		return
 	}
-	then, err := g.TreeHash(hm.Latest.Commit, hm.Dir)
-	if err != nil {
-		return false, err
+	if then, err = g.TreeHash(hm.Latest.Commit, hm.Dir); err != nil {
+		return
 	}
 	return now != then, nil
 }
