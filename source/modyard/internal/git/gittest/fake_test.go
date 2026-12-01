@@ -74,7 +74,9 @@ func TestFakeTagsKeepsOnlyPrefixedVersionTagsWithoutSlashInRemainder(t *testing.
 func TestFakeLogIsNewestFirstAndBoundedBySinceAndUntil(t *testing.T) {
 	f, c1, c2, c3 := history()
 	f.AddTag("t", c2)
-	f.CreateBranch("topic", c3)
+	if err := f.CreateBranch("topic", c3); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name         string
 		since, until string

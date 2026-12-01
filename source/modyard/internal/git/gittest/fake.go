@@ -160,7 +160,7 @@ func (f *Fake) resolve(rev string) (int, error) {
 // lookup returns the index of the commit rev names, or an error when it names none. A
 // full SHA wins over a tag or branch of the same name, as it does in git.
 func (f *Fake) lookup(rev string) (int, error) {
-	idx := -1
+	var idx int
 	if rev == "HEAD" {
 		idx = len(f.commits) - 1
 	} else if idx = f.indexOf(rev); idx < 0 {
