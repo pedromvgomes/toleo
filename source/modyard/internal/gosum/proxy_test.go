@@ -3,12 +3,15 @@ package gosum
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/mod/sumdb/dirhash"
 
 	"github.com/vipengele/modyard/internal/git/gittest"
 )
@@ -24,10 +27,12 @@ func readFile(t *testing.T, p ...string) string {
 	return string(b)
 }
 
+var goModA = []byte("module " + modA + "\n\ngo 1.22\n")
+
 func TestSeedProxyLaysOutTheModule(t *testing.T) {
 	dir := t.TempDir()
 	fsys := tree()
-	rel := Planned{Path: "example.com/Repo/libs/a", Version: "v0.2.0", Dir: "libs/a", Time: commitTime}
+	rel := Planned{Path: "example.com/Repo/libs/a", Version: "v0.2.0", Dir: "libs/a", Time: commitTime, GoMod: goModA}
 	if err := SeedProxy(dir, []Planned{rel}, fsys); err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +62,7 @@ func TestSeedProxyLaysOutTheModule(t *testing.T) {
 
 func TestSeedProxyEscapesUppercaseVersions(t *testing.T) {
 	dir := t.TempDir()
-	rel := Planned{Path: modA, Version: "v1.0.0-RC.1", Dir: "libs/a", Time: commitTime}
+	rel := Planned{Path: modA, Version: "v1.0.0-RC.1", Dir: "libs/a", Time: commitTime, GoMod: goModA}
 	if err := SeedProxy(dir, []Planned{rel}, tree()); err != nil {
 		t.Fatal(err)
 	}
@@ -82,8 +87,8 @@ func TestSeedProxyMergesTheListAndIsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	rels := []Planned{
-		{Path: modA, Version: "v0.2.0", Dir: "libs/a", Time: commitTime},
-		{Path: modA, Version: "v0.3.0", Dir: "libs/a", Time: commitTime},
+		{Path: modA, Version: "v0.2.0", Dir: "libs/a", Time: commitTime, GoMod: goModA},
+		{Path: modA, Version: "v0.3.0", Dir: "libs/a", Time: commitTime, GoMod: goModA},
 	}
 	for range 2 {
 		if err := SeedProxy(dir, rels, tree()); err != nil {
@@ -102,19 +107,19 @@ func TestSeedProxyFails(t *testing.T) {
 		fsys       fs.FS
 		prepare    func(dir string)
 	}{
-		{"bad module path", "seed proxy with bad path@v0.2.0", Planned{Path: "bad path", Version: "v0.2.0", Dir: "libs/a"}, tree(), nil},
-		{"bad version", "@bad/version", Planned{Path: modA, Version: "bad/version", Dir: "libs/a"}, tree(), nil},
-		{"missing go.mod", "libs/z/go.mod", Planned{Path: modA, Version: "v0.2.0", Dir: "libs/z"}, tree(), nil},
-		{"zip fails", "not canonical", Planned{Path: modA, Version: "v0.2", Dir: "libs/a"}, tree(), nil},
-		{"unwritable directory", "not a directory", Planned{Path: modA, Version: "v0.2.0", Dir: "libs/a"}, tree(), func(dir string) {
+		{"bad module path", "seed proxy with bad path@v0.2.0", Planned{Path: "bad path", Version: "v0.2.0", Dir: "libs/a", GoMod: goModA}, tree(), nil},
+		{"bad version", "@bad/version", Planned{Path: modA, Version: "bad/version", Dir: "libs/a", GoMod: goModA}, tree(), nil},
+		{"missing go.mod", "no go.mod", Planned{Path: modA, Version: "v0.2.0", Dir: "libs/a"}, tree(), nil},
+		{"zip fails", "not canonical", Planned{Path: modA, Version: "v0.2", Dir: "libs/a", GoMod: goModA}, tree(), nil},
+		{"unwritable directory", "not a directory", Planned{Path: modA, Version: "v0.2.0", Dir: "libs/a", GoMod: goModA}, tree(), func(dir string) {
 			if err := os.WriteFile(filepath.Join(dir, "example.com"), nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"unreadable list", "is a directory", Planned{Path: modA, Version: "v0.2.0", Dir: "libs/a"}, tree(), func(dir string) {
+		{"unreadable list", "is a directory", Planned{Path: modA, Version: "v0.2.0", Dir: "libs/a", GoMod: goModA}, tree(), func(dir string) {
 			mkdir(t, dir, "example.com", "repo.git", "libs", "a", "@v", "list")
 		}},
-		{"unwritable file", "is a directory", Planned{Path: modA, Version: "v0.2.0", Dir: "libs/a"}, tree(), func(dir string) {
+		{"unwritable file", "is a directory", Planned{Path: modA, Version: "v0.2.0", Dir: "libs/a", GoMod: goModA}, tree(), func(dir string) {
 			mkdir(t, dir, "example.com", "repo.git", "libs", "a", "@v", "v0.2.0.info")
 		}},
 	}
@@ -135,13 +140,67 @@ func TestSeedProxyFails(t *testing.T) {
 func TestSeedProxyLeavesTheVersionOutOfTheListWhenAFileFails(t *testing.T) {
 	dir := t.TempDir()
 	mkdir(t, dir, "example.com", "repo.git", "libs", "a", "@v", "v0.2.0.info")
-	rel := Planned{Path: modA, Version: "v0.2.0", Dir: "libs/a"}
+	rel := Planned{Path: modA, Version: "v0.2.0", Dir: "libs/a", GoMod: goModA}
 	if err := SeedProxy(dir, []Planned{rel}, tree()); err == nil {
 		t.Fatal("SeedProxy succeeded, want an error")
 	}
 	list := filepath.Join(dir, "example.com", "repo.git", "libs", "a", "@v", "list")
 	if data, err := os.ReadFile(list); err == nil && strings.Contains(string(data), "v0.2.0") {
 		t.Errorf("list = %q, want it not to name v0.2.0", data)
+	}
+}
+
+// TestSeedProxyServesTheGoModAsGitStoresIt checks that the seeded .mod holds the raw blob
+// even where .gitattributes makes the archive's go.mod differ, so its hash is the modHash
+// that Hashes returns for the blob.
+func TestSeedProxyServesTheGoModAsGitStoresIt(t *testing.T) {
+	r := gittest.NewRepo(t)
+	r.Write(".gitattributes", "go.mod text eol=crlf\n")
+	r.Write("go.mod", "module "+modA+"\n\ngo 1.22\n")
+	r.Write("a.go", "package a\n")
+	r.Commit("feat: module", ".")
+	fsys, err := Archive(r.Path(), "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := r.Git().ShowFile("HEAD", "go.mod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	archived, err := fs.ReadFile(fsys, "go.mod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(raw, archived) {
+		t.Fatal("the archive's go.mod equals the raw blob, so the attribute has no effect")
+	}
+	dir := t.TempDir()
+	rel := Planned{Path: modA, Version: "v0.2.0", Dir: ".", Time: commitTime, GoMod: raw}
+	if err := SeedProxy(dir, []Planned{rel}, fsys); err != nil {
+		t.Fatal(err)
+	}
+	v := filepath.Join(dir, "example.com", "repo.git", "libs", "a", "@v")
+	zipHash, modHash, err := Hashes(filepath.Join(v, "v0.2.0.zip"), raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if zipHash == "" {
+		t.Error("empty zip hash")
+	}
+	seeded := func(data []byte) string {
+		h, err := dirhash.Hash1([]string{"go.mod"}, func(string) (io.ReadCloser, error) {
+			return io.NopCloser(bytes.NewReader(data)), nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	if got := seeded([]byte(readFile(t, v, "v0.2.0.mod"))); got != modHash {
+		t.Errorf("seeded .mod hashes to %s, want %s", got, modHash)
+	}
+	if seeded(archived) == modHash {
+		t.Error("the archive's go.mod hashes to the raw blob's hash")
 	}
 }
 
@@ -177,8 +236,12 @@ func TestSeededProxyServesTheGoCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	goModA, err := r.Git().ShowFile("HEAD", "libs/a/go.mod")
+	if err != nil {
+		t.Fatal(err)
+	}
 	proxy := t.TempDir()
-	if err := SeedProxy(proxy, []Planned{{Path: pathA, Version: "v0.2.0", Dir: "libs/a", Time: commitTime}}, fsys); err != nil {
+	if err := SeedProxy(proxy, []Planned{{Path: pathA, Version: "v0.2.0", Dir: "libs/a", Time: commitTime, GoMod: goModA}}, fsys); err != nil {
 		t.Fatal(err)
 	}
 
@@ -200,8 +263,7 @@ func TestSeededProxyServesTheGoCommand(t *testing.T) {
 	if err := json.Unmarshal(out, &got); err != nil {
 		t.Fatalf("parse go mod download output %q: %v", out, err)
 	}
-	zipHash, modHash, err := Hashes(filepath.Join(proxy, "github.com", "example", "a", "@v", "v0.2.0.zip"),
-		[]byte("module "+pathA+"\n\ngo 1.22\n"))
+	zipHash, modHash, err := Hashes(filepath.Join(proxy, "github.com", "example", "a", "@v", "v0.2.0.zip"), goModA)
 	if err != nil {
 		t.Fatal(err)
 	}

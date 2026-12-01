@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -17,10 +16,14 @@ import (
 
 // Planned is a module release that has no tag yet: the module's path and the version it is
 // to get, Dir, its slash-separated directory in the tree ("." for the repository root),
-// and Time, the commit time recorded in the version's .info.
+// Time, the commit time recorded in the version's .info, and GoMod, the module's go.mod as
+// git stores it at the commit (the raw blob, the bytes Hashes takes). The archive tree
+// applies the repository's eol and export attributes, so the proxy's .mod is never read
+// from it: the go command checks the .mod it downloads against the hash of the raw blob.
 type Planned struct {
 	Path, Version, Dir string
 	Time               time.Time
+	GoMod              []byte
 }
 
 // SeedProxy lays out dir as a file-based module proxy serving every release, for
@@ -30,8 +33,8 @@ type Planned struct {
 // ModuleZip, "<version>.mod", the go.mod at the release's Dir, "<version>.info", holding
 // the version and Time in UTC, and "list", which gains the version and keeps every version
 // it already holds, one per line in semver order and without duplicates. Seeding the same
-// releases twice leaves the same bytes. Each file is written only once the release's go.mod
-// and zip have been read, so a release that fails to build leaves nothing of its own behind.
+// releases twice leaves the same bytes. A release without GoMod is an error. Each file is
+// written only once the release's zip has been built, so a release that fails to build leaves nothing of its own behind.
 // "list" is written last: a version is named in it only once its other three files exist.
 func SeedProxy(dir string, releases []Planned, fsys fs.FS) error {
 	for _, r := range releases {
@@ -51,9 +54,8 @@ func seedRelease(dir string, r Planned, fsys fs.FS) error {
 	if err != nil {
 		return err
 	}
-	goMod, err := fs.ReadFile(fsys, path.Join(r.Dir, "go.mod"))
-	if err != nil {
-		return err
+	if len(r.GoMod) == 0 {
+		return errors.New("no go.mod")
 	}
 	var zipData bytes.Buffer
 	if err := ModuleZip(fsys, r.Dir, r.Path, r.Version, &zipData); err != nil {
@@ -73,7 +75,7 @@ func seedRelease(dir string, r Planned, fsys fs.FS) error {
 		data []byte
 	}{
 		{escVersion + ".info", []byte(info)},
-		{escVersion + ".mod", goMod},
+		{escVersion + ".mod", r.GoMod},
 		{escVersion + ".zip", zipData.Bytes()},
 		{"list", list},
 	} {
