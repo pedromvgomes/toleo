@@ -53,6 +53,11 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
 - `internal/plan` is the pure change detection: `Compute` takes the workspace, the configuration and
   a `history.History` and returns, per module, whether it changed, which changed modules affect it
   through requires, whether it cascades, and its suggested next version. It does no I/O.
+- `internal/planfile` is the release plan a release pull request carries at `.modyard/release.yaml`
+  (`FileName`, `SchemaVersion`): `Read` parses it from an `fs.FS` (`IsNoPlan` tells a missing file
+  from a bad one), `Write` renders it in a stable order so equal plans give equal bytes, `Validate`
+  checks it against a `workspace.Workspace`, and `Pending` returns the releases whose tags are not
+  yet in a given tag list. It does no git I/O.
 - `internal/statuscmd` is `modyard status`: a read-only view of what every module would release at
   HEAD (current and next version, bump, level, and whether it changed, cascades or is affected),
   built from `internal/workspace`, `internal/history` and `internal/plan`. `--since` starts every
