@@ -179,6 +179,31 @@ func TestStartOnlyExcludesEveryAncestor(t *testing.T) {
 	}
 }
 
+func TestCollectOfUntaggedModulesOnAFake(t *testing.T) {
+	f := gittest.NewFake()
+	f.AddCommit("chore: init", "", "go.mod")
+	c2 := f.AddCommit("feat(a): add a", "", "a/go.mod")
+	c3 := f.AddCommit("docs: readme", "", "README.md")
+	c4 := f.AddCommit("feat(a): more", "", "a/a.go")
+
+	for _, tt := range []struct {
+		bootstrap string
+		want      summary
+	}{
+		{"", summary{Dir: "a", TagPrefix: "a/", StartKind: FromGoMod, Start: c2, Commits: []string{c4, c2}}},
+		{c3, summary{Dir: "a", TagPrefix: "a/", StartKind: FromBootstrap, Start: c3, Commits: []string{c4}}},
+	} {
+		ws := workspace.Workspace{Modules: []*workspace.Module{module("a", "a/", tt.bootstrap)}}
+		h, err := Collect(f, ws, "HEAD")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := summarise(h); !reflect.DeepEqual(got, []summary{tt.want}) {
+			t.Errorf("bootstrap %q: Collect =\n%+v\nwant\n%+v", tt.bootstrap, got, []summary{tt.want})
+		}
+	}
+}
+
 func TestCollectOfNoModulesIsEmpty(t *testing.T) {
 	h, err := Collect(gittest.NewFake(), workspace.Workspace{}, "HEAD")
 	if err != nil {
