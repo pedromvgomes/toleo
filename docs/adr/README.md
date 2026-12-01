@@ -24,3 +24,4 @@ another is recorded as a new ADR that supersedes it.
 | [0016](0016-machine-interfaces.md) | Machine interfaces | accepted |
 | [0017](0017-self-release-by-dogfooding.md) | Self-release by dogfooding | accepted |
 | [0018](0018-architecture.md) | Architecture | accepted |
+| [0019](0019-go-sum-before-tag.md) | go.sum before the tag | accepted |
