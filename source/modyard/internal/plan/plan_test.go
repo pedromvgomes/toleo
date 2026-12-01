@@ -316,6 +316,49 @@ func TestComputeKeepsCommitFields(t *testing.T) {
 	}
 }
 
+func TestOwner(t *testing.T) {
+	tests := []struct {
+		name   string
+		file   string
+		owners []string
+		want   string
+	}{
+		{"no owner contains the file", "README.md", []string{"libs/a", "libs/b"}, ""},
+		{"the root owns a file no other directory claims", "README.md", []string{".", "a"}, "."},
+		{"a one-letter directory outranks the root", "a/x.go", []string{".", "a"}, "a"},
+		{"the innermost directory wins", "libs/a/sub/x.go", []string{".", "libs/a", "libs/a/sub"}, "libs/a/sub"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := owner(tt.file, tt.owners); got != tt.want {
+				t.Errorf("owner(%q, %v) = %q, want %q", tt.file, tt.owners, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestComputeListsAffectedByInDirOrder(t *testing.T) {
+	f := fixture{
+		mods: []mod{
+			{dir: "svc/d", version: "v1.0.0", requires: []string{"libs/z", "libs/a", "libs/m"}},
+			{dir: "libs/z", version: "v1.0.0"},
+			{dir: "libs/m", version: "v1.0.0"},
+			{dir: "libs/a", version: "v1.0.0"},
+		},
+		commits: []commit{{"c1", "fix: z", []string{"libs/z/x.go"}}, {"c2", "fix: m", []string{"libs/m/x.go"}}, {"c3", "fix: a", []string{"libs/a/x.go"}}},
+	}
+	ws, cfg, hist := build(t, f)
+	for _, m := range Compute(ws, cfg, hist).Modules {
+		if m.Dir == "svc/d" {
+			if want := []string{"libs/a", "libs/m", "libs/z"}; !slices.Equal(m.AffectedBy, want) {
+				t.Errorf("AffectedBy = %v, want %v", m.AffectedBy, want)
+			}
+			return
+		}
+	}
+	t.Fatal("svc/d missing from the plan")
+}
+
 func TestComputeIsDeterministic(t *testing.T) {
 	f := fixture{
 		mods: []mod{

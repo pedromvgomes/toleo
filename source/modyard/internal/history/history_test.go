@@ -254,6 +254,17 @@ func TestLatestOrdersBySemverAndSkipsNonCanonicalVersions(t *testing.T) {
 	}
 }
 
+func TestLatestKeepsTheFirstOfEqualVersions(t *testing.T) {
+	tags := []git.Tag{
+		{Name: "p/v1.0.0", Commit: "first"},
+		{Name: "p/v1.0.0", Commit: "second"},
+	}
+	tag, version := latest(tags, "p/")
+	if want := (git.Tag{Name: "p/v1.0.0", Commit: "first"}); tag != want || version != "v1.0.0" {
+		t.Errorf("latest = %+v, %q, want %+v, v1.0.0", tag, version, want)
+	}
+}
+
 func TestStartKindString(t *testing.T) {
 	for k, want := range map[StartKind]string{
 		FromTag: "tag", FromBootstrap: "bootstrap_sha", FromGoMod: "go.mod", 0: "StartKind(0)",

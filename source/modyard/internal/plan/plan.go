@@ -110,7 +110,6 @@ func Compute(ws workspace.Workspace, cfg config.Config, hist history.History) Pl
 	p := Plan{Head: hist.Head}
 	for _, m := range modules {
 		e := entries[m]
-		slices.Sort(e.AffectedBy)
 		e.Bump = suggest(e)
 		e.Next = next(e, m, cfg)
 		p.Modules = append(p.Modules, *e)
