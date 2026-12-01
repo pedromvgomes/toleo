@@ -173,7 +173,10 @@ func TestExtractIgnoresHeadingsInLongerFence(t *testing.T) {
 }
 
 func TestExtractMissingVersion(t *testing.T) {
-	_, err := Extract([]byte("# Changelog\n\n## 1.2.0-rc.1\n\n- rc\n"), "1.2.0")
+	got, err := Extract([]byte("# Changelog\n\n## 1.2.0-rc.1\n\n- rc\n"), "1.2.0")
+	if got != "" {
+		t.Errorf("got %q, want an empty string", got)
+	}
 	var nf NotFoundError
 	if !errors.As(err, &nf) {
 		t.Fatalf("got %v, want a NotFoundError", err)
@@ -183,5 +186,37 @@ func TestExtractMissingVersion(t *testing.T) {
 	}
 	if want := "changelog has no section for version 1.2.0"; err.Error() != want {
 		t.Errorf("Error() = %q, want %q", err.Error(), want)
+	}
+}
+
+func TestFenceRun(t *testing.T) {
+	tests := []struct {
+		line string
+		char byte
+		n    int
+	}{
+		{"", 0, 0},
+		{"text", 0, 0},
+		{"# heading", 0, 0},
+		{"`", '`', 1},
+		{"```", '`', 3},
+		{"~~~~ md", '~', 4},
+		{"``~", '`', 2},
+	}
+	for _, tt := range tests {
+		char, n := fenceRun(tt.line)
+		if char != tt.char || n != tt.n {
+			t.Errorf("fenceRun(%q) = (%q, %d), want (%q, %d)", tt.line, char, n, tt.char, tt.n)
+		}
+	}
+}
+
+func TestExtractUnterminatedFenceWithoutNewline(t *testing.T) {
+	got, err := Extract([]byte("# Changelog\n\n## 1.0.0\n\n- a\n```"), "1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "- a\n```"; got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

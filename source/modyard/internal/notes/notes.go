@@ -58,9 +58,7 @@ func entry(m commits.Message, sha string) string {
 			text = "**" + m.Scope + ":** " + text
 		}
 	}
-	if len(sha) > shortSHALen {
-		sha = sha[:shortSHALen]
-	}
+	sha = sha[:min(len(sha), shortSHALen)]
 	return "- " + text + " (" + sha + ")"
 }
 
