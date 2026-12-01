@@ -1,11 +1,14 @@
 # What lydite builds, tests, scans and gates in vipengele/modyard.
 #
-# modyard is one Go module, rooted at the repository: go.mod sits at the root
-# and every package lives under source/, the code that is not meant to be
-# imported under source/internal/. The module is a single go-test component
-# run with the race detector.
+# modyard is one Go module, rooted at source/modyard; nothing at the repository
+# root builds. Its go.mod declares github.com/vipengele/modyard, the repo path
+# rather than .../source/modyard, so imports read internal/... — but `dir` still
+# names the module's own root, because `go list -m` run inside a module answers
+# with the enclosing module whatever its declared path, and a `dir` anywhere
+# else would key every coverage entry under the wrong prefix. The module is a
+# single go-test component run with the race detector.
 components:
   - name: modyard
-    dir: .
+    dir: source/modyard
     runner: go-test
     args: ["-race", "./..."]

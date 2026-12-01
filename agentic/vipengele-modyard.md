@@ -5,14 +5,18 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
 
 ## Layout
 
-- One Go module, `github.com/vipengele/modyard`: `go.mod` and `go.sum` sit at the root, and every
-  package lives under `source/`. Nothing else at the root builds.
-- `source/cmd/modyard` is the binary: a shell that builds the App and exits with its code.
-- Everything else lives under `source/internal/` — modyard is a tool, not a library, and no other
-  module may import its packages, not even by mistake. `source/internal/app` builds the App on
-  `go.vipengele.org/cli` (the framework gt uses) with `version` and `update`; a new command is a
-  `spec.Command` added there, or in a package of its own under `source/internal/`.
-- Releases are signed with the minisign key embedded from `source/internal/app/minisign.pub`.
+- Nothing at the repository root builds: all code lives under `source/`.
+- `source/modyard` is the one Go module, with its own `go.mod` and `go.sum`. Its declared path is
+  the repository, `github.com/vipengele/modyard`, not the directory, so imports read
+  `github.com/vipengele/modyard/internal/...`. The toolchain therefore cannot `go install` it;
+  modyard ships as signed release binaries. Run Go commands from that directory, or with
+  `go -C source/modyard`.
+- `source/modyard/cmd/modyard` is the binary: a shell that builds the App and exits with its code.
+- Everything else lives under `source/modyard/internal/`. modyard is a tool, not a library, and no
+  other module may import its packages, not even by mistake. `internal/app` builds the App on
+  `go.vipengele.org/cli` (the framework gt uses) with `version` and `update`. A new command is a
+  `spec.Command` added there, or in a package of its own under `internal/`.
+- Releases are signed with the minisign key embedded from `internal/app/minisign.pub`.
 
 ## Coverage
 
