@@ -1,0 +1,10 @@
+licence:
+  policy:
+    allow: [Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, MIT]
+
+go:
+  enabled: true
+
+# The repository's target is full coverage: every component must reach 100%.
+coverage:
+  floor: 100
