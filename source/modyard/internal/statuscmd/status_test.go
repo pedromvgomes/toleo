@@ -1,0 +1,287 @@
+package statuscmd
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"flag"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	cli "go.vipengele.org/cli/core"
+	"go.vipengele.org/cli/spec"
+
+	"github.com/vipengele/modyard/internal/git/gittest"
+)
+
+var update = flag.Bool("update", false, "rewrite the golden files")
+
+const modyardYAML = `version: 1
+modules:
+  - path: libs/a
+    tag_prefix: libs/a/
+  - path: libs/b
+    tag_prefix: libs/b/
+    bump_on: [libs/a]
+  - path: libs/c
+    tag_prefix: libs/c/
+`
+
+var modules = map[string]string{
+	".modyard.yaml": modyardYAML,
+	"libs/a/go.mod": "module example.com/a\n\ngo 1.22\n",
+	"libs/b/go.mod": "module example.com/b\n\ngo 1.22\n\nrequire example.com/a v0.1.0\n",
+	"libs/c/go.mod": "module example.com/c\n\ngo 1.22\n\nrequire example.com/a v0.1.0\n",
+}
+
+type result struct {
+	code           int
+	stdout, stderr string
+}
+
+func execute(t *testing.T, dir string, args ...string) result {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	env := &spec.Env{
+		WorkDir:  dir,
+		Stdout:   &stdout,
+		Stderr:   &stderr,
+		Terminal: func(spec.Stream) bool { return false },
+	}
+	app := cli.New(spec.Identity{Name: "modyard", Owner: "vipengele", Repo: "modyard", EnvPrefix: "MODYARD", DirName: "modyard"})
+	app.Add(Command())
+	code := app.ExecuteArgs(env, append([]string{Name}, args...))
+	return result{code: code, stdout: stdout.String(), stderr: stderr.String()}
+}
+
+// released returns a repository whose modules are all tagged v0.1.0 and whose
+// libs/a then gains a feat and a fix. second is the feat's SHA.
+func released(t *testing.T) (dir, second string) {
+	t.Helper()
+	r := gittest.NewRepo(t)
+	for name, content := range modules {
+		r.Write(name, content)
+	}
+	r.Commit("chore: start", ".")
+	for _, p := range []string{"libs/a/", "libs/b/", "libs/c/"} {
+		r.Tag(p + "v0.1.0")
+	}
+	r.Write("libs/a/a.go", "package a\n")
+	second = r.Commit("feat: add a", "libs/a")
+	r.Write("libs/a/b.go", "package a\n")
+	r.Commit("fix(a)!: repair b", "libs/a")
+	return r.Path(), second
+}
+
+func golden(t *testing.T, name, got string) {
+	t.Helper()
+	p := filepath.Join("testdata", name)
+	if *update {
+		if err := os.WriteFile(p, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != string(want) {
+		t.Errorf("output differs from %s:\n%s", p, got)
+	}
+}
+
+func TestHumanTableShowsChangedCascadeAndAffectedModules(t *testing.T) {
+	dir, _ := released(t)
+	r := execute(t, dir)
+	if r.code != 0 {
+		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
+	}
+	for _, want := range []string{
+		"MODULE", "CURRENT", "NEXT", "BUMP", "LEVEL", "STATE",
+		"libs/a", "v0.1.0", "v0.2.0", "major", "changed",
+		"cascade (libs/a)", "v0.1.1", "patch",
+		"affected (libs/a)",
+	} {
+		if !strings.Contains(r.stdout, want) {
+			t.Errorf("stdout lacks %q:\n%s", want, r.stdout)
+		}
+	}
+	if strings.Contains(r.stdout, "repair b") {
+		t.Errorf("commits listed without -v:\n%s", r.stdout)
+	}
+}
+
+func TestFeatCommitBumpsMinorAndCascadesToTheBumpOnModule(t *testing.T) {
+	r := gittest.NewRepo(t)
+	for name, content := range modules {
+		r.Write(name, content)
+	}
+	r.Commit("chore: start", ".")
+	for _, p := range []string{"libs/a/", "libs/b/", "libs/c/"} {
+		r.Tag(p + "v0.1.0")
+	}
+	r.Write("libs/a/a.go", "package a\n")
+	r.Commit("feat: add a", "libs/a")
+	got := execute(t, r.Path())
+	if got.code != 0 {
+		t.Fatalf("exit %d, stderr %q", got.code, got.stderr)
+	}
+	var rows []string
+	for _, line := range strings.Split(got.stdout, "\n") {
+		rows = append(rows, strings.Join(strings.Fields(line), " "))
+	}
+	for _, want := range []string{
+		"libs/a v0.1.0 v0.2.0 minor 0 changed",
+		"libs/b v0.1.0 v0.1.1 patch 1 cascade (libs/a)",
+		"libs/c v0.1.0 - none 1 affected (libs/a)",
+	} {
+		if !slices.Contains(rows, want) {
+			t.Errorf("rows lack %q:\n%s", want, got.stdout)
+		}
+	}
+}
+
+func TestJSONOutputMatchesTheSchema(t *testing.T) {
+	dir, _ := released(t)
+	r := execute(t, dir, "--json")
+	if r.code != 0 {
+		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
+	}
+	golden(t, "status.json", r.stdout)
+}
+
+func TestSinceRestrictsCommitsForEveryModule(t *testing.T) {
+	dir, second := released(t)
+	r := execute(t, dir, "--json", "--since", second)
+	if r.code != 0 {
+		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
+	}
+	var env struct {
+		Data Result `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(r.stdout), &env); err != nil {
+		t.Fatal(err)
+	}
+	a := env.Data.Modules[0]
+	if len(a.Commits) != 1 || a.Commits[0].Subject != "fix(a)!: repair b" || !a.Commits[0].Breaking || a.Commits[0].Type != "fix" {
+		t.Errorf("libs/a commits = %+v, want only the breaking fix", a.Commits)
+	}
+	if a.Bump != "major" || a.Next != "v0.2.0" {
+		t.Errorf("libs/a = %+v, want a breaking release to v0.2.0", a)
+	}
+}
+
+func TestSinceHeadLeavesEveryModuleClean(t *testing.T) {
+	dir, _ := released(t)
+	r := execute(t, dir, "--since", "HEAD")
+	if r.code != 0 || strings.Count(r.stdout, "clean") != 3 {
+		t.Errorf("exit %d, stdout %q, want three clean modules", r.code, r.stdout)
+	}
+}
+
+func TestVerboseListsTheCommitsOfChangedModules(t *testing.T) {
+	dir, second := released(t)
+	r := execute(t, dir, "-v")
+	if r.code != 0 {
+		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
+	}
+	if !strings.Contains(r.stdout, "\nlibs/a\n  ") || !strings.Contains(r.stdout, second[:7]+" feat: add a\n") || !strings.Contains(r.stdout, "repair b") {
+		t.Errorf("stdout lacks the commits of libs/a:\n%s", r.stdout)
+	}
+}
+
+func TestCleanWorkspacePrintsEveryModuleClean(t *testing.T) {
+	r := gittest.NewRepo(t)
+	for name, content := range modules {
+		r.Write(name, content)
+	}
+	r.Commit("chore: start", ".")
+	for _, p := range []string{"libs/a/", "libs/b/", "libs/c/"} {
+		r.Tag(p + "v0.1.0")
+	}
+	got := execute(t, r.Path(), "-v")
+	if got.code != 0 || strings.Count(got.stdout, "clean") != 3 || strings.Contains(got.stdout, "\nlibs/a\n") {
+		t.Errorf("exit %d, stdout %q, want three clean modules and no commits", got.code, got.stdout)
+	}
+}
+
+func TestUntaggedModuleShowsDashForItsCurrentVersion(t *testing.T) {
+	r := gittest.NewRepo(t)
+	r.Write(".modyard.yaml", "version: 1\nmodules:\n  - path: a\n")
+	r.Write("a/go.mod", "module example.com/a\n")
+	r.Commit("feat: start", ".")
+	got := execute(t, r.Path())
+	if got.code != 0 || !strings.Contains(got.stdout, "-  ") || !strings.Contains(got.stdout, "v0.1.0") {
+		t.Errorf("exit %d, stdout %q", got.code, got.stdout)
+	}
+}
+
+func TestErrorsExitNonZeroWithTheirCodes(t *testing.T) {
+	notRepo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(notRepo, ".modyard.yaml"), []byte("version: 1\nmodules: []\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir, _ := released(t)
+	tests := []struct {
+		name string
+		dir  string
+		args []string
+		code string
+	}{
+		{"missing configuration", t.TempDir(), nil, CodeConfig},
+		{"missing go.mod", func() string {
+			r := gittest.NewRepo(t)
+			r.Write(".modyard.yaml", "version: 1\nmodules:\n  - path: a\n")
+			return r.Path()
+		}(), nil, CodeWorkspace},
+		{"not a repository", notRepo, nil, CodeGit},
+		{"unknown --since", dir, []string{"--since", "nope"}, CodeGit},
+		{"module never committed", func() string {
+			r := gittest.NewRepo(t)
+			r.Write("README.md", "x\n")
+			r.Commit("chore: start", ".")
+			r.Write(".modyard.yaml", "version: 1\nmodules:\n  - path: a\n")
+			r.Write("a/go.mod", "module example.com/a\n")
+			return r.Path()
+		}(), nil, CodeGit},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := execute(t, tt.dir, append([]string{"--json"}, tt.args...)...)
+			if r.code == 0 {
+				t.Fatalf("exit 0, stdout %q", r.stdout)
+			}
+			var env struct {
+				Error struct {
+					Code string `json:"code"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal([]byte(r.stdout), &env); err != nil {
+				t.Fatalf("stdout %q is not JSON: %v", r.stdout, err)
+			}
+			if env.Error.Code != tt.code {
+				t.Errorf("error code = %q, want %q; stdout %q", env.Error.Code, tt.code, r.stdout)
+			}
+		})
+	}
+}
+
+func TestHumanReportsAFailingWriter(t *testing.T) {
+	if err := (Result{}).human(failWriter{}, false); err == nil {
+		t.Error("human on a failing writer returned nil")
+	}
+}
+
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
+
+func TestWithoutAWorkDirItRunsInTheProcessDirectory(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if r := execute(t, ""); r.code == 0 || !strings.Contains(r.stderr, ".modyard.yaml") {
+		t.Errorf("exit %d, stderr %q, want the missing configuration reported", r.code, r.stderr)
+	}
+}

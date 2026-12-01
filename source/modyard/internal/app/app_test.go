@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -266,5 +267,26 @@ func TestGraphShowsTheWorkspace(t *testing.T) {
 	}
 	if !strings.Contains(got.stdout, "level 0") || !strings.Contains(got.stdout, "libs/a (example.com/a)") {
 		t.Errorf("stdout = %q, want level 0 listing libs/a", got.stdout)
+	}
+}
+
+func TestStatusShowsTheModulesOfAGitRepository(t *testing.T) {
+	dir := newTwoModuleRepo(t)
+	d := testDeps(t, newServer(t))
+	if got := runIn(t, d, dir, "init"); got.code != 0 {
+		t.Fatalf("init exit code = %d; stderr %q", got.code, got.stderr)
+	}
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "feat: start"}} {
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	got := runIn(t, d, dir, "status")
+	if got.code != 0 {
+		t.Fatalf("exit code = %d, want 0; stderr %q", got.code, got.stderr)
+	}
+	if !strings.Contains(got.stdout, "MODULE") || !strings.Contains(got.stdout, "libs/a") || !strings.Contains(got.stdout, "changed") {
+		t.Errorf("stdout = %q, want a status table listing libs/a as changed", got.stdout)
 	}
 }
