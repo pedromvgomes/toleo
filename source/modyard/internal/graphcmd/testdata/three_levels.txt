@@ -1,0 +1,11 @@
+level 0
+  libs/a (example.com/a)
+
+level 1
+  libs/b (example.com/b)
+    requires libs/a v0.1.0 [bump_on]
+
+level 2
+  libs/c (example.com/c)
+    requires libs/a v0.1.0
+    requires libs/b v0.2.0 [bump_on]

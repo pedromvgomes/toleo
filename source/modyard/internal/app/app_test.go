@@ -253,3 +253,18 @@ func TestInitJSONPrintsTheEnvelope(t *testing.T) {
 		t.Errorf("envelope = %+v, want the init command in dry-run mode with actions", env)
 	}
 }
+
+func TestGraphShowsTheWorkspace(t *testing.T) {
+	dir := newTwoModuleRepo(t)
+	d := testDeps(t, newServer(t))
+	if got := runIn(t, d, dir, "init"); got.code != 0 {
+		t.Fatalf("init exit code = %d; stderr %q", got.code, got.stderr)
+	}
+	got := runIn(t, d, dir, "graph")
+	if got.code != 0 {
+		t.Fatalf("exit code = %d, want 0; stderr %q", got.code, got.stderr)
+	}
+	if !strings.Contains(got.stdout, "level 0") || !strings.Contains(got.stdout, "libs/a (example.com/a)") {
+		t.Errorf("stdout = %q, want level 0 listing libs/a", got.stdout)
+	}
+}

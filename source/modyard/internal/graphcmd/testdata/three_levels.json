@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "command": "graph",
+  "data": {
+    "modules": [
+      {
+        "path": "libs/a",
+        "module": "example.com/a",
+        "go": "1.22",
+        "tag_prefix": "libs/a/",
+        "level": 0,
+        "requires": []
+      },
+      {
+        "path": "libs/b",
+        "module": "example.com/b",
+        "go": "1.24.1",
+        "tag_prefix": "libs/b/",
+        "level": 1,
+        "requires": [
+          {
+            "path": "libs/a",
+            "version": "v0.1.0",
+            "bump_on": true
+          }
+        ]
+      },
+      {
+        "path": "libs/c",
+        "module": "example.com/c",
+        "go": "",
+        "tag_prefix": "libs/c/",
+        "level": 2,
+        "requires": [
+          {
+            "path": "libs/a",
+            "version": "v0.1.0",
+            "bump_on": false
+          },
+          {
+            "path": "libs/b",
+            "version": "v0.2.0",
+            "bump_on": true
+          }
+        ]
+      }
+    ],
+    "levels": [
+      [
+        "libs/a"
+      ],
+      [
+        "libs/b"
+      ],
+      [
+        "libs/c"
+      ]
+    ]
+  }
+}

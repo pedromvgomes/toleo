@@ -35,6 +35,9 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   repository has none, writes the `go.work` joining the configured modules, and keeps `/go.work`
   and `/go.work.sum` in `.gitignore`. `--dry-run` prints what it would write, `--check` fails when
   a file is out of date. It never writes `.agentic-toolkit.yaml`.
+- `internal/graphcmd` is `modyard graph`: a read-only view of the workspace built with
+  `internal/workspace` — each module's path, `go` version, tag prefix, level and direct
+  requirements (with `bump_on`), plus the modules grouped by level — in human and `--json` form.
 - Releases are signed with the minisign key embedded from `internal/app/minisign.pub`.
 
 ## Coverage
