@@ -2,6 +2,8 @@ package app
 
 import (
 	"bytes"
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -59,12 +61,18 @@ type result struct {
 // directory, no other variable set and no stream a terminal.
 func run(t *testing.T, d Deps, args ...string) result {
 	t.Helper()
+	return runIn(t, d, t.TempDir(), args...)
+}
+
+// runIn is [run] with workDir as the working directory.
+func runIn(t *testing.T, d Deps, workDir string, args ...string) result {
+	t.Helper()
 	home := t.TempDir()
 	var stdout, stderr bytes.Buffer
 	env := &spec.Env{
 		Stdout:  &stdout,
 		Stderr:  &stderr,
-		WorkDir: t.TempDir(),
+		WorkDir: workDir,
 		LookupEnv: func(key string) (string, bool) {
 			if key == "MODYARD_HOME" {
 				return home, true
@@ -147,4 +155,101 @@ func TestNewAppPanicsOnAnInvalidUpdateConfiguration(t *testing.T) {
 		}
 	}()
 	newApp(d, c)
+}
+
+// newTwoModuleRepo returns a temporary directory holding two Go modules and no
+// modyard configuration.
+func newTwoModuleRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	files := map[string]string{
+		"libs/a/go.mod": "module example.com/a\n\ngo 1.22\n",
+		"libs/b/go.mod": "module example.com/b\n\ngo 1.24.1\n",
+	}
+	for name, content := range files {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// exists reports whether name is present in dir.
+func exists(dir, name string) bool {
+	_, err := os.Stat(filepath.Join(dir, name))
+	return err == nil
+}
+
+func TestInitDryRunWritesNothing(t *testing.T) {
+	dir := newTwoModuleRepo(t)
+	got := runIn(t, testDeps(t, newServer(t)), dir, "init", "--dry-run")
+	if got.code != 0 {
+		t.Fatalf("exit code = %d, want 0; stderr %q", got.code, got.stderr)
+	}
+	if !strings.Contains(got.stdout, ".modyard.yaml") {
+		t.Errorf("stdout = %q, want it to name .modyard.yaml", got.stdout)
+	}
+	for _, name := range []string{".modyard.yaml", "go.work", ".gitignore"} {
+		if exists(dir, name) {
+			t.Errorf("%s exists after --dry-run", name)
+		}
+	}
+}
+
+func TestInitWritesTheWorkspaceFiles(t *testing.T) {
+	dir := newTwoModuleRepo(t)
+	got := runIn(t, testDeps(t, newServer(t)), dir, "init")
+	if got.code != 0 {
+		t.Fatalf("exit code = %d, want 0; stderr %q", got.code, got.stderr)
+	}
+	for _, name := range []string{".modyard.yaml", "go.work", ".gitignore"} {
+		if !exists(dir, name) {
+			t.Errorf("%s is missing after init", name)
+		}
+	}
+}
+
+func TestInitCheckFailsWhileFilesAreOutOfDateAndPassesAfterwards(t *testing.T) {
+	dir := newTwoModuleRepo(t)
+	d := testDeps(t, newServer(t))
+	got := runIn(t, d, dir, "init", "--check")
+	if got.code == 0 {
+		t.Errorf("--check exit code = 0 on an unprepared repository; stdout %q", got.stdout)
+	}
+	if exists(dir, "go.work") {
+		t.Error("go.work exists after --check")
+	}
+	if got := runIn(t, d, dir, "init"); got.code != 0 {
+		t.Fatalf("init exit code = %d; stderr %q", got.code, got.stderr)
+	}
+	if got := runIn(t, d, dir, "init", "--check"); got.code != 0 {
+		t.Errorf("--check exit code = %d after init, want 0; stderr %q", got.code, got.stderr)
+	}
+}
+
+func TestInitJSONPrintsTheEnvelope(t *testing.T) {
+	dir := newTwoModuleRepo(t)
+	got := runIn(t, testDeps(t, newServer(t)), dir, "init", "--json", "--dry-run")
+	if got.code != 0 {
+		t.Fatalf("exit code = %d, want 0; stderr %q", got.code, got.stderr)
+	}
+	var env struct {
+		Command string `json:"command"`
+		Data    struct {
+			Mode    string `json:"mode"`
+			Actions []struct {
+				File string `json:"file"`
+			} `json:"actions"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(got.stdout), &env); err != nil {
+		t.Fatalf("stdout %q is not JSON: %v", got.stdout, err)
+	}
+	if env.Command != "init" || env.Data.Mode != "dry-run" || len(env.Data.Actions) == 0 {
+		t.Errorf("envelope = %+v, want the init command in dry-run mode with actions", env)
+	}
 }
