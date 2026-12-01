@@ -17,6 +17,7 @@ import (
 
 	"github.com/vipengele/modyard/internal/config"
 	"github.com/vipengele/modyard/internal/output"
+	"github.com/vipengele/modyard/internal/workspace"
 )
 
 const (
@@ -453,6 +454,47 @@ func TestDirFSOfEmptyRootIsTheWorkingDirectory(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(filepath.Join(dir, "z")); string(data) != "w" {
 		t.Errorf("z = %q", data)
+	}
+}
+
+func TestDirFSWriteFileModes(t *testing.T) {
+	dir := newRepo(t, map[string]string{"old": "x"})
+	if err := os.Chmod(filepath.Join(dir, "old"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	fsys := DirFS(dir)
+	for _, name := range []string{"old", "new"} {
+		if err := fsys.WriteFile(name, []byte("w")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, want := range map[string]os.FileMode{"old": 0o640, "new": 0o600} {
+		info, err := os.Stat(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != want {
+			t.Errorf("%s mode = %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestReadOptionalReportsAbsenceOnReadError(t *testing.T) {
+	fsys := faultFS{FS: DirFS(newRepo(t, nil)), failRead: "f"}
+	data, exists, err := readOptional(fsys, "f")
+	if !errors.Is(err, errFault) || exists || data != nil {
+		t.Errorf("readOptional = %q, %v, %v", data, exists, err)
+	}
+}
+
+func TestWorkFileKeepsTheFirstOfEquallyRankedVersions(t *testing.T) {
+	ws := &workspace.Workspace{Modules: []*workspace.Module{
+		{Dir: "a", GoVersion: "first"},
+		{Dir: "b", GoVersion: "second"},
+	}}
+	_, err := workFile(ws)
+	if err == nil || !strings.Contains(err.Error(), "first") {
+		t.Errorf("err = %v, want the first version", err)
 	}
 }
 

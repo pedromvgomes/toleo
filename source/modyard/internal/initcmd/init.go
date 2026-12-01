@@ -129,9 +129,15 @@ type dirFS struct {
 	root string
 }
 
-// WriteFile writes the file under the root; a new file is readable by all.
+// WriteFile writes the file under the root. An existing file keeps its mode; a
+// new file is readable and writable by its owner only.
 func (d dirFS) WriteFile(name string, data []byte) error {
-	return os.WriteFile(filepath.Join(d.root, filepath.FromSlash(name)), data, 0o644)
+	path := filepath.Join(d.root, filepath.FromSlash(name))
+	mode := os.FileMode(0o600)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	}
+	return os.WriteFile(path, data, mode)
 }
 
 // Command returns the "init" command, run in the working directory of its
