@@ -103,8 +103,8 @@ func TestPrintError(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var buf bytes.Buffer
 			got := output.NewPrinter(tt.json, &buf).PrintError("show", tt.err)
-			if !errors.Is(got, tt.err) {
-				t.Errorf("returned %v, want %v", got, tt.err)
+			if got != tt.err {
+				t.Errorf("returned %v, want the error itself, %v", got, tt.err)
 			}
 			if buf.String() != tt.want {
 				t.Errorf("output = %q, want %q", buf.String(), tt.want)
