@@ -63,6 +63,11 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   built from `internal/workspace`, `internal/history` and `internal/plan`. `--since` starts every
   module's history at one revision, `-v` lists the commits of changed modules, `--json` prints
   the envelope.
+- `internal/checkcmd` is `modyard check`, the CI gate: it runs every registered `Check` and exits
+  non-zero when a `Finding` has severity `Error`. The workspace checks always run; the
+  release-branch checks run on the branch the configuration's `release.branch` names, or on any
+  branch with `--release`. Another package adds a check with `checkcmd.Register`. Each finding has
+  a stable id, so ids are part of the `--json` interface.
 - Releases are signed with the minisign key embedded from `internal/app/minisign.pub`.
 
 ## Coverage

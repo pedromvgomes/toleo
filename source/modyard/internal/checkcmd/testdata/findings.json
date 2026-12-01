@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "command": "check",
+  "data": {
+    "checks": [
+      {
+        "id": "unlisted-module",
+        "severity": "error",
+        "module": "extra",
+        "message": "has a go.mod but is neither listed under modules nor under exclude"
+      },
+      {
+        "id": "go-directive-divergent",
+        "severity": "warning",
+        "module": "",
+        "message": "modules declare different go directives: 1.26, 1.27"
+      }
+    ],
+    "ok": false
+  }
+}

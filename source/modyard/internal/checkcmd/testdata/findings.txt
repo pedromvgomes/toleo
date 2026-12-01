@@ -1,0 +1,4 @@
+error:
+  [unlisted-module] extra: has a go.mod but is neither listed under modules nor under exclude
+warning:
+  [go-directive-divergent] modules declare different go directives: 1.26, 1.27
