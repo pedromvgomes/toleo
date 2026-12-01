@@ -1,0 +1,223 @@
+package gosum
+
+import (
+	"bytes"
+	"encoding/json"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/vipengele/modyard/internal/git/gittest"
+)
+
+var commitTime = time.Date(2026, 3, 4, 5, 6, 7, 0, time.FixedZone("x", 3600))
+
+func readFile(t *testing.T, p ...string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(p...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestSeedProxyLaysOutTheModule(t *testing.T) {
+	dir := t.TempDir()
+	fsys := tree()
+	rel := Planned{Path: "example.com/Repo/libs/a", Version: "v0.2.0", Dir: "libs/a", Time: commitTime}
+	if err := SeedProxy(dir, []Planned{rel}, fsys); err != nil {
+		t.Fatal(err)
+	}
+	v := filepath.Join(dir, "example.com", "!repo", "libs", "a", "@v")
+	if got := readFile(t, v, "list"); got != "v0.2.0\n" {
+		t.Errorf("list = %q", got)
+	}
+	wantInfo := `{"Version":"v0.2.0","Time":"2026-03-04T04:06:07Z"}`
+	if got := readFile(t, v, "v0.2.0.info"); got != wantInfo {
+		t.Errorf("info = %q, want %q", got, wantInfo)
+	}
+	var parsed struct{ Version, Time string }
+	if err := json.Unmarshal([]byte(readFile(t, v, "v0.2.0.info")), &parsed); err != nil {
+		t.Errorf("info is not JSON: %v", err)
+	}
+	if got := readFile(t, v, "v0.2.0.mod"); got != "module "+modA+"\n\ngo 1.22\n" {
+		t.Errorf("mod = %q", got)
+	}
+	var want bytes.Buffer
+	if err := ModuleZip(fsys, "libs/a", rel.Path, rel.Version, &want); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, v, "v0.2.0.zip"); got != want.String() {
+		t.Error("zip differs from ModuleZip")
+	}
+}
+
+func TestSeedProxyEscapesUppercaseVersions(t *testing.T) {
+	dir := t.TempDir()
+	rel := Planned{Path: modA, Version: "v1.0.0-RC.1", Dir: "libs/a", Time: commitTime}
+	if err := SeedProxy(dir, []Planned{rel}, tree()); err != nil {
+		t.Fatal(err)
+	}
+	v := filepath.Join(dir, "example.com", "repo.git", "libs", "a", "@v")
+	for _, ext := range []string{".info", ".mod", ".zip"} {
+		if _, err := os.Stat(filepath.Join(v, "v1.0.0-!r!c.1"+ext)); err != nil {
+			t.Error(err)
+		}
+	}
+	if got := readFile(t, v, "list"); got != "v1.0.0-RC.1\n" {
+		t.Errorf("list = %q, want the unescaped version", got)
+	}
+}
+
+func TestSeedProxyMergesTheListAndIsIdempotent(t *testing.T) {
+	dir := t.TempDir()
+	v := filepath.Join(dir, "example.com", "repo.git", "libs", "a", "@v")
+	if err := os.MkdirAll(v, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(v, "list"), []byte("v0.10.0\nv0.1.0\nv0.2.0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rels := []Planned{
+		{Path: modA, Version: "v0.2.0", Dir: "libs/a", Time: commitTime},
+		{Path: modA, Version: "v0.3.0", Dir: "libs/a", Time: commitTime},
+	}
+	for range 2 {
+		if err := SeedProxy(dir, rels, tree()); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := readFile(t, v, "list"), "v0.1.0\nv0.2.0\nv0.3.0\nv0.10.0\n"; got != want {
+			t.Errorf("list = %q, want %q", got, want)
+		}
+	}
+}
+
+func TestSeedProxyFails(t *testing.T) {
+	tests := []struct {
+		name, want string
+		rel        Planned
+		fsys       fs.FS
+		prepare    func(dir string)
+	}{
+		{"bad module path", "seed proxy with bad path@v0.2.0", Planned{Path: "bad path", Version: "v0.2.0", Dir: "libs/a"}, tree(), nil},
+		{"bad version", "@bad/version", Planned{Path: modA, Version: "bad/version", Dir: "libs/a"}, tree(), nil},
+		{"missing go.mod", "libs/z/go.mod", Planned{Path: modA, Version: "v0.2.0", Dir: "libs/z"}, tree(), nil},
+		{"zip fails", "not canonical", Planned{Path: modA, Version: "v0.2", Dir: "libs/a"}, tree(), nil},
+		{"unwritable directory", "not a directory", Planned{Path: modA, Version: "v0.2.0", Dir: "libs/a"}, tree(), func(dir string) {
+			if err := os.WriteFile(filepath.Join(dir, "example.com"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"unreadable list", "is a directory", Planned{Path: modA, Version: "v0.2.0", Dir: "libs/a"}, tree(), func(dir string) {
+			mkdir(t, dir, "example.com", "repo.git", "libs", "a", "@v", "list")
+		}},
+		{"unwritable file", "is a directory", Planned{Path: modA, Version: "v0.2.0", Dir: "libs/a"}, tree(), func(dir string) {
+			mkdir(t, dir, "example.com", "repo.git", "libs", "a", "@v", "v0.2.0.info")
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tt.prepare != nil {
+				tt.prepare(dir)
+			}
+			err := SeedProxy(dir, []Planned{tt.rel}, tt.fsys)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("err = %v, want one containing %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func mkdir(t *testing.T, p ...string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(p...), 0o750); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestSeededProxyServesTheGoCommand releases libs/a, which no tag names, builds services/b
+// against it from a seeded file proxy, and checks that the go.sum lines UpdateSums writes
+// are the ones the go command wants: the build passes under -mod=readonly and -mod=mod and
+// changes neither go.mod nor go.sum, and the hashes equal those `go mod download` reports.
+func TestSeededProxyServesTheGoCommand(t *testing.T) {
+	goRun, ok := execGo()
+	if !ok {
+		t.Skip("no go binary on PATH")
+	}
+	const (
+		pathA = "github.com/example/a"
+		pathB = "github.com/example/b"
+	)
+	goModB := "module " + pathB + "\n\ngo 1.22\n\nrequire " + pathA + " v0.2.0\n"
+	r := gittest.NewRepo(t)
+	r.Write("libs/a/go.mod", "module "+pathA+"\n\ngo 1.22\n")
+	r.Write("libs/a/a.go", "package a\n\nfunc Hello() string { return \"hi\" }\n")
+	r.Write("services/b/go.mod", goModB)
+	r.Write("services/b/main.go", "package main\n\nimport \"github.com/example/a\"\n\nfunc main() { println(a.Hello()) }\n")
+	r.Commit("feat: modules", ".")
+
+	fsys, err := Archive(r.Path(), "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := t.TempDir()
+	if err := SeedProxy(proxy, []Planned{{Path: pathA, Version: "v0.2.0", Dir: "libs/a", Time: commitTime}}, fsys); err != nil {
+		t.Fatal(err)
+	}
+
+	var env []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GIT_") {
+			env = append(env, kv)
+		}
+	}
+	env = append(env, "GOFLAGS=-modcacherw", "GOENV=off", "GOTOOLCHAIN=local", "GOWORK=off", "GOSUMDB=off",
+		"GOPRIVATE=", "GONOPROXY=", "GONOSUMDB=", "GOINSECURE=",
+		"GOPROXY=file://"+filepath.ToSlash(proxy), "GOMODCACHE="+t.TempDir())
+
+	out, err := goRun(t.TempDir(), env, "mod", "download", "-json", pathA+"@v0.2.0")
+	if err != nil {
+		t.Fatalf("go mod download: %v", err)
+	}
+	var got struct{ Sum, GoModSum string }
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("parse go mod download output %q: %v", out, err)
+	}
+	zipHash, modHash, err := Hashes(filepath.Join(proxy, "github.com", "example", "a", "@v", "v0.2.0.zip"),
+		[]byte("module "+pathA+"\n\ngo 1.22\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Sum != zipHash || got.GoModSum != modHash {
+		t.Errorf("go command records %s %s, Hashes returns %s %s", got.Sum, got.GoModSum, zipHash, modHash)
+	}
+
+	consumer := filepath.Join(t.TempDir(), "b")
+	mkdir(t, consumer)
+	goSum := UpdateSums(nil, []Entry{{Module: pathA, Version: "v0.2.0", ZipHash: zipHash, ModHash: modHash}})
+	for name, data := range map[string]string{
+		"go.mod":  goModB,
+		"go.sum":  string(goSum),
+		"main.go": "package main\n\nimport \"github.com/example/a\"\n\nfunc main() { println(a.Hello()) }\n",
+	} {
+		if err := os.WriteFile(filepath.Join(consumer, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, flags := range []string{"-mod=readonly", "-mod=mod"} {
+		benv := append(append([]string{}, env...), "GOFLAGS="+flags+" -modcacherw", "GOMODCACHE="+t.TempDir())
+		if _, err := goRun(consumer, benv, "build", "./..."); err != nil {
+			t.Fatalf("go build with %s: %v", flags, err)
+		}
+		if g := readFile(t, consumer, "go.mod"); g != goModB {
+			t.Errorf("go.mod changed under %s: %q", flags, g)
+		}
+		if g := readFile(t, consumer, "go.sum"); g != string(goSum) {
+			t.Errorf("go.sum changed under %s: %q", flags, g)
+		}
+	}
+}
