@@ -118,6 +118,18 @@ func TestRunLeavesGoDirectiveLowerToTheBuiltInCheck(t *testing.T) {
 	}
 }
 
+func TestRunReportsGoDirectiveLowerWhereTheBuiltInCheckSkipsIt(t *testing.T) {
+	c, _ := context(t, "v0.1.0", "", false, fstest.MapFS{
+		"a/go.mod": {Data: []byte("module example.com/a\n\ngo 1.27\n")},
+		"b/go.mod": {Data: []byte("module example.com/b\n\nrequire example.com/a v0.1.0\n")},
+	})
+	got, err := run(c)
+	want := []checkcmd.Finding{{ID: GoDirectiveLower, Severity: checkcmd.Error, Module: "b", Message: "go 1.16 is lower than go 1.27 of example.com/a"}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("run = %+v, %v; want %+v", got, err, want)
+	}
+}
+
 func TestRunReportsTagsGitCannotList(t *testing.T) {
 	c, g := context(t, "v0.1.0", "", false, nil)
 	g.FailNext("Tags", errors.New("boom"))

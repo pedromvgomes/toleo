@@ -1,11 +1,13 @@
 package guard
 
 import (
+	goversion "go/version"
 	"strings"
 	"sync"
 
 	"github.com/vipengele/modyard/internal/checkcmd"
 	"github.com/vipengele/modyard/internal/planfile"
+	"github.com/vipengele/modyard/internal/workspace"
 )
 
 // CheckID names the check [Register] adds. Its findings carry the ID of the
@@ -16,9 +18,11 @@ var registerOnce sync.Once
 
 // Register adds the guardrails to "modyard check" as an error-severity check,
 // once however often it is called. Each [Violation] is one finding with the
-// violation's ID, module and detail. [GoDirectiveLower] is not reported: the
-// built-in go-directive-lower check of "modyard check" judges the same
-// condition at error severity, so a second finding would repeat it.
+// violation's ID, module and detail. [GoDirectiveLower] is reported only where
+// the built-in go-directive-lower check of "modyard check" would not: that
+// check judges a require at error severity when both go directives are valid,
+// so a second finding would repeat it, but it skips a module without a go
+// directive, which the guard judges as go 1.16.
 func Register() {
 	registerOnce.Do(func() {
 		checkcmd.Register(checkcmd.Check{ID: CheckID, Run: run})
@@ -53,12 +57,25 @@ func run(c *checkcmd.Context) ([]checkcmd.Finding, error) {
 	}
 	var out []checkcmd.Finding
 	for _, v := range violations {
-		if v.ID == GoDirectiveLower {
+		if v.ID == GoDirectiveLower && builtInReports(c.Workspace, v) {
 			continue
 		}
 		out = append(out, checkcmd.Finding{ID: v.ID, Severity: checkcmd.Error, Module: v.Module, Message: v.Detail})
 	}
 	return out, nil
+}
+
+// builtInReports reports whether the built-in go-directive-lower check
+// reports v: its module and the workspace module the violation names both
+// carry a valid go directive.
+func builtInReports(ws *workspace.Workspace, v Violation) bool {
+	for _, e := range ws.Edges {
+		if e.Dependent.Dir == v.Module && strings.HasSuffix(v.Detail, " of "+e.Dependency.Path) &&
+			goversion.IsValid("go"+e.Dependent.GoVersion) && goversion.IsValid("go"+e.Dependency.GoVersion) {
+			return true
+		}
+	}
+	return false
 }
 
 // tagVersions returns, per module directory, the versions the module is
