@@ -310,7 +310,7 @@ func TestCheckRunsTheWorkspaceChecks(t *testing.T) {
 
 func TestHelpListsEveryCommand(t *testing.T) {
 	got := run(t, testDeps(t, newServer(t)), "--help")
-	for _, name := range []string{"version", "update", "init", "graph", "status", "check"} {
+	for _, name := range []string{"version", "update", "init", "graph", "status", "check", "verify"} {
 		if !strings.Contains(got.stdout, "\n  "+name+" ") {
 			t.Errorf("help lacks %q:\n%s", name, got.stdout)
 		}
@@ -326,5 +326,16 @@ func TestCheckReportsGuardrailViolations(t *testing.T) {
 	got := runIn(t, testDeps(t, newServer(t)), r.Path(), "check")
 	if got.code != 1 || !strings.Contains(got.stdout, "[replace-directive] b: replace example.com/a => ../a") {
 		t.Errorf("exit code = %d, stdout %q, stderr %q; want 1 and the replace-directive guardrail", got.code, got.stdout, got.stderr)
+	}
+}
+
+func TestVerifyReportsTheModulesOfAGitRepository(t *testing.T) {
+	r := gittest.NewRepo(t)
+	r.Write(".modyard.yaml", "version: 1\nmodules:\n  - path: a\n")
+	r.Write("a/go.mod", "module example.com/a\n\ngo 1.26\n")
+	r.Commit("chore: start", ".")
+	got := runIn(t, testDeps(t, newServer(t)), r.Path(), "verify")
+	if got.code != 0 || !strings.Contains(got.stdout, "changed since tag: a") {
+		t.Errorf("exit code = %d, stdout %q, stderr %q; want a passing verify listing a as changed", got.code, got.stdout, got.stderr)
 	}
 }

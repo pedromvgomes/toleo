@@ -21,6 +21,7 @@ import (
 	"github.com/vipengele/modyard/internal/guard"
 	"github.com/vipengele/modyard/internal/initcmd"
 	"github.com/vipengele/modyard/internal/statuscmd"
+	"github.com/vipengele/modyard/internal/verifycmd"
 )
 
 // PathsLayout is the directory layout of every directory modyard resolves, the
@@ -75,7 +76,7 @@ func Production() Deps {
 	return Deps{Build: buildinfo.Read()}
 }
 
-// New returns modyard's App, holding "version", "update", "init", "graph", "status" and "check", with the
+// New returns modyard's App, holding "version", "update", "init", "graph", "status", "check" and "verify", with the
 // background update check around every command not annotated
 // [spec.SkipUpdateCheck]. A development build, whose version is not a release,
 // starts no background check, and "update" refuses it.
@@ -105,6 +106,7 @@ func newApp(d Deps, updateCfg update.Config) *cli.App {
 	a.Add(statuscmd.Command())
 	guard.Register()
 	a.Add(checkcmd.Command(checkcmd.Deps{}))
+	a.Add(verifycmd.Command(verifycmd.Deps{}))
 	return a
 }
 
