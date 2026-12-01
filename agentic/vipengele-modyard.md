@@ -68,6 +68,11 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   release-branch checks run on the branch the configuration's `release.branch` names, or on any
   branch with `--release`. Another package adds a check with `checkcmd.Register`. Each finding has
   a stable id, so ids are part of the `--json` interface.
+- `internal/guard` is the release guardrails over each module's `go.mod`: `Check` is pure (values
+  in, `Violation`s out) and flags replace directives, local paths, pseudo-versions, unreleased or
+  stale workspace dependencies, and a lower `go` directive than a dependency's. `guard.Register`
+  adds it to `modyard check` as the `release-guardrails` check, once; `internal/app` calls it
+  before building the check command. Each finding carries the violation's id.
 - Releases are signed with the minisign key embedded from `internal/app/minisign.pub`.
 
 ## Coverage
