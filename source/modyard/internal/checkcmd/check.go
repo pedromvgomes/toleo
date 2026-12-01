@@ -52,10 +52,10 @@ const (
 
 // The stable ids of the workspace checks.
 const (
-	IDUnlistedModule      = "unlisted-module"
-	IDBumpOnEdge          = "bump-on-edge"
-	IDGoDirectiveLower    = "go-directive-lower"
-	IDGoDirectiveDivergen = "go-directive-divergent"
+	IDUnlistedModule       = "unlisted-module"
+	IDBumpOnEdge           = "bump-on-edge"
+	IDGoDirectiveLower     = "go-directive-lower"
+	IDGoDirectiveDivergent = "go-directive-divergent"
 )
 
 // The flags of "check".
@@ -109,7 +109,8 @@ type Check struct {
 	Run func(c *Context) ([]Finding, error)
 }
 
-// registered holds the checks other packages added, after the built-ins.
+// registered holds every check added with Register: the release checks checkcmd
+// registers from init in release.go, plus any other packages add.
 var registered []Check
 
 // Register adds c to the checks every run executes, after the built-in ones
@@ -257,7 +258,7 @@ func workspaceChecks() []Check {
 		{ID: IDUnlistedModule, Run: unlistedModule},
 		{ID: IDBumpOnEdge, Run: bumpOnEdge},
 		{ID: IDGoDirectiveLower, Run: goDirectiveLower},
-		{ID: IDGoDirectiveDivergen, Run: goDirectiveDivergent},
+		{ID: IDGoDirectiveDivergent, Run: goDirectiveDivergent},
 	}
 }
 
