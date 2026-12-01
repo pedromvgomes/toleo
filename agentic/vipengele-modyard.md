@@ -21,6 +21,11 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   `Effects` helper whose `DryRun` records what `--dry-run` would do instead of doing it. Commands
   add `JSONFlag` and `DryRunFlag` and read them with `PrinterFor` and `EffectsFor`. Each command's
   data is part of the JSON interface, so changing its shape bumps `SchemaVersion`.
+- `internal/git` is how modyard reaches a repository: a `Git` interface (tags, log, file and tree
+  reads, tagging, pushing, status) implemented by running the `git` binary through an injectable
+  `Runner`. Callers depend on the interface; tests use `internal/git/gittest`, which has an
+  in-memory `Fake` and a helper that builds a real temporary repository. The contract test there
+  holds the two to the same behaviour, so a change to one is a change to both.
 - Releases are signed with the minisign key embedded from `internal/app/minisign.pub`.
 
 ## Coverage
