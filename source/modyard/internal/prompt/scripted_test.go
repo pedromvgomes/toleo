@@ -74,8 +74,11 @@ func TestScriptedConfirm(t *testing.T) {
 	if ok, err := NewScripted(ScriptedAnswers{Yes: true}, nil).Confirm("go?"); err != nil || !ok {
 		t.Errorf("Confirm under yes = %v, %v", ok, err)
 	}
-	_, err := NewScripted(ScriptedAnswers{}, nil).Confirm("go?")
+	ok, err := NewScripted(ScriptedAnswers{}, nil).Confirm("go?")
 	checkErr(t, err, "pass --yes")
+	if ok {
+		t.Error("Confirm with no answer = true, want false")
+	}
 }
 
 func TestScriptedSelectModules(t *testing.T) {
