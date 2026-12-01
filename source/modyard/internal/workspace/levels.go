@@ -74,7 +74,7 @@ func (w *Workspace) cycleError(stuck []*Module) error {
 }
 
 func cycleErr(cycle []*Module) error {
-	names := make([]string, 0, len(cycle)+1)
+	var names []string
 	for _, m := range cycle {
 		names = append(names, m.Dir)
 	}

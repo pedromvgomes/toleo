@@ -14,7 +14,8 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
-	"sort"
+	"slices"
+	"strings"
 
 	"golang.org/x/mod/modfile"
 
@@ -209,7 +210,7 @@ func (w *Workspace) Dependents(m *Module) []*Module {
 }
 
 func sortByDir(ms []*Module) {
-	sort.Slice(ms, func(i, j int) bool { return ms[i].Dir < ms[j].Dir })
+	slices.SortFunc(ms, func(a, b *Module) int { return strings.Compare(a.Dir, b.Dir) })
 }
 
 func sortedByDir(ms []*Module) []*Module {

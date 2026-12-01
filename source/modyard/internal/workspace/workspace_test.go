@@ -245,3 +245,19 @@ func TestDependentsExcludeTheModuleOnACycle(t *testing.T) {
 		t.Errorf("Dependents(a) = %v, want [b]", g)
 	}
 }
+
+func TestDependenciesAreOrderedByDirectoryNotByRequireOrder(t *testing.T) {
+	fsys := fstest.MapFS{
+		"a/go.mod": gomod("example.com/r/a"),
+		"b/go.mod": gomod("example.com/r/b"),
+		"c/go.mod": gomod("example.com/r/c"),
+		"z/go.mod": gomod("example.com/r/z", "example.com/r/c", "example.com/r/a", "example.com/r/b"),
+	}
+	w := mustLoad(t, fsys, cfgOf("z", "c", "b", "a"))
+	if got, want := dirs(w.Dependencies(w.Module("z"))), []string{"a", "b", "c"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Dependencies(z) = %v, want %v", got, want)
+	}
+	if got, want := dirs(w.DirectDependents(w.Module("a"))), []string{"z"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("DirectDependents(a) = %v, want %v", got, want)
+	}
+}
