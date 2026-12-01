@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "command": "verify",
+  "data": {
+    "violations": [
+      {
+        "id": "unreleased-dependency",
+        "module": "libs/c",
+        "detail": "require example.com/b v0.9.0"
+      }
+    ],
+    "requires": [
+      {
+        "module": "libs/b",
+        "requires": "libs/a",
+        "version": "v0.1.0",
+        "resolved": true
+      },
+      {
+        "module": "libs/c",
+        "requires": "libs/b",
+        "version": "v0.9.0",
+        "resolved": false
+      }
+    ],
+    "modules": [
+      {
+        "path": "libs/a",
+        "tag": "libs/a/v0.1.0",
+        "changed_since_tag": true
+      },
+      {
+        "path": "libs/b",
+        "tag": "libs/b/v0.1.0",
+        "changed_since_tag": false
+      },
+      {
+        "path": "libs/c",
+        "tag": "libs/c/v0.1.0",
+        "changed_since_tag": true
+      }
+    ],
+    "order": [
+      [
+        "libs/a"
+      ],
+      [
+        "libs/b"
+      ],
+      [
+        "libs/c"
+      ]
+    ],
+    "ok": false
+  }
+}
