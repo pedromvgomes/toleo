@@ -149,7 +149,7 @@ func build(fsys fs.FS, g git.Git, since string) (Result, error) {
 	if err != nil {
 		return Result{}, &output.Error{Code: CodeWorkspace, Message: err.Error()}
 	}
-	head, err := g.LastCommitTouching(".", "HEAD")
+	head, err := g.ResolveRev("HEAD")
 	var hist history.History
 	if err == nil {
 		hist, err = history.Collect(g, *ws, head)

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,6 +14,8 @@ import (
 	"go.vipengele.org/update"
 	"go.vipengele.org/update/updatecmd"
 	"go.vipengele.org/update/updatetest"
+
+	"github.com/vipengele/modyard/internal/git/gittest"
 )
 
 // testVersion is the version the App under test runs as, and servedVersion the
@@ -271,17 +272,15 @@ func TestGraphShowsTheWorkspace(t *testing.T) {
 }
 
 func TestStatusShowsTheModulesOfAGitRepository(t *testing.T) {
-	dir := newTwoModuleRepo(t)
+	r := gittest.NewRepo(t)
+	r.Write("libs/a/go.mod", "module example.com/a\n\ngo 1.22\n")
+	r.Write("libs/b/go.mod", "module example.com/b\n\ngo 1.24.1\n")
+	dir := r.Path()
 	d := testDeps(t, newServer(t))
 	if got := runIn(t, d, dir, "init"); got.code != 0 {
 		t.Fatalf("init exit code = %d; stderr %q", got.code, got.stderr)
 	}
-	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "feat: start"}} {
-		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
+	r.Commit("feat: start", ".")
 	got := runIn(t, d, dir, "status")
 	if got.code != 0 {
 		t.Fatalf("exit code = %d, want 0; stderr %q", got.code, got.stderr)

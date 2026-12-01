@@ -298,6 +298,18 @@ func (f *Fake) LastCommitTouching(path, rev string) (string, error) {
 	return "", f.shallowOr(rev, fmt.Errorf("no commit reachable from %s touches %s", rev, path))
 }
 
+// ResolveRev returns the SHA of the commit rev names.
+func (f *Fake) ResolveRev(rev string) (string, error) {
+	if err := f.fail("ResolveRev"); err != nil {
+		return "", err
+	}
+	idx, err := f.resolve(rev)
+	if err != nil {
+		return "", err
+	}
+	return f.commits[idx].SHA, nil
+}
+
 // ShowFile returns the contents SetFile set for path at rev or at the newest earlier commit.
 func (f *Fake) ShowFile(rev, path string) ([]byte, error) {
 	if err := f.fail("ShowFile"); err != nil {

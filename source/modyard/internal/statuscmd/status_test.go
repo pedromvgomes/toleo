@@ -219,6 +219,30 @@ func TestUntaggedModuleShowsDashForItsCurrentVersion(t *testing.T) {
 	}
 }
 
+func TestHeadIsTheNewestCommitEvenWhenItTouchesNothing(t *testing.T) {
+	r := gittest.NewRepo(t)
+	for name, content := range modules {
+		r.Write(name, content)
+	}
+	r.Commit("chore: start", ".")
+	r.Write("libs/a/a.go", "package a\n")
+	r.Commit("feat: add a", "libs/a")
+	head := r.Commit("fix: force release")
+	got := execute(t, r.Path(), "--json")
+	if got.code != 0 {
+		t.Fatalf("exit %d, stderr %q", got.code, got.stderr)
+	}
+	var env struct {
+		Data Result `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(got.stdout), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Data.Head != head {
+		t.Errorf("head = %q, want the empty commit %q", env.Data.Head, head)
+	}
+}
+
 func TestErrorsExitNonZeroWithTheirCodes(t *testing.T) {
 	notRepo := t.TempDir()
 	if err := os.WriteFile(filepath.Join(notRepo, ".modyard.yaml"), []byte("version: 1\nmodules: []\n"), 0o644); err != nil {
