@@ -1,0 +1,7 @@
+{
+  "modyard": {
+    "covered": 784,
+    "total": 784,
+    "producer": "go 1.27.4"
+  }
+}
