@@ -10,8 +10,9 @@ import (
 	"io"
 )
 
-// SchemaVersion is the version of the envelope layout. It changes only when a
-// field of the envelope itself changes meaning, never for a command's data.
+// SchemaVersion is the version of the JSON interface. Each command's data is
+// part of that interface, so it changes whenever the envelope or the shape of
+// any command's data changes.
 const SchemaVersion = 1
 
 // CodeInternal is the code of an error that is not an [Error].
