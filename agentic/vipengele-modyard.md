@@ -58,6 +58,11 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   from a bad one), `Write` renders it in a stable order so equal plans give equal bytes, `Validate`
   checks it against a `workspace.Workspace`, and `Pending` returns the releases whose tags are not
   yet in a given tag list. It does no git I/O.
+- `internal/prompt` asks the release questions through the `Prompter` interface (`ConfirmVersion`,
+  `EditNotes`, `Confirm`, `SelectModules`). `New` returns the `huh`-based `Interactive` prompter when
+  stdin is a terminal and `--yes` is not set, drawing on stderr so stdout carries only the result,
+  and `Scripted` otherwise, which answers from `ScriptedAnswers` (flags) and errors naming the flag
+  that would have answered a question it has no answer for.
 - `internal/statuscmd` is `modyard status`: a read-only view of what every module would release at
   HEAD (current and next version, bump, level, and whether it changed, cascades or is affected),
   built from `internal/workspace`, `internal/history` and `internal/plan`. `--since` starts every
