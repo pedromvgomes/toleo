@@ -32,6 +32,7 @@ type Planned struct {
 // it already holds, one per line in semver order and without duplicates. Seeding the same
 // releases twice leaves the same bytes. Each file is written only once the release's go.mod
 // and zip have been read, so a release that fails to build leaves nothing of its own behind.
+// "list" is written last: a version is named in it only once its other three files exist.
 func SeedProxy(dir string, releases []Planned, fsys fs.FS) error {
 	for _, r := range releases {
 		if err := seedRelease(dir, r, fsys); err != nil {
@@ -71,10 +72,10 @@ func seedRelease(dir string, r Planned, fsys fs.FS) error {
 		name string
 		data []byte
 	}{
-		{"list", list},
 		{escVersion + ".info", []byte(info)},
 		{escVersion + ".mod", goMod},
 		{escVersion + ".zip", zipData.Bytes()},
+		{"list", list},
 	} {
 		if err := os.WriteFile(filepath.Join(versions, f.name), f.data, 0o600); err != nil {
 			return err

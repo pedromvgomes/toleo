@@ -132,6 +132,19 @@ func TestSeedProxyFails(t *testing.T) {
 	}
 }
 
+func TestSeedProxyLeavesTheVersionOutOfTheListWhenAFileFails(t *testing.T) {
+	dir := t.TempDir()
+	mkdir(t, dir, "example.com", "repo.git", "libs", "a", "@v", "v0.2.0.info")
+	rel := Planned{Path: modA, Version: "v0.2.0", Dir: "libs/a"}
+	if err := SeedProxy(dir, []Planned{rel}, tree()); err == nil {
+		t.Fatal("SeedProxy succeeded, want an error")
+	}
+	list := filepath.Join(dir, "example.com", "repo.git", "libs", "a", "@v", "list")
+	if data, err := os.ReadFile(list); err == nil && strings.Contains(string(data), "v0.2.0") {
+		t.Errorf("list = %q, want it not to name v0.2.0", data)
+	}
+}
+
 func mkdir(t *testing.T, p ...string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Join(p...), 0o750); err != nil {
