@@ -5,7 +5,7 @@ package main
 import (
 	"os"
 
-	"github.com/vipengele/modyard/source/internal/app"
+	"github.com/vipengele/modyard/internal/app"
 )
 
 // exit ends the process with a code. A test replaces it to run main in-process.

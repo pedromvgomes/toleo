@@ -1,3 +1,7 @@
+// The declared path is the repo, not this directory, so imports read
+// github.com/vipengele/modyard/internal/... rather than repeating
+// source/modyard in every one. The cost is that the Go toolchain cannot fetch
+// this module with `go install`: modyard ships as signed release binaries.
 module github.com/vipengele/modyard
 
 go 1.27.4
