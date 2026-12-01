@@ -1,0 +1,7 @@
+{
+  "modyard": {
+    "above": 0,
+    "worst": 4,
+    "producer": "go 1.27.4"
+  }
+}
