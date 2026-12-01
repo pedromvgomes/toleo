@@ -47,6 +47,12 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   pre-release rules), `Initial` gives a never-released module its first version, `Validate` checks
   that a proposed version is valid semver and greater than the current one, and `NeedsMigration`
   reports whether it enters a major of 2 or higher, which changes the module path. It does no I/O.
+- `internal/history` reads git through `git.Git`: `Collect` gives every workspace module its latest
+  release tag (or a bootstrap/go.mod start when it has none) and the commits since. It decides
+  nothing about what those commits mean.
+- `internal/plan` is the pure change detection: `Compute` takes the workspace, the configuration and
+  a `history.History` and returns, per module, whether it changed, which changed modules affect it
+  through requires, whether it cascades, and its suggested next version. It does no I/O.
 - Releases are signed with the minisign key embedded from `internal/app/minisign.pub`.
 
 ## Coverage
