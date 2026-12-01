@@ -38,6 +38,10 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
 - `internal/graphcmd` is `modyard graph`: a read-only view of the workspace built with
   `internal/workspace` — each module's path, `go` version, tag prefix, level and direct
   requirements (with `bump_on`), plus the modules grouped by level — in human and `--json` form.
+- `internal/commits` is a pure parser for Conventional Commits 1.0 messages: `Parse(subject, body)`
+  returns a `Message` (type, scope, breaking flag, description, `Footer`s). A header that does not
+  match the grammar yields `Conventional: false` rather than an error. Only the header and the
+  body's last-paragraph footers count; a squash commit's bullet list is ignored. It does no I/O.
 - Releases are signed with the minisign key embedded from `internal/app/minisign.pub`.
 
 ## Coverage
