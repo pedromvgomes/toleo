@@ -323,8 +323,13 @@ func cmdCat(args []string) error {
 				return err
 			}
 			defer rc.Close()
-			_, err = io.Copy(os.Stdout, rc)
-			return err
+			// A module zip holds at most MaxZipFile bytes, so no file in one
+			// is larger; the cap bounds what a crafted zip can expand to.
+			// Reaching EOF first is the normal case.
+			if _, err := io.CopyN(os.Stdout, rc, modzip.MaxZipFile); err != nil && err != io.EOF {
+				return err
+			}
+			return nil
 		}
 	}
 	fmt.Print("(absent)")
