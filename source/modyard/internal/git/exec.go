@@ -14,7 +14,8 @@ type Runner func(dir string, args ...string) ([]byte, error)
 
 // RunGit is the Runner that executes the git binary found on PATH as `git -C dir args...`.
 func RunGit(dir string, args ...string) ([]byte, error) {
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	// The binary is the constant "git", started without a shell, and every argument is assembled by Exec from values modyard supplies, never from external input.
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...) // #nosec G204 -- constant binary, no shell, trusted arguments
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

@@ -48,7 +48,8 @@ func hermeticEnv() []string {
 
 // hermeticRunner is a git.Runner that runs git under hermeticEnv.
 func hermeticRunner(dir string, args ...string) ([]byte, error) {
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	// The binary is the constant "git", started without a shell, and every argument comes from test code.
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...) // #nosec G204 -- constant binary, no shell, trusted arguments
 	cmd.Env = hermeticEnv()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
