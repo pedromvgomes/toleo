@@ -88,6 +88,12 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   under Breaking only), `Section.String` renders it, and `Prepend` and `Extract` write and read a
   version's `## ` section of a `CHANGELOG.md` (`Extract` returns `NotFoundError` as a value). It
   reads no files and runs no git commands.
+- `internal/github` is how modyard reaches the GitHub REST API: a `Client` interface (pull requests,
+  releases, Actions secrets, App installations) with `ErrNotFound` and `ErrUnauthorized`. `NewREST`
+  is the `net/http` implementation; `ResolveRepo` (`GITHUB_REPOSITORY`, else the origin remote) and
+  `ResolveToken` (`GH_TOKEN`, `GITHUB_TOKEN`, else `gh auth token`) take their environment as
+  arguments. Callers depend on the interface; tests use `internal/github/githubtest`, an in-memory
+  fake.
 - Releases are signed with the minisign key embedded from `internal/app/minisign.pub`.
 
 ## Coverage
