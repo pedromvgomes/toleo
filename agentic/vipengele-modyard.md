@@ -73,6 +73,11 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   stale workspace dependencies, and a lower `go` directive than a dependency's. `guard.Register`
   adds it to `modyard check` as the `release-guardrails` check, once; `internal/app` calls it
   before building the check command. Each finding carries the violation's id.
+- `internal/verifycmd` is `modyard verify`: a read-only, network-free check that HEAD is consistent
+  with the existing tags. It reports the `internal/guard` violations, resolves each workspace
+  require against the tags that exist, lists the modules changed since their latest tag, and gives
+  the order a release would tag them in. It exits non-zero (code `failed`) on a violation or an
+  unresolved require; `--json` prints the envelope.
 - Releases are signed with the minisign key embedded from `internal/app/minisign.pub`.
 
 ## Coverage
