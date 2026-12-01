@@ -14,7 +14,9 @@ import (
 	cli "go.vipengele.org/cli/core"
 	"go.vipengele.org/cli/spec"
 
+	"github.com/vipengele/modyard/internal/git"
 	"github.com/vipengele/modyard/internal/git/gittest"
+	"github.com/vipengele/modyard/internal/history"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files")
@@ -307,5 +309,36 @@ func TestWithoutAWorkDirItRunsInTheProcessDirectory(t *testing.T) {
 	t.Chdir(t.TempDir())
 	if r := execute(t, ""); r.code == 0 || !strings.Contains(r.stderr, ".modyard.yaml") {
 		t.Errorf("exit %d, stderr %q, want the missing configuration reported", r.code, r.stderr)
+	}
+}
+
+func TestWorkDirDefaultsToTheCurrentDirectory(t *testing.T) {
+	if got := workDir(&spec.Invocation{Env: &spec.Env{}}); got != "." {
+		t.Errorf("workDir = %q, want %q", got, ".")
+	}
+	if got := workDir(&spec.Invocation{Env: &spec.Env{WorkDir: "/x"}}); got != "/x" {
+		t.Errorf("workDir = %q, want /x", got)
+	}
+}
+
+// logRecorder records the paths each Log call is limited to.
+type logRecorder struct {
+	git.Git
+	paths [][]string
+}
+
+func (l *logRecorder) Log(_, _ string, paths []string) ([]git.Commit, error) {
+	l.paths = append(l.paths, paths)
+	return nil, nil
+}
+
+func TestSinceLimitsASubModuleToItsDirectoryAndTheRootModuleToNothing(t *testing.T) {
+	rec := &logRecorder{}
+	hist := history.History{Head: "head", Modules: []history.Module{{Dir: "."}, {Dir: "sub"}}}
+	if err := restart(rec, hist, "base"); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.paths) != 2 || rec.paths[0] != nil || !slices.Equal(rec.paths[1], []string{"sub"}) {
+		t.Errorf("Log paths = %q, want nil for the root module and [sub] for sub", rec.paths)
 	}
 }

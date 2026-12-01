@@ -229,11 +229,13 @@ func (m Module) state() string {
 func (r Result) human(w io.Writer, verbose bool) error {
 	var b strings.Builder
 	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "MODULE\tCURRENT\tNEXT\tBUMP\tLEVEL\tSTATE")
+	// A strings.Builder never fails a write, so the tabwriter has no error to report.
+	row := func(format string, args ...any) { _, _ = fmt.Fprintf(tw, format, args...) }
+	row("MODULE\tCURRENT\tNEXT\tBUMP\tLEVEL\tSTATE\n")
 	for _, m := range r.Modules {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\n", m.Path, dash(m.Current), dash(m.Next), m.Bump, m.Level, m.state())
+		row("%s\t%s\t%s\t%s\t%d\t%s\n", m.Path, dash(m.Current), dash(m.Next), m.Bump, m.Level, m.state())
 	}
-	_ = tw.Flush() // a strings.Builder never fails a write
+	_ = tw.Flush()
 	if verbose {
 		for _, m := range r.Modules {
 			if !m.Changed {
