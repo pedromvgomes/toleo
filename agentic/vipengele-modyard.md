@@ -26,6 +26,11 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   `Runner`. Callers depend on the interface; tests use `internal/git/gittest`, which has an
   in-memory `Fake` and a helper that builds a real temporary repository. The contract test there
   holds the two to the same behaviour, so a change to one is a change to both.
+- `internal/workspace` builds the module graph from the configuration and each module's `go.mod`:
+  `Load` links modules by module path (a `/vN` suffix included), `Levels` orders them for release
+  and names the cycle when there is one, `Dependents` follows edges transitively, `Validate`
+  checks `bump_on` against direct edges, and `Scan` finds the `go.mod` files in a tree. It works
+  over an `fs.FS` and never touches git.
 - Releases are signed with the minisign key embedded from `internal/app/minisign.pub`.
 
 ## Coverage
