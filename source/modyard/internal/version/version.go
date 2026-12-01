@@ -1,0 +1,136 @@
+// Package version decides how a module's version moves: the bump its commits call for, the
+// version that bump produces, and whether a proposed version is acceptable. It performs no I/O.
+package version
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"golang.org/x/mod/semver"
+
+	"github.com/vipengele/modyard/internal/commits"
+)
+
+// DefaultInitial is the first version of a module that has never been released.
+const DefaultInitial = "v0.1.0"
+
+// Bump is the size of a version change. The values are ordered so the larger one wins when
+// several commits disagree.
+type Bump int
+
+const (
+	None Bump = iota
+	Patch
+	Minor
+	Major
+)
+
+func (b Bump) String() string {
+	switch b {
+	case None:
+		return "none"
+	case Patch:
+		return "patch"
+	case Minor:
+		return "minor"
+	case Major:
+		return "major"
+	}
+	return fmt.Sprintf("Bump(%d)", int(b))
+}
+
+// Suggest returns the largest bump the messages call for. A breaking change is Major, a feat is
+// Minor, and every other commit, conventional or not, is Patch. No messages means None.
+func Suggest(msgs []commits.Message) Bump {
+	bump := None
+	for _, m := range msgs {
+		b := Patch
+		switch {
+		case m.Breaking:
+			b = Major
+		case m.Type == "feat":
+			b = Minor
+		}
+		bump = max(bump, b)
+	}
+	return bump
+}
+
+// Next applies b to current, a vMAJOR.MINOR.PATCH version that may carry a pre-release or build
+// suffix.
+//
+// From v1 onwards the bump is standard semver. A 0.x version treats Major and Minor alike as a
+// minor bump and Patch as a patch bump, so Next never produces v1.0.0; that move is an explicit
+// choice made through Validate. A Patch bump of a pre-release drops the suffix and yields the
+// release core (v1.2.0-rc.1 becomes v1.2.0). A Minor or Major bump of a pre-release is computed
+// from the core as for a release, so v1.2.0-rc.1 becomes v1.3.0 or v2.0.0. The result never
+// carries a suffix.
+func Next(current string, b Bump) (string, error) {
+	if !semver.IsValid(current) {
+		return "", fmt.Errorf("invalid version %q", current)
+	}
+	if b < Patch || b > Major {
+		return "", fmt.Errorf("cannot apply bump %s to %s", b, current)
+	}
+	canonical := semver.Canonical(current)
+	pre := semver.Prerelease(canonical)
+	core := strings.TrimSuffix(canonical, pre)
+	if b == Patch && pre != "" {
+		return core, nil
+	}
+	parts := strings.Split(strings.TrimPrefix(core, "v"), ".")
+	// The core of a valid version is three decimal numbers; an overflowing one saturates.
+	major, _ := strconv.Atoi(parts[0])
+	minor, _ := strconv.Atoi(parts[1])
+	patch, _ := strconv.Atoi(parts[2])
+
+	if major == 0 && b == Major {
+		b = Minor
+	}
+	switch b {
+	case Major:
+		major, minor, patch = major+1, 0, 0
+	case Minor:
+		minor, patch = minor+1, 0
+	default:
+		patch++
+	}
+	return fmt.Sprintf("v%d.%d.%d", major, minor, patch), nil
+}
+
+// Initial returns the first version of a module: initialVersion when set, DefaultInitial
+// otherwise.
+func Initial(initialVersion string) string {
+	if initialVersion != "" {
+		return initialVersion
+	}
+	return DefaultInitial
+}
+
+// Validate reports whether proposed is an acceptable successor of current: both must be valid
+// semver and proposed must be greater. Any jump is allowed, including 0.x to v1.0.0.
+func Validate(current, proposed string) error {
+	if !semver.IsValid(current) {
+		return fmt.Errorf("invalid current version %q", current)
+	}
+	if !semver.IsValid(proposed) {
+		return fmt.Errorf("invalid proposed version %q", proposed)
+	}
+	if semver.Compare(proposed, current) <= 0 {
+		return errors.New("proposed version " + proposed + " is not greater than " + current)
+	}
+	return nil
+}
+
+// NeedsMigration reports whether moving from current to proposed enters a major version of 2 or
+// higher, which changes the module path and is handled by the major-version workflow rather than
+// by a plain version bump. Invalid versions never need migration.
+func NeedsMigration(current, proposed string) bool {
+	if !semver.IsValid(current) || !semver.IsValid(proposed) {
+		return false
+	}
+	major, _ := strconv.Atoi(strings.TrimPrefix(semver.Major(proposed), "v"))
+	return major >= 2 && semver.Major(proposed) != semver.Major(current)
+}
