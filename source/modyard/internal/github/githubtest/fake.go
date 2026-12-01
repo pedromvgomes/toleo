@@ -225,7 +225,9 @@ func (f *Fake) SetRepoSecret(name, keyID string, sealed []byte) error {
 	return nil
 }
 
-// RepoInstallations returns the installations set with SetInstallations.
+// RepoInstallations returns the installations set with SetInstallations, standing for the
+// Apps installed on the repository's owner account. A failure injected for it models
+// ErrNotFound for an owner that is not an organisation.
 func (f *Fake) RepoInstallations() ([]github.Installation, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

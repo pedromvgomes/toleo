@@ -59,6 +59,8 @@ type Client interface {
 	// SetRepoSecret stores a repository Actions secret. sealed is the value already
 	// encrypted to the key identified by keyID.
 	SetRepoSecret(name, keyID string, sealed []byte) error
-	// RepoInstallations lists the GitHub Apps installed on the repository.
+	// RepoInstallations lists the GitHub Apps installed on the repository's owner account.
+	// The listing is organisation-wide, so a listed App may not have access to this
+	// repository. It returns ErrNotFound when the owner is not an organisation.
 	RepoInstallations() ([]Installation, error)
 }

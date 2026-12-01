@@ -27,7 +27,7 @@ func ResolveRepo(getenv func(string) string, remoteURL func() (string, error)) (
 	if v := strings.TrimSpace(getenv("GITHUB_REPOSITORY")); v != "" {
 		owner, name, ok := strings.Cut(v, "/")
 		if !ok || !validSegment(owner) || !validSegment(name) {
-			return Repo{}, fmt.Errorf("GITHUB_REPOSITORY %q is not owner/name", v)
+			return Repo{}, errors.New("GITHUB_REPOSITORY is not owner/name")
 		}
 		return Repo{Owner: owner, Name: name}, nil
 	}
@@ -44,26 +44,27 @@ func validSegment(s string) bool {
 
 // ParseRemoteURL extracts the repository from an https://, ssh:// or scp-style
 // (git@host:owner/name) remote URL, with or without a ".git" suffix or trailing slash.
+// Errors never carry the URL, which can embed credentials.
 func ParseRemoteURL(raw string) (Repo, error) {
 	raw = strings.TrimSpace(raw)
 	var path string
 	if strings.Contains(raw, "://") {
 		u, err := url.Parse(raw)
 		if err != nil || u.Host == "" {
-			return Repo{}, fmt.Errorf("unrecognised remote URL %q", raw)
+			return Repo{}, errors.New("unrecognised remote URL")
 		}
 		path = u.Path
 	} else {
 		_, p, ok := strings.Cut(raw, ":")
 		if !ok || !strings.Contains(raw, "@") {
-			return Repo{}, fmt.Errorf("unrecognised remote URL %q", raw)
+			return Repo{}, errors.New("unrecognised remote URL")
 		}
 		path = p
 	}
 	path = strings.TrimSuffix(strings.Trim(path, "/"), ".git")
 	owner, name, ok := strings.Cut(path, "/")
 	if !ok || !validSegment(owner) || !validSegment(name) {
-		return Repo{}, fmt.Errorf("remote URL %q is not owner/name", raw)
+		return Repo{}, errors.New("remote URL is not owner/name")
 	}
 	return Repo{Owner: owner, Name: name}, nil
 }

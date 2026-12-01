@@ -49,6 +49,37 @@ func TestParseRemoteURLRejects(t *testing.T) {
 	}
 }
 
+func TestRemoteURLErrorsOmitCredentials(t *testing.T) {
+	const secret = "s3cr3t-token"
+	for _, raw := range []string{
+		"https://x-access-token:" + secret + "@github.com/o/r/extra",
+		"https://x-access-token:" + secret + "@github.com/o",
+		"https://x-access-token:" + secret + "@/o/r",
+		"https://x-access-token:" + secret + "@github.com:bad port/o/r",
+		"ssh://git:" + secret + "@github.com/../r",
+		secret + "@github.com/o/r",
+		"git:" + secret + "@github.com",
+		"x:" + secret + "@host:o",
+	} {
+		_, err := ParseRemoteURL(raw)
+		if err == nil {
+			t.Errorf("%q: want error", raw)
+			continue
+		}
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("ParseRemoteURL error leaks the secret: %v", err)
+		}
+		_, err = ResolveRepo(env(nil), func() (string, error) { return raw, nil })
+		if err == nil || strings.Contains(err.Error(), secret) {
+			t.Errorf("ResolveRepo error = %v", err)
+		}
+	}
+	_, err := ResolveRepo(env(map[string]string{"GITHUB_REPOSITORY": secret}), nil)
+	if err == nil || strings.Contains(err.Error(), secret) {
+		t.Errorf("GITHUB_REPOSITORY error = %v", err)
+	}
+}
+
 func TestResolveRepoPrefersEnv(t *testing.T) {
 	called := false
 	got, err := ResolveRepo(env(map[string]string{"GITHUB_REPOSITORY": "a/b"}), func() (string, error) {

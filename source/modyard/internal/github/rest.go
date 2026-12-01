@@ -175,8 +175,10 @@ func (r *REST) SetRepoSecret(name, keyID string, sealed []byte) error {
 	return err
 }
 
-// RepoInstallations lists the GitHub Apps installed on the repository's owner, which is
-// the organisation whose installations GET /orgs/{owner}/installations reports.
+// RepoInstallations lists the GitHub Apps installed on the repository's owner account, as
+// GET /orgs/{owner}/installations reports them. The listing is organisation-wide, so a
+// listed App may not have access to this repository. A personal-account owner yields
+// ErrNotFound.
 func (r *REST) RepoInstallations() ([]Installation, error) {
 	var all []Installation
 	target := "/orgs/" + url.PathEscape(r.repo.Owner) + "/installations?per_page=100"
