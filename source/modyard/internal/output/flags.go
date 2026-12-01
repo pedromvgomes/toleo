@@ -1,10 +1,6 @@
 package output
 
-import (
-	"io"
-
-	"go.vipengele.org/cli/spec"
-)
+import "go.vipengele.org/cli/spec"
 
 // JSONFlag is the --json flag of a command that prints an envelope. It is
 // listed in the command's Flags.
@@ -29,7 +25,7 @@ func EffectsFor(inv *spec.Invocation) Effects {
 	if !DryRunFlag.Get(inv) {
 		return Real{}
 	}
-	var w io.Writer = inv.Env.Stdout
+	w := inv.Env.Stdout
 	if JSONFlag.Get(inv) {
 		w = inv.Env.Stderr
 	}
