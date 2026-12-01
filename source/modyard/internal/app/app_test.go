@@ -291,7 +291,10 @@ func TestStatusShowsTheModulesOfAGitRepository(t *testing.T) {
 }
 
 func TestCheckRunsTheWorkspaceChecks(t *testing.T) {
-	dir := newTwoModuleRepo(t)
+	r := gittest.NewRepo(t)
+	r.Write("libs/a/go.mod", "module example.com/a\n\ngo 1.22\n")
+	r.Write("libs/b/go.mod", "module example.com/b\n\ngo 1.24.1\n")
+	dir := r.Path()
 	d := testDeps(t, newServer(t))
 	if got := runIn(t, d, dir, "init"); got.code != 0 {
 		t.Fatalf("init exit code = %d; stderr %q", got.code, got.stderr)
@@ -311,5 +314,17 @@ func TestHelpListsEveryCommand(t *testing.T) {
 		if !strings.Contains(got.stdout, "\n  "+name+" ") {
 			t.Errorf("help lacks %q:\n%s", name, got.stdout)
 		}
+	}
+}
+
+func TestCheckReportsGuardrailViolations(t *testing.T) {
+	r := gittest.NewRepo(t)
+	r.Write(".modyard.yaml", "version: 1\nmodules:\n  - path: a\n  - path: b\n")
+	r.Write("a/go.mod", "module example.com/a\n\ngo 1.26\n")
+	r.Write("b/go.mod", "module example.com/b\n\ngo 1.26\n\nreplace example.com/a => ../a\n")
+	r.Commit("chore: start", ".")
+	got := runIn(t, testDeps(t, newServer(t)), r.Path(), "check")
+	if got.code != 1 || !strings.Contains(got.stdout, "[replace-directive] b: replace example.com/a => ../a") {
+		t.Errorf("exit code = %d, stdout %q, stderr %q; want 1 and the replace-directive guardrail", got.code, got.stdout, got.stderr)
 	}
 }

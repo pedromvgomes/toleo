@@ -18,6 +18,7 @@ import (
 
 	"github.com/vipengele/modyard/internal/checkcmd"
 	"github.com/vipengele/modyard/internal/graphcmd"
+	"github.com/vipengele/modyard/internal/guard"
 	"github.com/vipengele/modyard/internal/initcmd"
 	"github.com/vipengele/modyard/internal/statuscmd"
 )
@@ -102,6 +103,7 @@ func newApp(d Deps, updateCfg update.Config) *cli.App {
 	a.Add(initcmd.Command())
 	a.Add(graphcmd.Command())
 	a.Add(statuscmd.Command())
+	guard.Register()
 	a.Add(checkcmd.Command(checkcmd.Deps{}))
 	return a
 }
