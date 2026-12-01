@@ -69,13 +69,30 @@ func isGrafted(decoration string) bool {
 }
 
 // shallowOr returns a *ShallowError for rev when the repository is shallow, since a
-// history query failing there most likely asked for a commit the clone does not hold,
-// and err otherwise.
+// history query that finds nothing there may have stopped at the clone's boundary, and
+// err otherwise.
 func (g *Exec) shallowOr(rev string, err error) error {
 	if shallow, serr := g.IsShallow(); serr == nil && shallow {
 		return &ShallowError{Rev: rev}
 	}
 	return err
+}
+
+// missingOr explains a history query git refused. In a shallow clone a rev that does not
+// resolve to a commit most likely lies beyond the clone's boundary, so the failure is a
+// *ShallowError naming it. When rev resolves, or the repository is complete, the failure
+// has another cause and err stands.
+func (g *Exec) missingOr(rev string, err error) error {
+	if shallow, serr := g.IsShallow(); serr != nil || !shallow || g.resolves(rev) {
+		return err
+	}
+	return &ShallowError{Rev: rev}
+}
+
+// resolves reports whether rev names a commit the repository holds.
+func (g *Exec) resolves(rev string) bool {
+	_, err := g.git("rev-parse", "--verify", "--quiet", rev+"^{commit}")
+	return err == nil
 }
 
 func isSHA(s string) bool {
@@ -129,6 +146,10 @@ func (g *Exec) Tags(prefix string) ([]Tag, error) {
 // <subject>\x00<body>\x00" followed by NUL-terminated file names, so subjects, bodies and
 // paths may hold any character but NUL, which git allows in none of them. paths selects
 // commits but not their files: --full-diff lists every file a selected commit touched.
+//
+// A failure is a *ShallowError only when until resolves and since does not, in a shallow
+// clone: until is the end the clone checked out, so an until that does not resolve is a
+// bad revision, whatever the clone's depth.
 func (g *Exec) Log(since, until string, paths []string) ([]Commit, error) {
 	rev, rng := until, until
 	if since != "" {
@@ -139,7 +160,10 @@ func (g *Exec) Log(since, until string, paths []string) ([]Commit, error) {
 	args = append(append(args, rng, "--"), paths...)
 	out, err := g.git(args...)
 	if err != nil {
-		return nil, g.shallowOr(rev, err)
+		if since != "" && g.resolves(until) {
+			return nil, g.missingOr(since, err)
+		}
+		return nil, err
 	}
 	commits, grafted, err := parseLog(string(out))
 	if err != nil {
@@ -214,13 +238,14 @@ func (g *Exec) headLines(args ...string) ([]string, bool, error) {
 }
 
 // FirstCommitAdding walks the history of HEAD. In a shallow clone the boundary commit
-// adds every file it holds, so an answer that lands on it is a *ShallowError.
+// adds every file it holds, so an answer that lands on it is a *ShallowError. A failing
+// git is never one: HEAD is the commit the clone checked out, so the clone always holds it.
 func (g *Exec) FirstCommitAdding(path string) (string, error) {
 	args := append([]string{"log", "--diff-filter=A", "--no-renames", "--format=%H%x00%D"},
 		graftDecoration...)
 	shas, grafted, err := g.headLines(append(args, "HEAD", "--", path)...)
 	if err != nil {
-		return "", g.shallowOr("HEAD", err)
+		return "", err
 	}
 	if grafted {
 		return "", &ShallowError{Rev: "HEAD"}
@@ -232,12 +257,13 @@ func (g *Exec) FirstCommitAdding(path string) (string, error) {
 }
 
 // LastCommitTouching returns a *ShallowError when the answer is a shallow boundary
-// commit, whose diff against nothing touches every file it holds.
+// commit, whose diff against nothing touches every file it holds. A failing git is a
+// *ShallowError only when rev does not resolve in a shallow clone.
 func (g *Exec) LastCommitTouching(path, rev string) (string, error) {
 	args := append([]string{"log", "-1", "--format=%H%x00%D"}, graftDecoration...)
 	shas, grafted, err := g.headLines(append(args, rev, "--", path)...)
 	if err != nil {
-		return "", g.shallowOr(rev, err)
+		return "", g.missingOr(rev, err)
 	}
 	if grafted {
 		return "", &ShallowError{Rev: rev}

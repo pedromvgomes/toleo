@@ -3,8 +3,6 @@
 package gittest
 
 import (
-	"crypto/sha1"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -89,9 +87,11 @@ func NewFake() *Fake {
 
 // AddCommit appends a commit touching files and returns its generated SHA. The current
 // branch moves to it.
+//
+// The SHA is the commit's position in the history, counting from 1, as 40 lowercase hex
+// digits: deterministic, unique within the Fake, and never git's all-zero null object name.
 func (f *Fake) AddCommit(subject, body string, files ...string) string {
-	sum := sha1.Sum([]byte(fmt.Sprintf("%d\x00%s\x00%s\x00%s", len(f.commits), subject, body, files)))
-	sha := hex.EncodeToString(sum[:])
+	sha := fmt.Sprintf("%040x", len(f.commits)+1)
 	f.commits = append(f.commits, git.Commit{SHA: sha, Subject: subject, Body: body, Files: slices.Clone(files)})
 	f.branches[f.current] = sha
 	return sha
@@ -150,6 +150,16 @@ func rootDir(dir string) string {
 // resolve returns the index of the commit rev names. An unknown rev is a *git.ShallowError
 // in a shallow repository and a plain error otherwise.
 func (f *Fake) resolve(rev string) (int, error) {
+	idx, err := f.lookup(rev)
+	if err != nil {
+		return -1, f.shallowOr(rev, err)
+	}
+	return idx, nil
+}
+
+// lookup returns the index of the commit rev names, or an error when it names none. A
+// full SHA wins over a tag or branch of the same name, as it does in git.
+func (f *Fake) lookup(rev string) (int, error) {
 	idx := -1
 	if rev == "HEAD" {
 		idx = len(f.commits) - 1
@@ -161,7 +171,7 @@ func (f *Fake) resolve(rev string) (int, error) {
 		}
 	}
 	if idx < 0 {
-		return -1, f.shallowOr(rev, fmt.Errorf("unknown revision %q", rev))
+		return -1, fmt.Errorf("unknown revision %q", rev)
 	}
 	return idx, nil
 }
@@ -219,12 +229,14 @@ func (f *Fake) Tags(prefix string) ([]git.Tag, error) {
 	return tags, nil
 }
 
-// Log returns the commits reachable from until and not from since, newest first.
+// Log returns the commits reachable from until and not from since, newest first. An
+// unknown until is a plain error even in a shallow repository, since the clone holds the
+// end it checked out; only an unknown since is a *git.ShallowError there.
 func (f *Fake) Log(since, until string, paths []string) ([]git.Commit, error) {
 	if err := f.fail("Log"); err != nil {
 		return nil, err
 	}
-	end, err := f.resolve(until)
+	end, err := f.lookup(until)
 	if err != nil {
 		return nil, err
 	}
@@ -380,8 +392,8 @@ func (f *Fake) CreateBranch(name, rev string) error {
 	return nil
 }
 
-// Commit appends a commit touching paths, splitting message into subject and body, and
-// records it. No paths is an error.
+// Commit appends a commit touching paths, splitting message into subject and body as
+// git does, and records it. No paths is an error.
 func (f *Fake) Commit(message string, paths []string) (string, error) {
 	if err := f.fail("Commit"); err != nil {
 		return "", err
@@ -389,10 +401,28 @@ func (f *Fake) Commit(message string, paths []string) (string, error) {
 	if len(paths) == 0 {
 		return "", errors.New("no paths to commit")
 	}
-	subject, body, _ := strings.Cut(message, "\n")
-	sha := f.AddCommit(subject, strings.TrimSpace(body), paths...)
+	subject, body := splitMessage(message)
+	sha := f.AddCommit(subject, body, paths...)
 	f.MadeCommits = append(f.MadeCommits, MadeCommit{Message: message, Paths: slices.Clone(paths), SHA: sha})
 	return sha, nil
+}
+
+// splitMessage splits message as `git commit -m` stores it and `git log` prints it. git
+// strips trailing whitespace from every line, drops blank lines at either end and runs of
+// blank lines in between; %s then joins the lines of the first paragraph with spaces, and
+// %b is everything after the blank line that ends that paragraph.
+func splitMessage(message string) (subject, body string) {
+	var kept []string
+	for _, line := range strings.Split(message, "\n") {
+		line = strings.TrimRight(line, " \t\r")
+		if line == "" && (len(kept) == 0 || kept[len(kept)-1] == "") {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	text := strings.TrimSuffix(strings.Join(kept, "\n"), "\n")
+	paragraph, body, _ := strings.Cut(text, "\n\n")
+	return strings.ReplaceAll(paragraph, "\n", " "), body
 }
 
 // Push records the push. A branch that does not exist is an error.

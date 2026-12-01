@@ -221,3 +221,39 @@ func (w world) labelTags(tags []git.Tag) []git.Tag {
 	}
 	return out
 }
+
+// TestFakeCommitMatchesExec commits each message through git.Git's Commit on a Fake and on
+// a real repository and requires Log to split it into the same subject and body.
+func TestFakeCommitMatchesExec(t *testing.T) {
+	for name, message := range map[string]string{
+		"subject only":               "feat: one",
+		"subject and body":           "feat: one\n\nthe body",
+		"multi-line first paragraph": "a\nb\n\nbody",
+		"body of several paragraphs": "fix: two\n\nfirst\nsecond\n\n\n\nthird\n",
+		"surrounding blank lines":    "\n\n  chore: three  \n \n\nbody  \n\n",
+		"trailing whitespace":        "feat: four\t\nwraps \n\nbody\t\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := NewFake()
+			r := NewRepo(t)
+			r.Write("f", "x")
+			var got [2][]git.Commit
+			for i, g := range []git.Git{f, r.Git()} {
+				if _, err := g.Commit(message, []string{"f"}); err != nil {
+					t.Fatal(err)
+				}
+				commits, err := g.Log("", "HEAD", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for j := range commits {
+					commits[j].SHA = ""
+				}
+				got[i] = commits
+			}
+			if !reflect.DeepEqual(got[0], got[1]) {
+				t.Errorf("fake %+v\nexec %+v", got[0], got[1])
+			}
+		})
+	}
+}

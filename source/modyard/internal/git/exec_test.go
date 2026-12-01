@@ -319,21 +319,63 @@ func TestShallowCloneHistoryQueriesReportShallowError(t *testing.T) {
 		"LastCommitTouching":       {"HEAD", func() error { _, err := g.LastCommitTouching("libs/a", "HEAD"); return err }},
 		"LastCommitTouching none":  {"HEAD", func() error { _, err := g.LastCommitTouching("missing", "HEAD"); return err }},
 		"LastCommitTouching gone":  {shas[0], func() error { _, err := g.LastCommitTouching("libs/a", shas[0]); return err }},
-		"FirstCommitAdding failed": {"HEAD", func() error {
-			_, err := NewWithRunner(dir, func(d string, args ...string) ([]byte, error) {
-				if args[0] == "log" {
-					return nil, errors.New("fatal: bad object")
-				}
-				return RunGit(d, args...)
-			}).FirstCommitAdding("x")
-			return err
-		}},
+		"LastCommitTouching typo":  {"v9.9.9", func() error { _, err := g.LastCommitTouching("libs/a", "v9.9.9"); return err }},
 	}
 	for name, q := range queries {
 		var shallow *ShallowError
 		if err := q.run(); !errors.As(err, &shallow) || shallow.Rev != q.rev {
 			t.Errorf("%s: err = %v, want ShallowError for %s", name, err, q.rev)
 		}
+	}
+}
+
+// failingLog runs real git in dir but fails every `git log` with a fatal error that has
+// nothing to do with the clone's depth.
+func failingLog(dir string) *Exec {
+	return NewWithRunner(dir, func(d string, args ...string) ([]byte, error) {
+		if args[0] == "log" {
+			return nil, errors.New("fatal: bad object")
+		}
+		return RunGit(d, args...)
+	})
+}
+
+func TestShallowCloneFailuresWithEveryRevisionPresentAreNotShallowErrors(t *testing.T) {
+	dir, shas := shallowClone(t, "1")
+	g := New(dir)
+
+	queries := map[string]func() error{
+		"Log to a missing until":               func() error { _, err := g.Log(shas[2], "v9.9.9", nil); return err },
+		"Log between two missing revisions":    func() error { _, err := g.Log(shas[0], "v9.9.9", nil); return err },
+		"Log from the root to a missing until": func() error { _, err := g.Log("", "v9.9.9", nil); return err },
+		"Log failing between held revisions": func() error {
+			_, err := failingLog(dir).Log(shas[2], "HEAD", nil)
+			return err
+		},
+		"Log failing from the root": func() error { _, err := failingLog(dir).Log("", "HEAD", nil); return err },
+		"FirstCommitAdding failed": func() error {
+			_, err := failingLog(dir).FirstCommitAdding("x")
+			return err
+		},
+		"LastCommitTouching failed at a held rev": func() error {
+			_, err := failingLog(dir).LastCommitTouching("libs/a", "HEAD")
+			return err
+		},
+	}
+	for name, run := range queries {
+		err := run()
+		if err == nil || errors.As(err, new(*ShallowError)) {
+			t.Errorf("%s: err = %v, want a plain git error", name, err)
+		}
+	}
+}
+
+func TestShallowErrorNamesTheMissingSinceNotUntil(t *testing.T) {
+	dir, shas := shallowClone(t, "1")
+	_, err := New(dir).Log(shas[0], shas[2], nil)
+	var shallow *ShallowError
+	if !errors.As(err, &shallow) || shallow.Rev != shas[0] {
+		t.Fatalf("err = %v, want ShallowError for %s", err, shas[0])
 	}
 }
 
@@ -510,5 +552,113 @@ func TestRunGitWithoutGitOnPath(t *testing.T) {
 	t.Setenv("PATH", "")
 	if _, err := RunGit(t.TempDir(), "status"); err == nil {
 		t.Fatal("RunGit without git on PATH succeeded")
+	}
+}
+
+func TestFailuresReturnZeroValues(t *testing.T) {
+	g := NewWithRunner("r", (&fakeRunner{respond: failing}).run)
+	strs := map[string]func() (string, error){
+		"FirstCommitAdding":  func() (string, error) { return g.FirstCommitAdding("p") },
+		"LastCommitTouching": func() (string, error) { return g.LastCommitTouching("p", "HEAD") },
+		"TreeHash":           func() (string, error) { return g.TreeHash("HEAD", "p") },
+		"CurrentBranch":      g.CurrentBranch,
+		"Commit":             func() (string, error) { return g.Commit("m", []string{"p"}) },
+		"Commit no paths":    func() (string, error) { return g.Commit("m", nil) },
+	}
+	for name, call := range strs {
+		if got, err := call(); err == nil || got != "" {
+			t.Errorf("%s = %q, %v; want \"\" and an error", name, got, err)
+		}
+	}
+	bools := map[string]func() (bool, error){
+		"IsShallow":   g.IsShallow,
+		"StatusClean": g.StatusClean,
+	}
+	for name, call := range bools {
+		if got, err := call(); err == nil || got {
+			t.Errorf("%s = %v, %v; want false and an error", name, got, err)
+		}
+	}
+	if got, err := g.Tags(""); err == nil || got != nil {
+		t.Errorf("Tags = %v, %v", got, err)
+	}
+	if got, err := g.Log("", "HEAD", nil); err == nil || got != nil {
+		t.Errorf("Log = %v, %v", got, err)
+	}
+	if got, err := g.ShowFile("HEAD", "p"); err == nil || got != nil {
+		t.Errorf("ShowFile = %q, %v", got, err)
+	}
+}
+
+func TestCommitFailingAtEachStepReturnsNoSHA(t *testing.T) {
+	for _, step := range []string{"add", "commit", "rev-parse"} {
+		g := NewWithRunner("r", (&fakeRunner{respond: func(args []string) ([]byte, error) {
+			if args[0] == step {
+				return failing(args)
+			}
+			return []byte("deadbeef\n"), nil
+		}}).run)
+		if sha, err := g.Commit("m", []string{"p"}); err == nil || sha != "" {
+			t.Errorf("failing %s: Commit = %q, %v", step, sha, err)
+		}
+	}
+}
+
+// scripted answers each git subcommand with the output keyed by its name.
+func scripted(out map[string]string) func([]string) ([]byte, error) {
+	return func(args []string) ([]byte, error) { return []byte(out[args[0]]), nil }
+}
+
+func TestCommitQueriesReturnNoSHAWithTheirErrors(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	for name, out := range map[string]map[string]string{
+		"boundary": {"log": sha + "\x00grafted\n", "rev-parse": "true\n"},
+		"none":     {"log": "", "rev-parse": "false\n"},
+	} {
+		g := NewWithRunner("r", (&fakeRunner{respond: scripted(out)}).run)
+		if got, err := g.FirstCommitAdding("p"); err == nil || got != "" {
+			t.Errorf("%s: FirstCommitAdding = %q, %v", name, got, err)
+		}
+		if got, err := g.LastCommitTouching("p", "HEAD"); err == nil || got != "" {
+			t.Errorf("%s: LastCommitTouching = %q, %v", name, got, err)
+		}
+	}
+}
+
+func TestIsShallowOnUnexpectedOutputIsFalse(t *testing.T) {
+	g := NewWithRunner("r", (&fakeRunner{respond: answering("true-ish\n")}).run)
+	if shallow, err := g.IsShallow(); err == nil || shallow {
+		t.Fatalf("IsShallow = %v, %v", shallow, err)
+	}
+}
+
+func TestStatusCleanIsFalseWithChanges(t *testing.T) {
+	g := NewWithRunner("r", (&fakeRunner{respond: answering("?? new\n")}).run)
+	if clean, err := g.StatusClean(); err != nil || clean {
+		t.Fatalf("StatusClean = %v, %v", clean, err)
+	}
+}
+
+func TestParseLogFailureReportsNoBoundary(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	for _, out := range []string{"garbage\x00", "\x01" + sha + "\x00grafted\x00subject"} {
+		commits, grafted, err := parseLog(out)
+		if err == nil || grafted || commits != nil {
+			t.Errorf("parseLog(%q) = %v, %v, %v", out, commits, grafted, err)
+		}
+	}
+}
+
+func TestHeadLinesFailureReportsNoBoundary(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	for name, respond := range map[string]func([]string) ([]byte, error){
+		"git fails":  failing,
+		"unparsable": answering(sha + "\x00grafted\nnonul\n"),
+	} {
+		g := NewWithRunner("r", (&fakeRunner{respond: respond}).run)
+		shas, grafted, err := g.headLines("log")
+		if err == nil || grafted || shas != nil {
+			t.Errorf("%s: headLines = %v, %v, %v", name, shas, grafted, err)
+		}
 	}
 }

@@ -89,10 +89,10 @@ func (r *Repo) Run(args ...string) string {
 func (r *Repo) Write(path, content string) {
 	r.tb.Helper()
 	full := filepath.Join(r.dir, path)
-	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
 		r.tb.Fatalf("create directory for %s: %v", path, err)
 	}
-	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
 		r.tb.Fatalf("write %s: %v", path, err)
 	}
 }

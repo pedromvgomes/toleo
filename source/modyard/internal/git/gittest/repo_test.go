@@ -170,3 +170,52 @@ func TestRepoFailuresFailTheTest(t *testing.T) {
 		}
 	}
 }
+
+// helperRecorder counts the Helper calls made through it, so a test can require that a
+// helper marks itself and failures point at its caller.
+type helperRecorder struct {
+	testing.TB
+	helpers int
+}
+
+func (r *helperRecorder) Helper() { r.helpers++ }
+
+func TestRepoHelpersMarkThemselvesAsHelpers(t *testing.T) {
+	rec := &helperRecorder{TB: t}
+	r := NewRepo(rec)
+	if rec.helpers != 2 {
+		t.Errorf("NewRepo made %d Helper calls, want 2: its own and Run's", rec.helpers)
+	}
+	// Each step builds on the ones before it, so they run in order.
+	for _, tc := range []struct {
+		name string
+		fn   func()
+		want int
+	}{
+		{"Run", func() { r.Run("status") }, 1},
+		{"Write", func() { r.Write("d/x", "x") }, 1},
+		{"Commit with files", func() { r.Commit("one", "d/x") }, 4},
+		{"Commit without files", func() { r.Commit("two") }, 3},
+		{"Tag", func() { r.Tag("v1.0.0") }, 2},
+		{"AnnotatedTag", func() { r.AnnotatedTag("v1.1.0", "release") }, 2},
+		{"AddBareRemote", func() { r.AddBareRemote("origin") }, 3},
+	} {
+		rec.helpers = 0
+		tc.fn()
+		if rec.helpers != tc.want {
+			t.Errorf("%s made %d Helper calls, want %d", tc.name, rec.helpers, tc.want)
+		}
+	}
+}
+
+func TestRepoCommitWithoutFilesStagesNothing(t *testing.T) {
+	r := NewRepo(t)
+	r.Write("untracked", "u")
+	r.Commit("chore: empty")
+	if got := r.Run("ls-files"); got != "" {
+		t.Errorf("tracked files %q, want none", got)
+	}
+	if got := r.Run("status", "--porcelain"); got != "?? untracked" {
+		t.Errorf("status %q", got)
+	}
+}

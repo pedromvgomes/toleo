@@ -28,9 +28,17 @@ func shas(commits []git.Commit) []string {
 }
 
 func TestFakeAddCommitGivesDistinctSHAsAndMovesCurrentBranch(t *testing.T) {
-	f, c1, c2, _ := history()
+	f, c1, c2, c3 := history()
 	if len(c1) != 40 || c1 == c2 {
 		t.Fatalf("SHAs %q, %q", c1, c2)
+	}
+	for _, sha := range []string{c1, c2, c3} {
+		if strings.Trim(sha, "0123456789abcdef") != "" || sha == strings.Repeat("0", 40) {
+			t.Errorf("SHA %q is not 40 lowercase hex digits naming an object", sha)
+		}
+	}
+	if _, _, again, _ := history(); again != c2 {
+		t.Errorf("SHAs differ between identical histories: %q, %q", again, c2)
 	}
 	if err := f.Push("origin", "main", false); err != nil {
 		t.Fatalf("main has no commit: %v", err)
@@ -212,8 +220,14 @@ func TestFakeShallowReportsMissingRevisionsAsShallowError(t *testing.T) {
 	}
 	_, err := f.Log("gone", "HEAD", nil)
 	check("Log since", err)
-	_, err = f.Log("", "gone", nil)
-	check("Log until", err)
+	if _, err = f.Log("", "gone", nil); err == nil || errors.As(err, new(*git.ShallowError)) {
+		t.Errorf("Log until: %v, want a plain error for an unknown until", err)
+	}
+	if _, err = f.Log("gone", "also gone", nil); err == nil || errors.As(err, new(*git.ShallowError)) {
+		t.Errorf("Log since and until: %v, want a plain error for an unknown until", err)
+	}
+	_, err = f.LastCommitTouching("a/x", "gone")
+	check("LastCommitTouching rev", err)
 	_, err = f.FirstCommitAdding("nope")
 	check("FirstCommitAdding", err)
 	_, err = f.LastCommitTouching("nope", "HEAD")
@@ -358,4 +372,55 @@ func TestFakeSetupPanicsOnUnknownRevision(t *testing.T) {
 		}
 	}()
 	NewFake().AddTag("v1", "nope")
+}
+
+func TestFakeFullSHAWinsOverATagOfTheSameName(t *testing.T) {
+	f, c1, _, c3 := history()
+	f.AddTag(c1, c3)
+	got, err := f.Log("", c1, nil)
+	if err != nil || !reflect.DeepEqual(shas(got), []string{c1}) {
+		t.Fatalf("Log until %s = %v, %v; want only that commit", c1, shas(got), err)
+	}
+}
+
+func TestFakeFailuresReturnZeroValues(t *testing.T) {
+	boom := errors.New("boom")
+	type strCall struct {
+		method string
+		call   func(f *Fake) (string, error)
+	}
+	strs := map[string]strCall{
+		"FirstCommitAdding injected":  {"FirstCommitAdding", func(f *Fake) (string, error) { return f.FirstCommitAdding("a/x") }},
+		"FirstCommitAdding none":      {"", func(f *Fake) (string, error) { return f.FirstCommitAdding("nope") }},
+		"LastCommitTouching injected": {"LastCommitTouching", func(f *Fake) (string, error) { return f.LastCommitTouching("a/x", "HEAD") }},
+		"LastCommitTouching rev":      {"", func(f *Fake) (string, error) { return f.LastCommitTouching("a/x", "gone") }},
+		"LastCommitTouching none":     {"", func(f *Fake) (string, error) { return f.LastCommitTouching("nope", "HEAD") }},
+		"TreeHash injected":           {"TreeHash", func(f *Fake) (string, error) { return f.TreeHash("HEAD", "") }},
+		"TreeHash rev":                {"", func(f *Fake) (string, error) { return f.TreeHash("gone", "") }},
+		"TreeHash dir":                {"", func(f *Fake) (string, error) { return f.TreeHash("HEAD", "nope") }},
+		"CurrentBranch injected":      {"CurrentBranch", func(f *Fake) (string, error) { return f.CurrentBranch() }},
+		"Commit injected":             {"Commit", func(f *Fake) (string, error) { return f.Commit("m", []string{"p"}) }},
+		"Commit no paths":             {"", func(f *Fake) (string, error) { return f.Commit("m", nil) }},
+	}
+	for name, tc := range strs {
+		f, _, _, _ := history()
+		f.SetTreeHash("HEAD", "", "h")
+		if tc.method != "" {
+			f.FailNext(tc.method, boom)
+		}
+		if got, err := tc.call(f); err == nil || got != "" {
+			t.Errorf("%s = %q, %v; want \"\" and an error", name, got, err)
+		}
+	}
+	for method, call := range map[string]func(f *Fake) (bool, error){
+		"IsShallow":   (*Fake).IsShallow,
+		"StatusClean": (*Fake).StatusClean,
+	} {
+		f := NewFake()
+		f.SetShallow(true)
+		f.FailNext(method, boom)
+		if got, err := call(f); err == nil || got {
+			t.Errorf("%s = %v, %v; want false and an error", method, got, err)
+		}
+	}
 }
