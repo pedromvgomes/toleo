@@ -1,0 +1,416 @@
+// Package gittest provides test doubles for package git: Fake, an in-memory git.Git, and
+// Repo, a real temporary repository driven through the git binary. Only tests import it.
+package gittest
+
+import (
+	"crypto/sha1"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/vipengele/modyard/internal/git"
+)
+
+// CreatedTag records one CreateAnnotatedTag call.
+type CreatedTag struct {
+	Name    string
+	Commit  string
+	Message string
+}
+
+// PushedTags records one PushTags call.
+type PushedTags struct {
+	Remote string
+	Tags   []string
+}
+
+// PushedBranch records one Push call.
+type PushedBranch struct {
+	Remote string
+	Branch string
+	Force  bool
+}
+
+// CreatedBranch records one CreateBranch call.
+type CreatedBranch struct {
+	Name   string
+	Commit string
+}
+
+// MadeCommit records one Commit call.
+type MadeCommit struct {
+	Message string
+	Paths   []string
+	SHA     string
+}
+
+// Fake is an in-memory git.Git over a linear history: each commit's parent is the one added
+// before it, and HEAD is the newest commit. Its methods follow git.Exec: the same tag
+// filtering, the same log ordering and path matching, and a *git.ShallowError where the
+// shallow flag is set and a needed revision is absent.
+//
+// A revision is a commit SHA, a tag name, a branch name or "HEAD".
+type Fake struct {
+	// CreatedTags, PushedTags, PushedBranches, CreatedBranches and MadeCommits record the
+	// mutating calls in the order they were made.
+	CreatedTags     []CreatedTag
+	PushedTags      []PushedTags
+	PushedBranches  []PushedBranch
+	CreatedBranches []CreatedBranch
+	MadeCommits     []MadeCommit
+
+	commits  []git.Commit
+	tags     map[string]string
+	branches map[string]string
+	current  string
+	blobs    map[string]map[string][]byte
+	trees    map[string]string
+	shallow  bool
+	dirty    bool
+	failures map[string]error
+}
+
+var _ git.Git = (*Fake)(nil)
+
+// NewFake returns an empty, non-shallow, clean repository on branch "main".
+func NewFake() *Fake {
+	return &Fake{
+		tags:     map[string]string{},
+		branches: map[string]string{},
+		current:  "main",
+		blobs:    map[string]map[string][]byte{},
+		trees:    map[string]string{},
+		failures: map[string]error{},
+	}
+}
+
+// AddCommit appends a commit touching files and returns its generated SHA. The current
+// branch moves to it.
+func (f *Fake) AddCommit(subject, body string, files ...string) string {
+	sum := sha1.Sum([]byte(fmt.Sprintf("%d\x00%s\x00%s\x00%s", len(f.commits), subject, body, files)))
+	sha := hex.EncodeToString(sum[:])
+	f.commits = append(f.commits, git.Commit{SHA: sha, Subject: subject, Body: body, Files: slices.Clone(files)})
+	f.branches[f.current] = sha
+	return sha
+}
+
+// SetFile sets the contents of path as of rev. The contents carry forward to every later
+// commit until SetFile sets them again. It panics when rev is unknown.
+func (f *Fake) SetFile(rev, path string, content []byte) {
+	sha := f.commits[f.must(rev)].SHA
+	if f.blobs[sha] == nil {
+		f.blobs[sha] = map[string][]byte{}
+	}
+	f.blobs[sha][path] = slices.Clone(content)
+}
+
+// SetTreeHash sets the tree hash TreeHash reports for dir as of rev. An empty dir or "."
+// is the repository root. It panics when rev is unknown.
+func (f *Fake) SetTreeHash(rev, dir, hash string) {
+	f.trees[f.commits[f.must(rev)].SHA+"\x00"+rootDir(dir)] = hash
+}
+
+// AddTag points the tag name at rev, replacing any tag of that name. It panics when rev is
+// unknown.
+func (f *Fake) AddTag(name, rev string) {
+	f.tags[name] = f.commits[f.must(rev)].SHA
+}
+
+// SetShallow marks the repository as a shallow clone.
+func (f *Fake) SetShallow(shallow bool) { f.shallow = shallow }
+
+// SetClean sets whether the working tree has no uncommitted changes. A new Fake is clean.
+func (f *Fake) SetClean(clean bool) { f.dirty = !clean }
+
+// SetCurrentBranch checks out the branch name. The branch has no commit until one is added
+// or the branch is created with CreateBranch.
+func (f *Fake) SetCurrentBranch(name string) { f.current = name }
+
+// FailNext makes the next call to method return err; the call after it behaves normally.
+// method is the name of a git.Git method, such as "Tags".
+func (f *Fake) FailNext(method string, err error) { f.failures[method] = err }
+
+// fail returns and clears the error queued for method.
+func (f *Fake) fail(method string) error {
+	err := f.failures[method]
+	delete(f.failures, method)
+	return err
+}
+
+func rootDir(dir string) string {
+	if dir == "." {
+		return ""
+	}
+	return dir
+}
+
+// resolve returns the index of the commit rev names. An unknown rev is a *git.ShallowError
+// in a shallow repository and a plain error otherwise.
+func (f *Fake) resolve(rev string) (int, error) {
+	idx := -1
+	if rev == "HEAD" {
+		idx = len(f.commits) - 1
+	} else if idx = f.indexOf(rev); idx < 0 {
+		if sha, ok := f.tags[rev]; ok {
+			idx = f.indexOf(sha)
+		} else if sha, ok := f.branches[rev]; ok {
+			idx = f.indexOf(sha)
+		}
+	}
+	if idx < 0 {
+		return -1, f.shallowOr(rev, fmt.Errorf("unknown revision %q", rev))
+	}
+	return idx, nil
+}
+
+func (f *Fake) indexOf(sha string) int {
+	return slices.IndexFunc(f.commits, func(c git.Commit) bool { return c.SHA == sha })
+}
+
+func (f *Fake) must(rev string) int {
+	idx, err := f.resolve(rev)
+	if err != nil {
+		panic("gittest: " + err.Error())
+	}
+	return idx
+}
+
+func (f *Fake) shallowOr(rev string, err error) error {
+	if f.shallow {
+		return &git.ShallowError{Rev: rev}
+	}
+	return err
+}
+
+// touches reports whether any file equals a path or lies under it. No paths match all.
+func touches(files, paths []string) bool {
+	if len(paths) == 0 {
+		return true
+	}
+	for _, file := range files {
+		for _, p := range paths {
+			if file == p || strings.HasPrefix(file, p+"/") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Tags returns the tags named "<prefix>v*" with no slash after the "v", sorted by name.
+func (f *Fake) Tags(prefix string) ([]git.Tag, error) {
+	if err := f.fail("Tags"); err != nil {
+		return nil, err
+	}
+	var names []string
+	for name := range f.tags {
+		if rest, ok := strings.CutPrefix(name, prefix+"v"); ok && !strings.Contains(rest, "/") {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	var tags []git.Tag
+	for _, name := range names {
+		tags = append(tags, git.Tag{Name: name, Commit: f.tags[name]})
+	}
+	return tags, nil
+}
+
+// Log returns the commits reachable from until and not from since, newest first.
+func (f *Fake) Log(since, until string, paths []string) ([]git.Commit, error) {
+	if err := f.fail("Log"); err != nil {
+		return nil, err
+	}
+	end, err := f.resolve(until)
+	if err != nil {
+		return nil, err
+	}
+	start := 0
+	if since != "" {
+		s, err := f.resolve(since)
+		if err != nil {
+			return nil, err
+		}
+		start = s + 1
+	}
+	var out []git.Commit
+	for i := end; i >= start; i-- {
+		if c := f.commits[i]; touches(c.Files, paths) {
+			c.Files = slices.Clone(c.Files)
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+// FirstCommitAdding returns the oldest commit that touches path, or path's directory.
+func (f *Fake) FirstCommitAdding(path string) (string, error) {
+	if err := f.fail("FirstCommitAdding"); err != nil {
+		return "", err
+	}
+	for _, c := range f.commits {
+		if touches(c.Files, []string{path}) {
+			return c.SHA, nil
+		}
+	}
+	return "", f.shallowOr("HEAD", fmt.Errorf("no commit adds %s", path))
+}
+
+// LastCommitTouching returns the newest commit at or before rev that touches path.
+func (f *Fake) LastCommitTouching(path, rev string) (string, error) {
+	if err := f.fail("LastCommitTouching"); err != nil {
+		return "", err
+	}
+	idx, err := f.resolve(rev)
+	if err != nil {
+		return "", err
+	}
+	for i := idx; i >= 0; i-- {
+		if touches(f.commits[i].Files, []string{path}) {
+			return f.commits[i].SHA, nil
+		}
+	}
+	return "", f.shallowOr(rev, fmt.Errorf("no commit reachable from %s touches %s", rev, path))
+}
+
+// ShowFile returns the contents SetFile set for path at rev or at the newest earlier commit.
+func (f *Fake) ShowFile(rev, path string) ([]byte, error) {
+	if err := f.fail("ShowFile"); err != nil {
+		return nil, err
+	}
+	idx, err := f.resolve(rev)
+	if err != nil {
+		return nil, err
+	}
+	for i := idx; i >= 0; i-- {
+		if b, ok := f.blobs[f.commits[i].SHA][path]; ok {
+			return slices.Clone(b), nil
+		}
+	}
+	return nil, fmt.Errorf("path %q does not exist in %q", path, rev)
+}
+
+// TreeHash returns the hash SetTreeHash set for dir at rev.
+func (f *Fake) TreeHash(rev, dir string) (string, error) {
+	if err := f.fail("TreeHash"); err != nil {
+		return "", err
+	}
+	idx, err := f.resolve(rev)
+	if err != nil {
+		return "", err
+	}
+	hash, ok := f.trees[f.commits[idx].SHA+"\x00"+rootDir(dir)]
+	if !ok {
+		return "", fmt.Errorf("no tree for %q in %q", dir, rev)
+	}
+	return hash, nil
+}
+
+// IsShallow reports the flag SetShallow set.
+func (f *Fake) IsShallow() (bool, error) {
+	if err := f.fail("IsShallow"); err != nil {
+		return false, err
+	}
+	return f.shallow, nil
+}
+
+// CreateAnnotatedTag adds the tag and records it. A tag that exists is an error.
+func (f *Fake) CreateAnnotatedTag(name, rev, message string) error {
+	if err := f.fail("CreateAnnotatedTag"); err != nil {
+		return err
+	}
+	idx, err := f.resolve(rev)
+	if err != nil {
+		return err
+	}
+	if _, ok := f.tags[name]; ok {
+		return fmt.Errorf("tag %q already exists", name)
+	}
+	sha := f.commits[idx].SHA
+	f.tags[name] = sha
+	f.CreatedTags = append(f.CreatedTags, CreatedTag{Name: name, Commit: sha, Message: message})
+	return nil
+}
+
+// PushTags records the push. An empty list or a tag that does not exist is an error.
+func (f *Fake) PushTags(remote string, tags []string) error {
+	if err := f.fail("PushTags"); err != nil {
+		return err
+	}
+	if len(tags) == 0 {
+		return errors.New("no tags to push")
+	}
+	for _, t := range tags {
+		if _, ok := f.tags[t]; !ok {
+			return fmt.Errorf("tag %q does not exist", t)
+		}
+	}
+	f.PushedTags = append(f.PushedTags, PushedTags{Remote: remote, Tags: slices.Clone(tags)})
+	return nil
+}
+
+// CurrentBranch returns the checked-out branch.
+func (f *Fake) CurrentBranch() (string, error) {
+	if err := f.fail("CurrentBranch"); err != nil {
+		return "", err
+	}
+	return f.current, nil
+}
+
+// CreateBranch creates the branch at rev, checks it out and records it. A branch that
+// exists is an error.
+func (f *Fake) CreateBranch(name, rev string) error {
+	if err := f.fail("CreateBranch"); err != nil {
+		return err
+	}
+	idx, err := f.resolve(rev)
+	if err != nil {
+		return err
+	}
+	if _, ok := f.branches[name]; ok {
+		return fmt.Errorf("branch %q already exists", name)
+	}
+	sha := f.commits[idx].SHA
+	f.branches[name] = sha
+	f.current = name
+	f.CreatedBranches = append(f.CreatedBranches, CreatedBranch{Name: name, Commit: sha})
+	return nil
+}
+
+// Commit appends a commit touching paths, splitting message into subject and body, and
+// records it. No paths is an error.
+func (f *Fake) Commit(message string, paths []string) (string, error) {
+	if err := f.fail("Commit"); err != nil {
+		return "", err
+	}
+	if len(paths) == 0 {
+		return "", errors.New("no paths to commit")
+	}
+	subject, body, _ := strings.Cut(message, "\n")
+	sha := f.AddCommit(subject, strings.TrimSpace(body), paths...)
+	f.MadeCommits = append(f.MadeCommits, MadeCommit{Message: message, Paths: slices.Clone(paths), SHA: sha})
+	return sha, nil
+}
+
+// Push records the push. A branch that does not exist is an error.
+func (f *Fake) Push(remote, branch string, force bool) error {
+	if err := f.fail("Push"); err != nil {
+		return err
+	}
+	if _, ok := f.branches[branch]; !ok {
+		return fmt.Errorf("branch %q does not exist", branch)
+	}
+	f.PushedBranches = append(f.PushedBranches, PushedBranch{Remote: remote, Branch: branch, Force: force})
+	return nil
+}
+
+// StatusClean reports the flag SetClean set.
+func (f *Fake) StatusClean() (bool, error) {
+	if err := f.fail("StatusClean"); err != nil {
+		return false, err
+	}
+	return !f.dirty, nil
+}
