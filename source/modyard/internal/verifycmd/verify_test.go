@@ -355,3 +355,38 @@ func TestRequiresOnModulesOutsideTheWorkspaceAreNotListed(t *testing.T) {
 		t.Errorf("result = %+v, want ok with only the two workspace requires", res)
 	}
 }
+
+func TestViolationsAndRequiresAreSorted(t *testing.T) {
+	r := gittest.NewRepo(t)
+	r.Write(".modyard.yaml", `version: 1
+modules:
+  - path: libs/c
+    tag_prefix: libs/c/
+  - path: libs/b
+    tag_prefix: libs/b/
+  - path: libs/a
+    tag_prefix: libs/a/
+`)
+	r.Write("libs/a/go.mod", "module example.com/a\n\ngo 1.22\n\nreplace example.com/ext => ../ext\n")
+	r.Write("libs/b/go.mod", "module example.com/b\n\ngo 1.22\n\nrequire (\n\texample.com/c v0.1.0\n\texample.com/a v0.1.0\n)\n")
+	r.Write("libs/c/go.mod", "module example.com/c\n\ngo 1.22\n\nreplace example.com/ext => ../ext\n")
+	r.Commit("chore: start", ".")
+	for _, p := range []string{"libs/a/", "libs/b/", "libs/c/"} {
+		r.Tag(p + "v0.1.0")
+	}
+	res := data(t, execute(t, r.Path(), "--json").stdout)
+	var mods []string
+	for _, v := range res.Violations {
+		mods = append(mods, v.Module)
+	}
+	if got := strings.Join(mods, ","); got != "libs/a,libs/a,libs/c,libs/c" {
+		t.Errorf("violation modules = %s, want libs/a twice then libs/c twice", got)
+	}
+	var reqs []string
+	for _, q := range res.Requires {
+		reqs = append(reqs, q.Module+">"+q.Requires)
+	}
+	if got := strings.Join(reqs, ","); got != "libs/b>libs/a,libs/b>libs/c" {
+		t.Errorf("requires = %s, want libs/b>libs/a,libs/b>libs/c", got)
+	}
+}

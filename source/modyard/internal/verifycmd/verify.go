@@ -7,6 +7,7 @@
 package verifycmd
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -220,7 +221,8 @@ func versions(g git.Git, prefix string) ([]string, error) {
 	return out, nil
 }
 
-// violations runs the guardrails over every module on its own. No module's
+// violations runs the guardrails over every module on its own, sorted by module,
+// ID and detail. No module's
 // dependency is releasing, so a require on a workspace module passes only when
 // it names an existing tag.
 func violations(ws *workspace.Workspace, tags map[string][]string) []Violation {
@@ -230,11 +232,15 @@ func violations(ws *workspace.Workspace, tags map[string][]string) []Violation {
 			out = append(out, Violation{ID: v.ID, Module: v.Module, Detail: v.Detail})
 		}
 	}
+	slices.SortFunc(out, func(a, b Violation) int {
+		return cmp.Or(cmp.Compare(a.Module, b.Module), cmp.Compare(a.ID, b.ID), cmp.Compare(a.Detail, b.Detail))
+	})
 	return out
 }
 
 // requires lists every require between workspace modules, with whether its
-// version is a tag of the required module.
+// version is a tag of the required module, sorted by module and then required
+// module.
 func requires(ws *workspace.Workspace, tags map[string][]string) []Require {
 	byPath := map[string]*workspace.Module{}
 	for _, m := range ws.Modules {
@@ -250,6 +256,9 @@ func requires(ws *workspace.Workspace, tags map[string][]string) []Require {
 			out = append(out, Require{Module: m.Dir, Requires: dep.Dir, Version: r.Version, Resolved: slices.Contains(tags[dep.Dir], r.Version)})
 		}
 	}
+	slices.SortFunc(out, func(a, b Require) int {
+		return cmp.Or(cmp.Compare(a.Module, b.Module), cmp.Compare(a.Requires, b.Requires))
+	})
 	return out
 }
 
