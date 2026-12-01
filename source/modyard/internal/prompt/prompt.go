@@ -3,6 +3,8 @@
 // flags so a release can run unattended.
 package prompt
 
+import "os"
+
 // Prompter asks the release questions.
 type Prompter interface {
 	// ConfirmVersion returns the version accepted or overridden for module, given the current
@@ -16,15 +18,12 @@ type Prompter interface {
 	SelectModules(title string, options []string, preselected []string) ([]string, error)
 }
 
-// interactive builds the terminal Prompter. It is nil until a terminal implementation is
-// registered, in which case New falls back to Scripted.
-var interactive func() Prompter
-
 // New returns the interactive Prompter when stdin is a terminal and --yes is not set, and a
-// Scripted one answering from flags otherwise.
+// Scripted one answering from flags otherwise. The interactive forms draw on stderr so stdout
+// carries only the command's result.
 func New(isTTY bool, flags ScriptedAnswers) Prompter {
-	if isTTY && !flags.Yes && interactive != nil {
-		return interactive()
+	if isTTY && !flags.Yes {
+		return NewInteractive(os.Stdin, os.Stderr, false)
 	}
 	return NewScripted(flags, nil)
 }

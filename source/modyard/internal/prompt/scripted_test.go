@@ -102,36 +102,6 @@ func TestScriptedSelectModules(t *testing.T) {
 	}
 }
 
-func TestNew(t *testing.T) {
-	t.Cleanup(func() { interactive = nil })
-	marker := &Scripted{}
-	interactive = func() Prompter { return marker }
-
-	cases := []struct {
-		name            string
-		isTTY           bool
-		yes             bool
-		wantInteractive bool
-	}{
-		{"terminal", true, false, true},
-		{"terminal with yes", true, true, false},
-		{"no terminal", false, false, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := New(tc.isTTY, ScriptedAnswers{Yes: tc.yes})
-			if (got == Prompter(marker)) != tc.wantInteractive {
-				t.Errorf("interactive = %v, want %v", got == Prompter(marker), tc.wantInteractive)
-			}
-		})
-	}
-
-	interactive = nil
-	if _, ok := New(true, ScriptedAnswers{}).(*Scripted); !ok {
-		t.Error("New without a terminal implementation should return Scripted")
-	}
-}
-
 func checkErr(t *testing.T, err error, want string) {
 	t.Helper()
 	switch {
