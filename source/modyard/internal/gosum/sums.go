@@ -1,6 +1,7 @@
 package gosum
 
 import (
+	"cmp"
 	"strings"
 
 	"golang.org/x/mod/module"
@@ -140,13 +141,9 @@ func setSum(lines []sumLine, key module.Version, hash string) []sumLine {
 // order with any "/go.mod" suffix set aside, then by the whole version field, which puts
 // "<v>" before "<v>/go.mod".
 func sumLess(a, b module.Version) bool {
-	if a.Path != b.Path {
-		return a.Path < b.Path
-	}
-	av := strings.TrimSuffix(a.Version, goModSuffix)
-	bv := strings.TrimSuffix(b.Version, goModSuffix)
-	if c := semver.Compare(av, bv); c != 0 {
-		return c < 0
-	}
-	return a.Version < b.Version
+	return cmp.Or(
+		strings.Compare(a.Path, b.Path),
+		semver.Compare(strings.TrimSuffix(a.Version, goModSuffix), strings.TrimSuffix(b.Version, goModSuffix)),
+		strings.Compare(a.Version, b.Version),
+	) < 0
 }

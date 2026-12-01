@@ -162,10 +162,10 @@ func (f treeFile) Lstat() (fs.FileInfo, error)  { return f.info, nil }
 func (f treeFile) Open() (io.ReadCloser, error) { return f.fsys.Open(f.path) }
 
 // licenseFile is the root LICENSE added to a module that has none. The go command reads
-// it as a blob, so it is a regular file holding data whatever its mode in the tree.
+// it as a blob, so it is a regular file holding data whatever its mode in the tree: a
+// zip.FileHeader that names a file and sets no mode describes a regular file.
 func licenseFile(data []byte) modzip.File {
 	h := &zip.FileHeader{Name: "LICENSE", UncompressedSize64: uint64(len(data))}
-	h.SetMode(0o644)
 	return dataFile{info: h.FileInfo(), data: data}
 }
 

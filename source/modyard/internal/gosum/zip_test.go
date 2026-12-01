@@ -169,6 +169,26 @@ func TestModuleZipLeavesOutAnUnusableRootLicense(t *testing.T) {
 	}
 }
 
+func TestModuleZipAddsARootLicenseOfTheLargestAllowedSize(t *testing.T) {
+	fsys := tree()
+	data := bytes.Repeat([]byte("x"), modzip.MaxLICENSE)
+	fsys["LICENSE"] = &fstest.MapFile{Data: data}
+	if got := moduleZip(t, fsys, "libs/a", modA)["LICENSE"]; got != string(data) {
+		t.Errorf("LICENSE holds %d bytes, want %d", len(got), len(data))
+	}
+}
+
+func TestLicenseFileIsARegularFileOfItsSize(t *testing.T) {
+	f := licenseFile([]byte("licence\n"))
+	info, err := f.Lstat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Path() != "LICENSE" || info.Name() != "LICENSE" || !info.Mode().IsRegular() || info.Size() != 8 {
+		t.Errorf("licenseFile = %s %s %v %d, want LICENSE, a regular file of 8 bytes", f.Path(), info.Name(), info.Mode(), info.Size())
+	}
+}
+
 // infoErrFS is a tree whose directory entries cannot describe themselves.
 type infoErrFS struct{ fstest.MapFS }
 
@@ -232,8 +252,12 @@ func TestHashes(t *testing.T) {
 }
 
 func TestHashesFailsOnAMissingZip(t *testing.T) {
-	if _, _, err := Hashes(filepath.Join(t.TempDir(), "none.zip"), nil); err == nil {
+	zipHash, modHash, err := Hashes(filepath.Join(t.TempDir(), "none.zip"), nil)
+	if err == nil {
 		t.Fatal("err = nil, want one")
+	}
+	if zipHash != "" || modHash != "" {
+		t.Errorf("hashes = %q, %q, want none", zipHash, modHash)
 	}
 }
 

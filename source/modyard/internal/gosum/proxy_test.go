@@ -137,6 +137,18 @@ func TestSeedProxyFails(t *testing.T) {
 	}
 }
 
+func TestSeedProxyFailsWithoutTheProxyDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "absent")
+	rel := Planned{Path: modA, Version: "v0.2.0", Dir: "libs/a", GoMod: goModA}
+	err := SeedProxy(dir, []Planned{rel}, tree())
+	if err == nil || !strings.HasPrefix(err.Error(), "seed proxy: ") {
+		t.Fatalf("err = %v, want a seed proxy error", err)
+	}
+	if _, statErr := os.Stat(dir); !os.IsNotExist(statErr) {
+		t.Errorf("stat %s = %v, want it not to exist", dir, statErr)
+	}
+}
+
 func TestSeedProxyLeavesTheVersionOutOfTheListWhenAFileFails(t *testing.T) {
 	dir := t.TempDir()
 	mkdir(t, dir, "example.com", "repo.git", "libs", "a", "@v", "v0.2.0.info")
