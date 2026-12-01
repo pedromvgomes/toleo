@@ -88,6 +88,10 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   under Breaking only), `Section.String` renders it, and `Prepend` and `Extract` write and read a
   version's `## ` section of a `CHANGELOG.md` (`Extract` returns `NotFoundError` as a value). It
   reads no files and runs no git commands.
+- `internal/modrewrite` pins the workspace requires of a release plan: `Rewrite` returns a `Change`
+  (file, before, after) per `go.mod` whose requires of releasing modules differ from the planned
+  versions, editing only the version so comments and formatting survive, and `Apply` writes them
+  through `output.Effects` to a `WritableFS`, so `--dry-run` changes nothing.
 - `internal/github` is how modyard reaches the GitHub REST API: a `Client` interface (pull requests,
   releases, Actions secrets, App installations) with `ErrNotFound` and `ErrUnauthorized`. `NewREST`
   is the `net/http` implementation; `ResolveRepo` (`GITHUB_REPOSITORY`, else the origin remote) and
