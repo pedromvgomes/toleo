@@ -153,6 +153,22 @@ func TestPaginationRefusesForeignHost(t *testing.T) {
 	}
 }
 
+func TestNextPageRefusalReturnsNoTarget(t *testing.T) {
+	c := NewREST(Repo{Owner: "own", Name: "rep"}, testToken, nil, "https://api.example")
+	next, err := c.nextPage([]string{`<https://evil.example/x?page=2>; rel="next"`})
+	if err == nil || next != "" {
+		t.Errorf("got %q, %v", next, err)
+	}
+}
+
+func TestSuccessStatusUpperBound(t *testing.T) {
+	c, _ := serve(t, reply(299, `{"key_id":"k1","key":"abc"}`))
+	id, key, err := c.RepoPublicKey()
+	if err != nil || id != "k1" || key != "abc" {
+		t.Errorf("got %q %q %v", id, key, err)
+	}
+}
+
 func TestCreatePR(t *testing.T) {
 	c, reqs := serve(t, reply(201, prJSON))
 	pr, err := c.CreatePR("h", "b", "T", "B")
@@ -266,8 +282,9 @@ func TestRepoPublicKey(t *testing.T) {
 
 func TestRepoPublicKeyError(t *testing.T) {
 	c, _ := serve(t, reply(401, `{"message":"Bad credentials"}`))
-	if _, _, err := c.RepoPublicKey(); !errors.Is(err, ErrUnauthorized) {
-		t.Errorf("err = %v", err)
+	id, key, err := c.RepoPublicKey()
+	if !errors.Is(err, ErrUnauthorized) || id != "" || key != "" {
+		t.Errorf("got %q %q %v", id, key, err)
 	}
 }
 

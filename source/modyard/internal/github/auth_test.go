@@ -143,14 +143,14 @@ func TestResolveTokenFromSeam(t *testing.T) {
 }
 
 func TestResolveTokenNone(t *testing.T) {
-	_, err := ResolveToken(env(nil), func() (string, error) { return "  \n", nil })
-	if !errors.Is(err, ErrNoToken) {
-		t.Fatalf("got %v", err)
+	tok, err := ResolveToken(env(nil), func() (string, error) { return "  \n", nil })
+	if !errors.Is(err, ErrNoToken) || tok != "" {
+		t.Fatalf("got %q, %v", tok, err)
 	}
 	boom := errors.New("gh missing")
-	_, err = ResolveToken(env(nil), func() (string, error) { return "", boom })
-	if !errors.Is(err, ErrNoToken) || !strings.Contains(err.Error(), "gh missing") {
-		t.Fatalf("got %v", err)
+	tok, err = ResolveToken(env(nil), func() (string, error) { return "", boom })
+	if !errors.Is(err, ErrNoToken) || !strings.Contains(err.Error(), "gh missing") || tok != "" {
+		t.Fatalf("got %q, %v", tok, err)
 	}
 }
 
@@ -175,8 +175,9 @@ func TestGhAuthTokenRunner(t *testing.T) {
 	if err != nil || tok != "tok" || strings.Join(gotArgs, " ") != "auth token" {
 		t.Fatalf("got %q, %v, %v", tok, err, gotArgs)
 	}
-	if _, err := ghAuthToken(func(...string) ([]byte, error) { return nil, errors.New("no") }); err == nil {
-		t.Fatal("want error")
+	tok, err = ghAuthToken(func(...string) ([]byte, error) { return nil, errors.New("no") })
+	if err == nil || tok != "" {
+		t.Fatalf("got %q, %v", tok, err)
 	}
 	tok, err = ghAuthToken(func(...string) ([]byte, error) { return []byte("\n"), nil })
 	if err != nil || tok != "" {

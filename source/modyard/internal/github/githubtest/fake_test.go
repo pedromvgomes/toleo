@@ -129,11 +129,27 @@ func TestFailInjection(t *testing.T) {
 	}
 }
 
+func TestRepoPublicKeyFailureReturnsZeroValues(t *testing.T) {
+	f := NewFake()
+	f.SetPublicKey("kid", "key")
+	f.Fail("RepoPublicKey", github.ErrUnauthorized)
+	id, key, err := f.RepoPublicKey()
+	if !errors.Is(err, github.ErrUnauthorized) || id != "" || key != "" {
+		t.Fatalf("got %q %q %v", id, key, err)
+	}
+}
+
 func TestCallRecording(t *testing.T) {
 	f := NewFake()
-	f.CreatePR("h", "b", "t", "x")
-	f.RepoPublicKey()
-	f.SetRepoSecret("S", "k", []byte{1})
+	if _, err := f.CreatePR("h", "b", "t", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.RepoPublicKey(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.SetRepoSecret("S", "k", []byte{1}); err != nil {
+		t.Fatal(err)
+	}
 	want := []Call{
 		{"CreatePR", []any{"h", "b", "t", "x"}},
 		{"RepoPublicKey", nil},
@@ -154,8 +170,8 @@ func TestConcurrentUse(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			f.CreatePR("h", "b", "t", "")
-			f.FindOpenPR("h", "b")
+			_, _ = f.CreatePR("h", "b", "t", "")
+			_, _ = f.FindOpenPR("h", "b")
 		}()
 	}
 	wg.Wait()
