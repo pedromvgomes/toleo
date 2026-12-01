@@ -147,6 +147,17 @@ func TestDivergentGoDirectivesWarnWithoutFailing(t *testing.T) {
 	}
 }
 
+func TestDivergentGoDirectivesListInVersionOrder(t *testing.T) {
+	files := with(clean, map[string]string{
+		".modyard.yaml": listing + "  - path: c\n",
+		"c/go.mod":      "module example.com/c\n\ngo 1.9\n",
+	})
+	r := runCheck(t, files)
+	if !strings.Contains(r.stdout, "modules declare different go directives: 1.9, 1.26\n") {
+		t.Errorf("exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
+	}
+}
+
 func TestStrictPromotesWarningsToErrors(t *testing.T) {
 	files := with(clean, map[string]string{"b/go.mod": "module example.com/b\n\ngo 1.27\n\nrequire example.com/a v0.1.0\n"})
 	r := runCheck(t, files, "--strict")
