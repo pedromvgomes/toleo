@@ -133,7 +133,7 @@ func (p *parser) mapping(n *yaml.Node, key string, allowed ...string) (map[strin
 		p.fail(n, key, "must be a mapping")
 		return nil, false
 	}
-	out := make(map[string]*yaml.Node, len(n.Content)/2)
+	out := make(map[string]*yaml.Node)
 	for i := 0; i < len(n.Content); i += 2 {
 		k, v := n.Content[i], n.Content[i+1]
 		full := join(key, k.Value)
@@ -157,53 +157,50 @@ func join(parent, key string) string {
 }
 
 // text returns the value of a scalar node. Null is not text: an empty value
-// must be written as "".
-func (p *parser) text(n *yaml.Node, key string) (string, bool) {
+// must be written as "". The failure paths return the zero results by bare
+// return: a caller reads the value only when ok.
+func (p *parser) text(n *yaml.Node, key string) (s string, ok bool) {
 	if n.Kind != yaml.ScalarNode || n.Tag == "!!null" {
 		p.fail(n, key, "must be a string")
-		return "", false
+		return
 	}
 	return n.Value, true
 }
 
-func (p *parser) sequence(n *yaml.Node, key string) ([]*yaml.Node, bool) {
+func (p *parser) sequence(n *yaml.Node, key string) (items []*yaml.Node, ok bool) {
 	if n.Kind != yaml.SequenceNode {
 		p.fail(n, key, "must be a list")
-		return nil, false
+		return
 	}
 	return n.Content, true
 }
 
 // path validates a slash-separated path relative to the repository root. "."
 // is the root itself.
-func (p *parser) path(n *yaml.Node, key string) (string, bool) {
-	s, ok := p.text(n, key)
-	if !ok {
-		return "", false
+func (p *parser) path(n *yaml.Node, key string) (s string, ok bool) {
+	if s, ok = p.text(n, key); !ok {
+		return
 	}
-	if !fs.ValidPath(s) || strings.Contains(s, `\`) {
+	if ok = fs.ValidPath(s) && !strings.Contains(s, `\`); !ok {
 		p.fail(n, key, `invalid path %q: must be relative and slash-separated, with no "..", empty or trailing-slash elements`, s)
-		return "", false
 	}
-	return s, true
+	return s, ok
 }
 
-func (p *parser) semver(n *yaml.Node, key string) (string, bool) {
-	s, ok := p.text(n, key)
-	if !ok {
-		return "", false
+func (p *parser) semver(n *yaml.Node, key string) (s string, ok bool) {
+	if s, ok = p.text(n, key); !ok {
+		return
 	}
-	if !semver.IsValid(s) {
+	if ok = semver.IsValid(s); !ok {
 		p.fail(n, key, "invalid semver %q", s)
-		return "", false
 	}
-	return s, true
+	return s, ok
 }
 
-func (p *parser) boolean(n *yaml.Node, key string) bool {
+func (p *parser) boolean(n *yaml.Node, key string) (b bool) {
 	if n.Kind != yaml.ScalarNode || n.Tag != "!!bool" {
 		p.fail(n, key, "must be true or false")
-		return false
+		return
 	}
 	return strings.EqualFold(n.Value, "true")
 }
