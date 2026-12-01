@@ -25,27 +25,28 @@ type block struct {
 // parse finds the "## " sections of text. Headings are line-based: a line is a section heading
 // when it starts with "## ", and its version is the first whitespace-separated token after that,
 // so "## 1.2.0 - 2026-01-02" and "## 1.2.0" both belong to 1.2.0 and neither to 1.2.0-rc.1. Lines
-// inside a ``` or ~~~ fenced code block are never headings. Line endings are "\n"; a "\r" before
+// inside a fenced code block are never headings. A fence opens with a run of at least three ` or ~
+// characters and closes at a line holding only a run of the same character at least as long, so a
+// four-backtick fence can show a ``` example without ending. Line endings are "\n"; a "\r" before
 // it is kept as part of the line.
 func parse(text string) []block {
 	var blocks []block
-	fence := ""
+	var fenceChar byte
+	fenceLen := 0
 	off := 0
 	for _, line := range strings.SplitAfter(text, "\n") {
 		start := off
 		off += len(line)
 		trimmed := strings.TrimLeft(line, " ")
+		char, n := fenceRun(trimmed)
 		switch {
-		case fence != "":
-			if strings.HasPrefix(trimmed, fence) {
-				fence = ""
+		case fenceLen > 0:
+			if char == fenceChar && n >= fenceLen && strings.TrimSpace(trimmed[n:]) == "" {
+				fenceLen = 0
 			}
 			continue
-		case strings.HasPrefix(trimmed, "```"):
-			fence = "```"
-			continue
-		case strings.HasPrefix(trimmed, "~~~"):
-			fence = "~~~"
+		case n >= 3:
+			fenceChar, fenceLen = char, n
 			continue
 		case !strings.HasPrefix(line, "## "):
 			continue
@@ -63,6 +64,19 @@ func parse(text string) []block {
 		blocks[n-1].end = len(text)
 	}
 	return blocks
+}
+
+// fenceRun returns the character and length of the run of ` or ~ that starts line, or a zero
+// length when line starts with neither.
+func fenceRun(line string) (byte, int) {
+	if line == "" || (line[0] != '`' && line[0] != '~') {
+		return 0, 0
+	}
+	n := 1
+	for n < len(line) && line[n] == line[0] {
+		n++
+	}
+	return line[0], n
 }
 
 // Prepend returns the changelog existing with s added as its newest section.

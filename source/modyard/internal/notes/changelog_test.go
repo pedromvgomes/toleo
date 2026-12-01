@@ -86,6 +86,13 @@ func TestPrepend(t *testing.T) {
 			want: "# Changelog\n\n" + v2 + "\n## 1.0.0 - 2026-01-02\n\n```\n## 2.0.0 - old\n```\n\n" +
 				"~~~\n## 2.0.0\n~~~\n",
 		},
+		{
+			name: "longer fence holds shorter fences and headings",
+			existing: "# Changelog\n\n## 1.0.0 - 2026-01-02\n\n````md\n```\n## 2.0.0 - old\n```\n" +
+				"~~~~\n## 2.0.0\n````\n",
+			want: "# Changelog\n\n" + v2 + "\n## 1.0.0 - 2026-01-02\n\n````md\n```\n## 2.0.0 - old\n```\n" +
+				"~~~~\n## 2.0.0\n````\n",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -148,6 +155,20 @@ func TestExtract(t *testing.T) {
 				t.Errorf("got %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestExtractIgnoresHeadingsInLongerFence(t *testing.T) {
+	log := []byte("# Changelog\n\n## 1.0.0\n\n````md\n```\n## 9.9.9\n```\n````\n\n## 0.9.0\n\n- a\n")
+	if _, err := Extract(log, "9.9.9"); !errors.As(err, new(NotFoundError)) {
+		t.Fatalf("got %v, want a NotFoundError", err)
+	}
+	got, err := Extract(log, "1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "````md\n```\n## 9.9.9\n```\n````"; got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
 
