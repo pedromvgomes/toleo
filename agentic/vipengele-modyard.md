@@ -42,6 +42,11 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   returns a `Message` (type, scope, breaking flag, description, `Footer`s). A header that does not
   match the grammar yields `Conventional: false` rather than an error. Only the header and the
   body's last-paragraph footers count; a squash commit's bullet list is ignored. It does no I/O.
+- `internal/version` is the pure version arithmetic: `Suggest` maps `commits.Message`s to the
+  largest `Bump` (none, patch, minor, major), `Next` applies a bump to a semver (with the 0.x and
+  pre-release rules), `Initial` gives a never-released module its first version, `Validate` checks
+  that a proposed version is valid semver and greater than the current one, and `NeedsMigration`
+  reports whether it enters a major of 2 or higher, which changes the module path. It does no I/O.
 - Releases are signed with the minisign key embedded from `internal/app/minisign.pub`.
 
 ## Coverage
