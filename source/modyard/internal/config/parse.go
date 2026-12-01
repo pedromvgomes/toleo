@@ -320,9 +320,8 @@ func (p *parser) modules(n *yaml.Node, cfg *Config) {
 			mod.TagPrefix = defaultTagPrefix(mod.Path)
 		}
 		if v, ok := m["tag_prefix"]; ok {
-			s, ok := p.text(v, key+".tag_prefix")
-			prefixNode, prefixKnown = v, ok
-			if ok {
+			if s, ok := p.text(v, key+".tag_prefix"); ok {
+				prefixNode, prefixKnown = v, true
 				mod.TagPrefix = withTrailingSlash(s)
 			}
 		}
