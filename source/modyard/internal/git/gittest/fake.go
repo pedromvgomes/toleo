@@ -50,7 +50,8 @@ type MadeCommit struct {
 // filtering, the same log ordering and path matching, and a *git.ShallowError where the
 // shallow flag is set and a needed revision is absent.
 //
-// A revision is a commit SHA, a tag name, a branch name or "HEAD".
+// A revision is a commit SHA, a tag name, a branch name or "HEAD". Log's until also takes
+// "<rev>^!", the commit rev names without its ancestors.
 type Fake struct {
 	// CreatedTags, PushedTags, PushedBranches, CreatedBranches and MadeCommits record the
 	// mutating calls in the order they were made.
@@ -232,16 +233,25 @@ func (f *Fake) Tags(prefix string) ([]git.Tag, error) {
 // Log returns the commits reachable from until and not from since, newest first. An
 // unknown until is a plain error even in a shallow repository, since the clone holds the
 // end it checked out; only an unknown since is a *git.ShallowError there.
+//
+// An until of the form "<rev>^!" names rev alone, without its ancestors, and takes the
+// same path filter. git accepts no since alongside it, and neither does Log.
 func (f *Fake) Log(since, until string, paths []string) ([]git.Commit, error) {
 	if err := f.fail("Log"); err != nil {
 		return nil, err
 	}
-	end, err := f.lookup(until)
+	rev, only := strings.CutSuffix(until, "^!")
+	if only && since != "" {
+		return nil, fmt.Errorf("unknown revision %q", since+".."+until)
+	}
+	end, err := f.lookup(rev)
 	if err != nil {
 		return nil, err
 	}
 	start := 0
-	if since != "" {
+	if only {
+		start = end
+	} else if since != "" {
 		s, err := f.resolve(since)
 		if err != nil {
 			return nil, err

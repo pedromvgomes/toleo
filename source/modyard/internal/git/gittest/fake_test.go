@@ -99,6 +99,36 @@ func TestFakeLogIsNewestFirstAndBoundedBySinceAndUntil(t *testing.T) {
 	}
 }
 
+func TestFakeLogOfACommitAloneExcludesItsAncestors(t *testing.T) {
+	f, c1, c2, _ := history()
+	f.AddTag("t", c2)
+	for _, tc := range []struct {
+		name, until string
+		paths       []string
+		want        []string
+	}{
+		{"sha", c2 + "^!", nil, []string{c2}},
+		{"root", c1 + "^!", nil, []string{c1}},
+		{"tag", "t^!", nil, []string{c2}},
+		{"path it touches", c2 + "^!", []string{"b"}, []string{c2}},
+		{"path it leaves alone", c2 + "^!", []string{"a"}, nil},
+	} {
+		got, err := f.Log("", tc.until, tc.paths)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if !reflect.DeepEqual(shas(got), tc.want) {
+			t.Errorf("%s: %v, want %v", tc.name, shas(got), tc.want)
+		}
+	}
+	if _, err := f.Log(c1, c2+"^!", nil); err == nil {
+		t.Error("Log with a since and a commit alone succeeded, want an error as git gives")
+	}
+	if _, err := f.Log("", "gone^!", nil); err == nil {
+		t.Error("Log of an unknown commit alone succeeded, want an error")
+	}
+}
+
 func TestFakeLogFiltersByPathButListsEveryFile(t *testing.T) {
 	f := NewFake()
 	f.AddCommit("one", "", "a/x", "b/y")

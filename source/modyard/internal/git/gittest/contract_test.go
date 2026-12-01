@@ -150,6 +150,30 @@ func TestFakeMatchesExec(t *testing.T) {
 		case "log unknown until":
 			c, err := g.Log("", "nope", nil)
 			return pair(w.labels(c), err != nil)
+		case "log commit alone":
+			c, err := g.Log("", rev(2)+"^!", nil)
+			return pair(w.labels(c), err != nil)
+		case "log root commit alone":
+			c, err := g.Log("", rev(0)+"^!", nil)
+			return pair(w.labels(c), err != nil)
+		case "log tag alone":
+			c, err := g.Log("", "v1.1.0^!", nil)
+			return pair(w.labels(c), err != nil)
+		case "log head alone":
+			c, err := g.Log("", "HEAD^!", nil)
+			return pair(w.labels(c), err != nil)
+		case "log commit alone on its path":
+			c, err := g.Log("", rev(2)+"^!", []string{"ab"})
+			return pair(w.labels(c), err != nil)
+		case "log commit alone off its path":
+			c, err := g.Log("", rev(1)+"^!", []string{"a"})
+			return pair(w.labels(c), err != nil)
+		case "log unknown commit alone":
+			c, err := g.Log("", "nope^!", nil)
+			return pair(w.labels(c), err != nil)
+		case "log since and commit alone":
+			c, err := g.Log(rev(0), rev(2)+"^!", nil)
+			return pair(w.labels(c), err != nil)
 		case "first commit adding file":
 			s, err := g.FirstCommitAdding("ab/z.txt")
 			return pair(w.label(s), err != nil)
@@ -191,6 +215,9 @@ func TestFakeMatchesExec(t *testing.T) {
 		"tags root", "tags module", "tags unmatched",
 		"log all", "log until sha", "log since until", "log since tag", "log since equals until",
 		"log directory path", "log file path", "log several paths", "log unknown until",
+		"log commit alone", "log root commit alone", "log tag alone", "log head alone",
+		"log commit alone on its path", "log commit alone off its path",
+		"log unknown commit alone", "log since and commit alone",
 		"first commit adding file", "first commit adding unknown",
 		"last commit touching at head", "last commit touching at older rev",
 		"last commit touching unknown path", "last commit touching unknown rev",
