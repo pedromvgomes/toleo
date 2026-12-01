@@ -98,6 +98,12 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   `ResolveToken` (`GH_TOKEN`, `GITHUB_TOKEN`, else `gh auth token`) take their environment as
   arguments. Callers depend on the interface; tests use `internal/github/githubtest`, an in-memory
   fake.
+- `internal/gosum` computes go.sum hashes for a workspace version before its tag exists. `Archive`
+  reads the tree as `git archive` yields it to the go command (the go command archives the tagged
+  commit, not a directory, so `x/mod/zip`'s `CreateFromDir` and `CreateFromVCS` are not used),
+  `ModuleZip` builds one module's zip from it, and `Hashes` reads the zip and `go.mod` hashes.
+  `UpdateSums` and `PruneSums` edit `go.sum` lines for planned versions, and `SeedProxy` lays out a
+  file-based module proxy (`GOPROXY=file://<dir>`) serving them.
 - Releases are signed with the minisign key embedded from `internal/app/minisign.pub`.
 
 ## Coverage
