@@ -1,0 +1,18 @@
+version: 1
+releases:
+  - path: libs/a
+    module: example.com/r/libs/a
+    previous: v0.1.0
+    version: v0.2.0
+    level: 0
+    tree: "1111111111111111111111111111111111111111"
+    reason: changed
+  - path: libs/b
+    module: example.com/r/libs/b
+    version: v0.1.0
+    level: 1
+    tree: "2222222222222222222222222222222222222222"
+    reason: cascade
+skipped:
+  - path: services/c
+    reason: not ready to ship
