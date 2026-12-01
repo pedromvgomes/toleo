@@ -1,7 +1,8 @@
 // Package checkcmd implements "modyard check", the CI gate: it runs every
 // registered [Check] against the repository and exits non-zero when one
 // reports an error. The workspace checks always run; checks that need the
-// release branch run only with --release. Another package adds a check with
+// release branch run on the branch the configuration's release.branch names,
+// or on any branch with --release. Another package adds a check with
 // [Register].
 package checkcmd
 
@@ -61,8 +62,8 @@ const (
 var (
 	// StrictFlag turns every warning into an error.
 	StrictFlag = spec.BoolFlag("strict", "treat warnings as errors")
-	// ReleaseFlag adds the checks of the release branch.
-	ReleaseFlag = spec.BoolFlag("release", "also run the checks of a release branch")
+	// ReleaseFlag runs the checks of the release branch on any branch.
+	ReleaseFlag = spec.BoolFlag("release", "also run the checks of a release branch, whatever branch is checked out")
 )
 
 // Finding is one problem a check reports.
@@ -86,9 +87,11 @@ type Context struct {
 	Workspace *workspace.Workspace
 	// Git reaches the repository's history.
 	Git git.Git
-	// Branch is the checked-out branch, set only when Release is true.
+	// Branch is the checked-out branch, empty when git reports none, as on a
+	// detached HEAD.
 	Branch string
-	// Release is true when the run was asked for the release-branch checks.
+	// Release is true when the release-branch checks run: Branch is the
+	// configured release.branch, or the run was given --release.
 	Release bool
 	// Strict is true when warnings fail the run; the runner promotes them, so a
 	// check reports its findings at their natural severity.
@@ -100,7 +103,7 @@ type Context struct {
 type Check struct {
 	// ID is stable and names the check in the output.
 	ID string
-	// Release restricts the check to runs with --release.
+	// Release restricts the check to runs where [Context.Release] is true.
 	Release bool
 	// Run returns the findings, or an error when it cannot decide.
 	Run func(c *Context) ([]Finding, error)
@@ -141,7 +144,8 @@ func Command(d Deps) *spec.Command {
 	return &spec.Command{
 		Name:    Name,
 		Summary: "Check the repository against modyard's rules",
-		Description: "Run the checks of the workspace, and with --release those of a release branch.\n" +
+		Description: "Run the checks of the workspace, and on the release branch or with --release\n" +
+			"those of a release branch.\n" +
 			"Exit non-zero when a check reports an error; --strict makes warnings errors.",
 		Flags: []spec.Flag{output.JSONFlag, StrictFlag, ReleaseFlag},
 		Run: func(_ context.Context, inv *spec.Invocation) error {
@@ -185,15 +189,17 @@ func run(fsys fs.FS, g git.Git, release, strict bool) (Result, error) {
 	if err != nil {
 		return Result{}, &output.Error{Code: CodeWorkspace, Message: err.Error()}
 	}
-	c := &Context{FS: fsys, Config: cfg, Workspace: ws, Git: g, Release: release, Strict: strict}
-	if release {
-		if c.Branch, err = g.CurrentBranch(); err != nil {
-			return Result{}, &output.Error{Code: CodeGit, Message: err.Error()}
-		}
+	// Without --release a branch git cannot report is simply not the release
+	// branch, so a detached HEAD in CI still runs the workspace checks.
+	branch, err := g.CurrentBranch()
+	if err != nil && release {
+		return Result{}, &output.Error{Code: CodeGit, Message: err.Error()}
 	}
+	onBranch := err == nil && branch == cfg.Release.Branch
+	c := &Context{FS: fsys, Config: cfg, Workspace: ws, Git: g, Branch: branch, Release: release || onBranch, Strict: strict}
 	res := Result{Checks: []Finding{}, OK: true}
 	for _, chk := range all() {
-		if chk.Release && !release {
+		if chk.Release && !c.Release {
 			continue
 		}
 		found, err := chk.Run(c)

@@ -218,7 +218,7 @@ func TestRegisteredChecksRunAndReportLikeBuiltIns(t *testing.T) {
 	}
 }
 
-func TestReleaseChecksRunOnlyWithReleaseFlag(t *testing.T) {
+func TestReleaseChecksRunOnTheReleaseBranchOrWithReleaseFlag(t *testing.T) {
 	withRegistry(t)
 	var branch string
 	runs := 0
@@ -231,21 +231,28 @@ func TestReleaseChecksRunOnlyWithReleaseFlag(t *testing.T) {
 		return []Finding{{Severity: Error, Message: "bad"}}, nil
 	}})
 	g := gittest.NewFake()
-	g.SetCurrentBranch("modyard/release")
+	g.SetCurrentBranch("feature")
 	d := Deps{Git: func(string) git.Git { return g }}
 	dir := newRepo(t, clean)
 	if r := execute(t, d, &spec.Env{WorkDir: dir}); r.code != 0 || runs != 0 {
-		t.Errorf("without flag: exit %d, runs %d", r.code, runs)
+		t.Errorf("off the branch: exit %d, runs %d", r.code, runs)
 	}
-	if r := execute(t, d, &spec.Env{WorkDir: dir}, "--release"); r.code != 1 || runs != 1 || branch != "modyard/release" {
+	if r := execute(t, d, &spec.Env{WorkDir: dir}, "--release"); r.code != 1 || runs != 1 || branch != "feature" {
 		t.Errorf("with flag: exit %d, runs %d, branch %q", r.code, runs, branch)
+	}
+	g.SetCurrentBranch("modyard/release")
+	if r := execute(t, d, &spec.Env{WorkDir: dir}); r.code != 1 || runs != 2 || branch != "modyard/release" {
+		t.Errorf("on the branch: exit %d, runs %d, branch %q", r.code, runs, branch)
+	}
+	g.FailNext("CurrentBranch", errors.New("detached"))
+	if r := execute(t, d, &spec.Env{WorkDir: dir}); r.code != 0 || runs != 2 {
+		t.Errorf("detached: exit %d, runs %d", r.code, runs)
 	}
 }
 
 func TestErrorsExitNonZeroWithTheirCodes(t *testing.T) {
 	failing := Check{ID: "broken", Run: func(*Context) ([]Finding, error) { return nil, errors.New("boom") }}
 	g := gittest.NewFake()
-	g.FailNext("CurrentBranch", errors.New("detached"))
 	tests := []struct {
 		name  string
 		files map[string]string
@@ -268,6 +275,7 @@ func TestErrorsExitNonZeroWithTheirCodes(t *testing.T) {
 			}
 			d := Deps{Git: func(string) git.Git { return g }}
 			dir := newRepo(t, tt.files)
+			g.FailNext("CurrentBranch", errors.New("detached"))
 			r := execute(t, d, &spec.Env{WorkDir: dir}, tt.args...)
 			if r.code != 1 || !strings.Contains(r.stderr, tt.text) {
 				t.Errorf("human: exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)

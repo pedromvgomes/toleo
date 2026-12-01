@@ -289,3 +289,27 @@ func TestStatusShowsTheModulesOfAGitRepository(t *testing.T) {
 		t.Errorf("stdout = %q, want a status table listing libs/a as changed", got.stdout)
 	}
 }
+
+func TestCheckRunsTheWorkspaceChecks(t *testing.T) {
+	dir := newTwoModuleRepo(t)
+	d := testDeps(t, newServer(t))
+	if got := runIn(t, d, dir, "init"); got.code != 0 {
+		t.Fatalf("init exit code = %d; stderr %q", got.code, got.stderr)
+	}
+	got := runIn(t, d, dir, "check")
+	if got.code != 0 || !strings.Contains(got.stdout, "[go-directive-divergent] modules declare different go directives: 1.22, 1.24.1") {
+		t.Errorf("exit code = %d, stdout %q, stderr %q; want a passing check warning of divergent go directives", got.code, got.stdout, got.stderr)
+	}
+	if got := runIn(t, d, dir, "check", "--strict"); got.code == 0 {
+		t.Errorf("--strict exit code = 0, want the warning to fail the run; stdout %q", got.stdout)
+	}
+}
+
+func TestHelpListsEveryCommand(t *testing.T) {
+	got := run(t, testDeps(t, newServer(t)), "--help")
+	for _, name := range []string{"version", "update", "init", "graph", "status", "check"} {
+		if !strings.Contains(got.stdout, "\n  "+name+" ") {
+			t.Errorf("help lacks %q:\n%s", name, got.stdout)
+		}
+	}
+}
