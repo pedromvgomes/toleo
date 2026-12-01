@@ -275,6 +275,16 @@ func (g *Exec) LastCommitTouching(path, rev string) (string, error) {
 	return shas[0], nil
 }
 
+// ResolveRev peels rev to a commit, so a tag resolves to the commit it points to. A failure
+// is a *ShallowError only when rev does not resolve in a shallow clone.
+func (g *Exec) ResolveRev(rev string) (string, error) {
+	out, err := g.git("rev-parse", "--verify", rev+"^{commit}")
+	if err != nil {
+		return "", g.missingOr(rev, err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
 // ShowFile reads the blob itself, so no textconv or filter rewrites its contents.
 func (g *Exec) ShowFile(rev, path string) ([]byte, error) {
 	return g.git("cat-file", "blob", rev+":"+path)

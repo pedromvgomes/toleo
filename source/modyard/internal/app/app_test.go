@@ -14,6 +14,8 @@ import (
 	"go.vipengele.org/update"
 	"go.vipengele.org/update/updatecmd"
 	"go.vipengele.org/update/updatetest"
+
+	"github.com/vipengele/modyard/internal/git/gittest"
 )
 
 // testVersion is the version the App under test runs as, and servedVersion the
@@ -266,5 +268,24 @@ func TestGraphShowsTheWorkspace(t *testing.T) {
 	}
 	if !strings.Contains(got.stdout, "level 0") || !strings.Contains(got.stdout, "libs/a (example.com/a)") {
 		t.Errorf("stdout = %q, want level 0 listing libs/a", got.stdout)
+	}
+}
+
+func TestStatusShowsTheModulesOfAGitRepository(t *testing.T) {
+	r := gittest.NewRepo(t)
+	r.Write("libs/a/go.mod", "module example.com/a\n\ngo 1.22\n")
+	r.Write("libs/b/go.mod", "module example.com/b\n\ngo 1.24.1\n")
+	dir := r.Path()
+	d := testDeps(t, newServer(t))
+	if got := runIn(t, d, dir, "init"); got.code != 0 {
+		t.Fatalf("init exit code = %d; stderr %q", got.code, got.stderr)
+	}
+	r.Commit("feat: start", ".")
+	got := runIn(t, d, dir, "status")
+	if got.code != 0 {
+		t.Fatalf("exit code = %d, want 0; stderr %q", got.code, got.stderr)
+	}
+	if !strings.Contains(got.stdout, "MODULE") || !strings.Contains(got.stdout, "libs/a") || !strings.Contains(got.stdout, "changed") {
+		t.Errorf("stdout = %q, want a status table listing libs/a as changed", got.stdout)
 	}
 }

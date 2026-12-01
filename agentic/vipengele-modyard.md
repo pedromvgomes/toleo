@@ -53,6 +53,11 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
 - `internal/plan` is the pure change detection: `Compute` takes the workspace, the configuration and
   a `history.History` and returns, per module, whether it changed, which changed modules affect it
   through requires, whether it cascades, and its suggested next version. It does no I/O.
+- `internal/statuscmd` is `modyard status`: a read-only view of what every module would release at
+  HEAD (current and next version, bump, level, and whether it changed, cascades or is affected),
+  built from `internal/workspace`, `internal/history` and `internal/plan`. `--since` starts every
+  module's history at one revision, `-v` lists the commits of changed modules, `--json` prints
+  the envelope.
 - Releases are signed with the minisign key embedded from `internal/app/minisign.pub`.
 
 ## Coverage

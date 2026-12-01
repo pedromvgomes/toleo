@@ -181,6 +181,16 @@ func TestFakeFirstAndLastCommitTouching(t *testing.T) {
 	}
 }
 
+func TestFakeResolveRevNamesTheCommit(t *testing.T) {
+	f, c1, _, c3 := history()
+	f.AddTag("v1.0.0", c1)
+	for rev, want := range map[string]string{"HEAD": c3, c1: c1, "v1.0.0": c1} {
+		if got, err := f.ResolveRev(rev); err != nil || got != want {
+			t.Errorf("ResolveRev(%s) = %q, %v; want %q", rev, got, err, want)
+		}
+	}
+}
+
 func TestFakeShowFileCarriesContentForwardAndCopies(t *testing.T) {
 	f, c1, c2, c3 := history()
 	f.SetFile(c1, "a/x", []byte("one"))
@@ -371,6 +381,7 @@ func TestFakeFailNextFailsOnlyTheNextCallOfThatMethod(t *testing.T) {
 		"Log":                func(f *Fake) error { _, err := f.Log("", "HEAD", nil); return err },
 		"FirstCommitAdding":  func(f *Fake) error { _, err := f.FirstCommitAdding("a/x"); return err },
 		"LastCommitTouching": func(f *Fake) error { _, err := f.LastCommitTouching("a/x", "HEAD"); return err },
+		"ResolveRev":         func(f *Fake) error { _, err := f.ResolveRev("HEAD"); return err },
 		"ShowFile":           func(f *Fake) error { _, err := f.ShowFile("HEAD", "a/x"); return err },
 		"TreeHash":           func(f *Fake) error { _, err := f.TreeHash("HEAD", ""); return err },
 		"IsShallow":          func(f *Fake) error { _, err := f.IsShallow(); return err },
@@ -427,6 +438,8 @@ func TestFakeFailuresReturnZeroValues(t *testing.T) {
 		"LastCommitTouching injected": {"LastCommitTouching", func(f *Fake) (string, error) { return f.LastCommitTouching("a/x", "HEAD") }},
 		"LastCommitTouching rev":      {"", func(f *Fake) (string, error) { return f.LastCommitTouching("a/x", "gone") }},
 		"LastCommitTouching none":     {"", func(f *Fake) (string, error) { return f.LastCommitTouching("nope", "HEAD") }},
+		"ResolveRev injected":         {"ResolveRev", func(f *Fake) (string, error) { return f.ResolveRev("HEAD") }},
+		"ResolveRev rev":              {"", func(f *Fake) (string, error) { return f.ResolveRev("gone") }},
 		"TreeHash injected":           {"TreeHash", func(f *Fake) (string, error) { return f.TreeHash("HEAD", "") }},
 		"TreeHash rev":                {"", func(f *Fake) (string, error) { return f.TreeHash("gone", "") }},
 		"TreeHash dir":                {"", func(f *Fake) (string, error) { return f.TreeHash("HEAD", "nope") }},

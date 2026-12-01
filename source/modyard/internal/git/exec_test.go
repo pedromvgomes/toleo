@@ -247,6 +247,21 @@ func TestLastCommitTouchingStopsAtRev(t *testing.T) {
 	}
 }
 
+func TestResolveRevNamesTheCommitEvenWhenItTouchesNothing(t *testing.T) {
+	dir := newRepo(t)
+	first := commitFiles(t, dir, "feat: a", map[string]string{"libs/a/x": "1"})
+	empty := commitFiles(t, dir, "fix: force release", nil)
+	g := New(dir)
+	for rev, want := range map[string]string{"HEAD": empty, first: first} {
+		if got, err := g.ResolveRev(rev); err != nil || got != want {
+			t.Errorf("ResolveRev(%s) = %q, %v; want %q", rev, got, err, want)
+		}
+	}
+	if _, err := g.ResolveRev("nope"); err == nil {
+		t.Error("ResolveRev of an unknown rev succeeded")
+	}
+}
+
 func TestHeadLinesRejectUnparsableOutput(t *testing.T) {
 	for _, out := range []string{"nonul\n", "xyz\x00\n"} {
 		g := NewWithRunner("r", (&fakeRunner{respond: answering(out)}).run)
@@ -403,6 +418,7 @@ func TestFailuresNameTheGitCommand(t *testing.T) {
 		"--diff-filter": func() error { _, err := g.FirstCommitAdding("p"); return err },
 		"log -1":        func() error { _, err := g.LastCommitTouching("p", "HEAD"); return err },
 		"cat-file":      func() error { _, err := g.ShowFile("HEAD", "p"); return err },
+		"^{commit}":     func() error { _, err := g.ResolveRev("HEAD"); return err },
 		"rev-parse --verify": func() error {
 			_, err := g.TreeHash("HEAD", "p")
 			return err
@@ -568,6 +584,7 @@ func TestFailuresReturnZeroValues(t *testing.T) {
 		"FirstCommitAdding":  func() (string, error) { return g.FirstCommitAdding("p") },
 		"LastCommitTouching": func() (string, error) { return g.LastCommitTouching("p", "HEAD") },
 		"TreeHash":           func() (string, error) { return g.TreeHash("HEAD", "p") },
+		"ResolveRev":         func() (string, error) { return g.ResolveRev("HEAD") },
 		"CurrentBranch":      g.CurrentBranch,
 		"Commit":             func() (string, error) { return g.Commit("m", []string{"p"}) },
 		"Commit no paths":    func() (string, error) { return g.Commit("m", nil) },

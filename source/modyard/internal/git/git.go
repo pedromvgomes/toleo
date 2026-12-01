@@ -43,6 +43,11 @@ type Git interface {
 	// LastCommitTouching returns the most recent commit reachable from rev that touched path.
 	LastCommitTouching(path, rev string) (string, error)
 
+	// ResolveRev returns the SHA of the commit rev names, whether or not that commit
+	// touched any file. It returns a *ShallowError when rev does not resolve in a
+	// shallow clone.
+	ResolveRev(rev string) (string, error)
+
 	// ShowFile returns the contents of path as of rev.
 	ShowFile(rev, path string) ([]byte, error)
 
