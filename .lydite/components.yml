@@ -12,3 +12,9 @@ components:
     dir: source/modyard
     runner: go-test
     args: ["-race", "./..."]
+
+# docs/spikes holds throwaway prototypes that back an ADR with runnable
+# evidence. Each has its own go.mod, is run by hand, and is built, tested and
+# scanned by nothing, so none of it belongs to a component.
+excludes:
+  - docs/spikes/**
