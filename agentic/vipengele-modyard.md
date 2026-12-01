@@ -31,6 +31,10 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   and names the cycle when there is one, `Dependents` follows edges transitively, `Validate`
   checks `bump_on` against direct edges, and `Scan` finds the `go.mod` files in a tree. It works
   over an `fs.FS` and never touches git.
+- `internal/initcmd` is `modyard init`: it writes `.modyard.yaml` (listing every Go module) when the
+  repository has none, writes the `go.work` joining the configured modules, and keeps `/go.work`
+  and `/go.work.sum` in `.gitignore`. `--dry-run` prints what it would write, `--check` fails when
+  a file is out of date. It never writes `.agentic-toolkit.yaml`.
 - Releases are signed with the minisign key embedded from `internal/app/minisign.pub`.
 
 ## Coverage
