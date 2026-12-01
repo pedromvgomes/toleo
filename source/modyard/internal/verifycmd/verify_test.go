@@ -202,13 +202,34 @@ func TestJSONOutputMatchesTheGoldenFile(t *testing.T) {
 	golden(t, "verify.json", got.stdout)
 }
 
-func TestTagsOfOtherShapesAreNotVersions(t *testing.T) {
+func TestOnlyCanonicalVersionTagsResolveRequires(t *testing.T) {
+	for _, v := range []string{"v1.0.0+incompatible"} {
+		t.Run(v, func(t *testing.T) {
+			r := tagged(t)
+			r.Write("libs/b/go.mod", "module example.com/b\n\ngo 1.22\n\nrequire example.com/a "+v+"\n")
+			r.Commit("fix: require a", "libs/b")
+			r.Tag("libs/a/" + v)
+			got := execute(t, r.Path(), "--json")
+			res := data(t, got.stdout)
+			if got.code == 0 || res.OK {
+				t.Fatalf("exit %d, ok %v, want failure", got.code, res.OK)
+			}
+			for _, q := range res.Requires {
+				if q.Module == "libs/b" && (q.Version != v || q.Resolved) {
+					t.Errorf("require = %+v, want %s unresolved", q, v)
+				}
+			}
+		})
+	}
 	r := tagged(t)
-	r.Tag("libs/a/v1")
-	r.Tag("libs/a/vnext")
+	r.Write("libs/b/go.mod", "module example.com/b\n\ngo 1.22\n\nrequire example.com/a v1.0.0\n")
+	r.Commit("fix: require a", "libs/b")
+	r.Tag("libs/a/v1.0.0")
 	res := data(t, execute(t, r.Path(), "--json").stdout)
-	if !res.OK {
-		t.Errorf("result = %+v, want ok", res)
+	for _, q := range res.Requires {
+		if q.Module == "libs/b" && !q.Resolved {
+			t.Errorf("require = %+v, want resolved", q)
+		}
 	}
 }
 

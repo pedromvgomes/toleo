@@ -205,8 +205,9 @@ func inspect(cfg config.Config, ws *workspace.Workspace, levels [][]*workspace.M
 	return res, nil
 }
 
-// versions returns the versions of the tags named prefix followed by a valid
-// semantic version.
+// versions returns the versions of the tags named prefix followed by a canonical
+// semantic version, as history does. A tag carrying build metadata, such as
+// +incompatible, is not a release version.
 func versions(g git.Git, prefix string) ([]string, error) {
 	tags, err := g.Tags(prefix)
 	if err != nil {
@@ -214,7 +215,7 @@ func versions(g git.Git, prefix string) ([]string, error) {
 	}
 	out := []string{}
 	for _, t := range tags {
-		if v := strings.TrimPrefix(t.Name, prefix); semver.IsValid(v) {
+		if v := strings.TrimPrefix(t.Name, prefix); semver.IsValid(v) && semver.Canonical(v) == v {
 			out = append(out, v)
 		}
 	}
