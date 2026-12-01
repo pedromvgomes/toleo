@@ -310,7 +310,7 @@ func TestCheckRunsTheWorkspaceChecks(t *testing.T) {
 
 func TestHelpListsEveryCommand(t *testing.T) {
 	got := run(t, testDeps(t, newServer(t)), "--help")
-	for _, name := range []string{"version", "update", "init", "graph", "status", "check", "verify"} {
+	for _, name := range []string{"version", "update", "init", "graph", "status", "check", "verify", "release"} {
 		if !strings.Contains(got.stdout, "\n  "+name+" ") {
 			t.Errorf("help lacks %q:\n%s", name, got.stdout)
 		}
@@ -337,5 +337,19 @@ func TestVerifyReportsTheModulesOfAGitRepository(t *testing.T) {
 	got := runIn(t, testDeps(t, newServer(t)), r.Path(), "verify")
 	if got.code != 0 || !strings.Contains(got.stdout, "changed since tag: a") {
 		t.Errorf("exit code = %d, stdout %q, stderr %q; want a passing verify listing a as changed", got.code, got.stdout, got.stderr)
+	}
+}
+
+func TestReleaseWritesTheReleaseOfAGitRepository(t *testing.T) {
+	r := gittest.NewRepo(t)
+	r.Write(".modyard.yaml", "version: 1\nmodules:\n  - path: a\n")
+	r.Write("a/go.mod", "module example.com/a\n\ngo 1.26\n")
+	r.Commit("feat: start", ".")
+	got := runIn(t, testDeps(t, newServer(t)), r.Path(), "release", "--no-pr", "--yes")
+	if got.code != 0 || got.stdout != "release a: none -> v0.1.0 (changed)\n" {
+		t.Errorf("exit code = %d, stdout %q, stderr %q; want a release of a", got.code, got.stdout, got.stderr)
+	}
+	if _, err := os.Stat(filepath.Join(r.Path(), "a", "CHANGELOG.md")); err != nil {
+		t.Errorf("CHANGELOG.md: %v", err)
 	}
 }

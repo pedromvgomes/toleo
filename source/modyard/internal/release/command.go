@@ -1,0 +1,391 @@
+package release
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing/fstest"
+	"time"
+
+	"go.vipengele.org/cli/spec"
+
+	"github.com/vipengele/modyard/internal/git"
+	"github.com/vipengele/modyard/internal/output"
+	"github.com/vipengele/modyard/internal/planfile"
+	"github.com/vipengele/modyard/internal/prompt"
+)
+
+const (
+	// Name is the command's name, and the command of its JSON envelope.
+	Name = "release"
+	// CodeNoPR is the error code of a run without --no-pr, the only mode there is.
+	CodeNoPR = "no-pr-required"
+	// CodeUsage is the error code of a flag value that cannot be parsed.
+	CodeUsage = "usage"
+	// CodeGuard is the error code of a release whose go.mod files the guardrails reject.
+	CodeGuard = "guard"
+)
+
+// The flags of the command. --bump, --skip and --notes take a comma-separated list, because
+// a flag holds one value: --bump libs/a=minor,libs/b=v1.0.0.
+var (
+	// NoPRFlag selects the mode that writes the release to the working tree and opens no
+	// pull request.
+	NoPRFlag = spec.BoolFlag("no-pr", "write the release to the working tree without opening a pull request")
+	// YesFlag accepts every suggestion that no other flag answers.
+	YesFlag = spec.BoolFlag("yes", "accept every suggested selection, version and notes text")
+	// BumpFlag sets versions: module=keyword (major, minor, patch) or module=vX.Y.Z.
+	BumpFlag = spec.StringFlag("bump", "versions as module=major|minor|patch|vX.Y.Z, comma-separated")
+	// SkipFlag deselects modules from the release.
+	SkipFlag = spec.StringFlag("skip", "modules to leave out of the release, comma-separated")
+	// NotesFlag replaces the generated notes of modules with the content of files.
+	NotesFlag = spec.StringFlag("notes", "release notes as module=file, comma-separated; relative files are read from the working directory")
+)
+
+// Report is the data of "modyard release" in its JSON envelope.
+type Report struct {
+	// Head is the SHA of the commit the release is prepared at.
+	Head string `json:"head"`
+	// DryRun is true when nothing was written.
+	DryRun bool `json:"dry_run"`
+	// Releases are ordered by level, then directory. It is empty, never null, when nothing
+	// releases.
+	Releases []ReportRelease `json:"releases"`
+	// Skipped are the changed modules left out of the release, ordered by directory.
+	Skipped []ReportSkip `json:"skipped"`
+	// Changes are the files written, or that would be written in a dry run.
+	Changes []ReportChange `json:"changes"`
+}
+
+// ReportRelease is one module's release.
+type ReportRelease struct {
+	Path     string `json:"path"`
+	Module   string `json:"module"`
+	Previous string `json:"previous"`
+	Version  string `json:"version"`
+	Level    int    `json:"level"`
+	// Tree is the git tree hash of the module directory in the release commit.
+	Tree string `json:"tree"`
+	// Reason is "changed" or "cascade".
+	Reason string `json:"reason"`
+	Notes  string `json:"notes"`
+}
+
+// ReportSkip is a changed module left out of the release.
+type ReportSkip struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
+// ReportChange is one file of the release.
+type ReportChange struct {
+	File string `json:"file"`
+	// Diff is the unified diff of the file, set in a dry run only.
+	Diff string `json:"diff,omitempty"`
+}
+
+// CommandDeps are the seams of the command.
+type CommandDeps struct {
+	// Run runs git. Nil means the git binary.
+	Run git.Runner
+	// Now is the time the release notes are dated with. Nil means [time.Now].
+	Now func() time.Time
+}
+
+// Command returns the "release" command, run in the working directory of its invocation.
+func Command(d CommandDeps) *spec.Command {
+	return &spec.Command{
+		Name:    Name,
+		Summary: "Prepare a release in the working tree",
+		Description: "Select the modules to release, confirm their versions and notes, and write the\n" +
+			"changelogs, the go.mod and go.sum updates and the release plan to the working\n" +
+			"tree, leaving the commit to the caller. Only --no-pr is supported.\n" +
+			"With --dry-run, print the plan and the diff of every file instead of writing.",
+		Flags: []spec.Flag{NoPRFlag, YesFlag, BumpFlag, SkipFlag, NotesFlag, output.DryRunFlag, output.JSONFlag},
+		Run: func(_ context.Context, inv *spec.Invocation) error {
+			p := output.PrinterFor(inv)
+			rep, err := run(d, inv)
+			if err != nil {
+				return p.PrintError(Name, err)
+			}
+			return p.Print(Name, rep, rep.human)
+		},
+	}
+}
+
+// run prepares the release of the repository in the working directory of inv.
+func run(d CommandDeps, inv *spec.Invocation) (Report, error) {
+	if !NoPRFlag.Get(inv) {
+		return Report{}, &output.Error{Code: CodeNoPR, Message: "only --no-pr is supported: pass --no-pr to prepare the release in the working tree"}
+	}
+	dir := "."
+	if inv.Env.WorkDir != "" {
+		dir = inv.Env.WorkDir
+	}
+	answers, err := answersOf(inv, dir)
+	if err != nil {
+		return Report{}, err
+	}
+	runner := d.Run
+	if runner == nil {
+		runner = git.RunGit
+	}
+	now := d.Now
+	if now == nil {
+		now = time.Now
+	}
+
+	fx := output.EffectsFor(inv)
+	w := NewWriter(dir, runner, fx)
+	res, err := Prepare(Deps{
+		FS:       os.DirFS(dir),
+		Git:      git.NewWithRunner(dir, runner),
+		Prompter: prompt.New(inv.Env.IsTerminal(spec.Stdin), answers),
+		Now:      now,
+		Write:    w.Write,
+	}, Options{})
+	if err != nil {
+		return Report{}, classify(err)
+	}
+	_, dry := fx.(*output.DryRun)
+	rep := Report{Head: res.Head, DryRun: dry, Releases: []ReportRelease{}, Skipped: []ReportSkip{}, Changes: []ReportChange{}}
+	for _, s := range res.Skipped {
+		rep.Skipped = append(rep.Skipped, ReportSkip(s))
+	}
+	if len(res.Releases) == 0 {
+		return rep, nil
+	}
+	changes := w.Changes()
+	trees := treesOf(changes)
+	for _, r := range res.Releases {
+		rep.Releases = append(rep.Releases, ReportRelease{Path: r.Dir, Module: r.Module, Previous: r.Previous,
+			Version: r.Version, Level: r.Level, Tree: trees[r.Dir], Reason: r.Reason, Notes: r.Notes})
+	}
+	for _, c := range changes {
+		rc := ReportChange{File: c.File}
+		if dry {
+			rc.Diff = unifiedDiff(c.File, c.Before, c.After)
+		}
+		rep.Changes = append(rep.Changes, rc)
+	}
+	return rep, nil
+}
+
+// answersOf parses the scripted-answer flags of inv. Relative notes files are read from dir.
+func answersOf(inv *spec.Invocation, dir string) (prompt.ScriptedAnswers, error) {
+	a := prompt.ScriptedAnswers{Yes: YesFlag.Get(inv), Skip: splitList(SkipFlag.Get(inv))}
+	var err error
+	if a.Bump, err = parsePairs("--bump", BumpFlag.Get(inv)); err != nil {
+		return a, err
+	}
+	if a.Notes, err = parsePairs("--notes", NotesFlag.Get(inv)); err != nil {
+		return a, err
+	}
+	for m, f := range a.Notes {
+		if !filepath.IsAbs(f) {
+			a.Notes[m] = filepath.Join(dir, f)
+		}
+	}
+	return a, nil
+}
+
+// splitList splits a comma-separated flag value, dropping empty items.
+func splitList(s string) []string {
+	var out []string
+	for _, item := range strings.Split(s, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// parsePairs parses a comma-separated list of key=value items. An item needs a non-empty key
+// and value.
+func parsePairs(flagName, s string) (map[string]string, error) {
+	var out map[string]string
+	for _, item := range splitList(s) {
+		k, v, ok := strings.Cut(item, "=")
+		if k, v = strings.TrimSpace(k), strings.TrimSpace(v); !ok || k == "" || v == "" {
+			return nil, &output.Error{Code: CodeUsage, Message: fmt.Sprintf("%s: %q is not module=value", flagName, item)}
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[k] = v
+	}
+	return out, nil
+}
+
+// classify gives an error of [Prepare] a stable code: [CodeGuard] for a rejected go.mod, and
+// the step that failed otherwise.
+func classify(err error) error {
+	var ge *GuardError
+	if errors.As(err, &ge) {
+		return &output.Error{Code: CodeGuard, Message: err.Error()}
+	}
+	var re *Error
+	if errors.As(err, &re) {
+		return &output.Error{Code: re.Step, Message: err.Error()}
+	}
+	return err
+}
+
+// treesOf returns the tree hash of every released directory, read from the plan file among
+// changes. The plan file is the Writer's own output and always parses; a file that did not
+// would leave the trees empty.
+func treesOf(changes []Change) map[string]string {
+	fsys := fstest.MapFS{}
+	for _, c := range changes {
+		if c.File == planfile.FileName {
+			fsys[c.File] = &fstest.MapFile{Data: c.After}
+		}
+	}
+	f, _ := planfile.Read(fsys)
+	trees := map[string]string{}
+	for _, r := range f.Releases {
+		trees[r.Path] = r.Tree
+	}
+	return trees
+}
+
+// human prints the releases and the skipped modules, and in a dry run the diff of every file.
+func (r Report) human(w io.Writer) error {
+	var b strings.Builder
+	if len(r.Releases) == 0 {
+		b.WriteString("nothing to release\n")
+	}
+	for _, rel := range r.Releases {
+		prev := rel.Previous
+		if prev == "" {
+			prev = "none"
+		}
+		fmt.Fprintf(&b, "release %s: %s -> %s (%s)\n", rel.Path, prev, rel.Version, rel.Reason)
+	}
+	for _, s := range r.Skipped {
+		fmt.Fprintf(&b, "skipped %s: %s\n", s.Path, s.Reason)
+	}
+	for _, c := range r.Changes {
+		b.WriteString(c.Diff)
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+// diffContext is the number of unchanged lines a hunk keeps around its changes.
+const diffContext = 3
+
+// diffOp is one line of an edit script: kind is ' ' for a kept line, '-' for a removed one
+// and '+' for an added one.
+type diffOp struct {
+	kind byte
+	text string
+}
+
+// unifiedDiff returns the unified diff of the file name from before to after, or "" when the
+// lines are equal. A nil before is a file that does not exist. A difference in the final
+// newline alone is not reported.
+func unifiedDiff(name string, before, after []byte) string {
+	ops := diffOps(lines(before), lines(after))
+	var ranges [][2]int
+	for i, o := range ops {
+		if o.kind == ' ' {
+			continue
+		}
+		lo, hi := max(i-diffContext, 0), min(i+diffContext+1, len(ops))
+		if n := len(ranges); n > 0 && lo <= ranges[n-1][1] {
+			ranges[n-1][1] = hi
+		} else {
+			ranges = append(ranges, [2]int{lo, hi})
+		}
+	}
+	if len(ranges) == 0 {
+		return ""
+	}
+
+	var b strings.Builder
+	old := "a/" + name
+	if before == nil {
+		old = "/dev/null"
+	}
+	fmt.Fprintf(&b, "--- %s\n+++ b/%s\n", old, name)
+	for _, r := range ranges {
+		oldStart, newStart := 1, 1
+		for _, o := range ops[:r[0]] {
+			if o.kind != '+' {
+				oldStart++
+			}
+			if o.kind != '-' {
+				newStart++
+			}
+		}
+		oldN, newN := 0, 0
+		var body strings.Builder
+		for _, o := range ops[r[0]:r[1]] {
+			if o.kind != '+' {
+				oldN++
+			}
+			if o.kind != '-' {
+				newN++
+			}
+			body.WriteByte(o.kind)
+			body.WriteString(o.text)
+			body.WriteByte('\n')
+		}
+		if oldN == 0 {
+			oldStart--
+		}
+		if newN == 0 {
+			newStart--
+		}
+		fmt.Fprintf(&b, "@@ -%d,%d +%d,%d @@\n%s", oldStart, oldN, newStart, newN, body.String())
+	}
+	return b.String()
+}
+
+// lines splits data into its lines, without the newline that ends the last one.
+func lines(data []byte) []string {
+	if len(data) == 0 {
+		return nil
+	}
+	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+}
+
+// diffOps returns the edit script from a to b along a longest common subsequence.
+func diffOps(a, b []string) []diffOp {
+	// lcs[i][j] is the length of the longest common subsequence of a[i:] and b[j:].
+	lcs := make([][]int, len(a)+1)
+	for i := range lcs {
+		lcs[i] = make([]int, len(b)+1)
+	}
+	for i := len(a) - 1; i >= 0; i-- {
+		for j := len(b) - 1; j >= 0; j-- {
+			if a[i] == b[j] {
+				lcs[i][j] = lcs[i+1][j+1] + 1
+			} else {
+				lcs[i][j] = max(lcs[i+1][j], lcs[i][j+1])
+			}
+		}
+	}
+	var ops []diffOp
+	i, j := 0, 0
+	for i < len(a) || j < len(b) {
+		switch {
+		case i < len(a) && j < len(b) && a[i] == b[j]:
+			ops = append(ops, diffOp{' ', a[i]})
+			i++
+			j++
+		case j == len(b) || (i < len(a) && lcs[i+1][j] >= lcs[i][j+1]):
+			ops = append(ops, diffOp{'-', a[i]})
+			i++
+		default:
+			ops = append(ops, diffOp{'+', b[j]})
+			j++
+		}
+	}
+	return ops
+}
