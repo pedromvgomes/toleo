@@ -1,0 +1,9 @@
+version: 1
+colour: blue
+defaults:
+  bump: all
+release:
+  remote: origin
+modules:
+  - path: a
+    prefix: x/

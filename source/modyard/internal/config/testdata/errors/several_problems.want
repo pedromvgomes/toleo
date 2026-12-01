@@ -1,0 +1,9 @@
+.modyard.yaml:1: version: must be 1
+.modyard.yaml:2: colour: unknown key
+.modyard.yaml:4: exclude[0]: excludes the listed module "libs/a"
+.modyard.yaml:4: exclude[0]: excludes the listed module "libs/b"
+.modyard.yaml:8: modules[0].bootstrap_sha: must be a hexadecimal commit id, not "zzz"
+.modyard.yaml:9: modules[1].path: duplicates modules[0].path
+.modyard.yaml:11: modules[2].tag_prefix: duplicates modules[0].tag_prefix "p/"
+.modyard.yaml:12: modules[2].bump_on[0]: "nowhere" is not a listed module
+.modyard.yaml:13: modules[2].initial_version: invalid semver "nope"

@@ -1,0 +1,8 @@
+version: 1
+defaults:
+  initial_version: 1.0.0
+modules:
+  - path: a
+    initial_version: latest
+  - path: b
+    initial_version: ~

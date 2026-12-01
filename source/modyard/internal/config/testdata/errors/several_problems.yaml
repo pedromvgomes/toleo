@@ -1,0 +1,13 @@
+version: 3
+colour: blue
+exclude:
+  - libs
+modules:
+  - path: libs/a
+    tag_prefix: p/
+    bootstrap_sha: zzz
+  - path: libs/a
+  - path: libs/b
+    tag_prefix: p/
+    bump_on: [nowhere]
+    initial_version: nope

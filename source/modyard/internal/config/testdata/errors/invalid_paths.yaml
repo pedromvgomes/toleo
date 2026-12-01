@@ -1,0 +1,11 @@
+version: 1
+exclude:
+  - /abs
+  - ../up
+modules:
+  - path: libs/a/
+  - path: libs/../b
+  - path: ./c
+  - path: ""
+  - path: back\slash
+  - path: [list]

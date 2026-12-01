@@ -1,0 +1,20 @@
+version: 1
+defaults:
+  bump_on: [libs/b]
+  initial_version: v1.0.0
+release:
+  branch: release/next
+exclude:
+  - tools/scratch
+modules:
+  - path: libs/a
+    tag_prefix: alpha/
+    bump_on: all
+    initial_version: v0.2.0
+    bootstrap_sha: 0123abcdEF
+    float_major: true
+  - path: libs/b
+  - path: libs/c
+    bump_on: []
+  - path: .
+    tag_prefix: ""

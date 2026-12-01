@@ -1,0 +1,8 @@
+version: 1
+exclude:
+  - libs
+  - tools/x
+modules:
+  - path: libs/a
+  - path: tools
+  - path: tools/x

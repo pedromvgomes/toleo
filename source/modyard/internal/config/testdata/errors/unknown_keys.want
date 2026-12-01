@@ -1,0 +1,4 @@
+.modyard.yaml:2: colour: unknown key
+.modyard.yaml:4: defaults.bump: unknown key
+.modyard.yaml:6: release.remote: unknown key
+.modyard.yaml:9: modules[0].prefix: unknown key

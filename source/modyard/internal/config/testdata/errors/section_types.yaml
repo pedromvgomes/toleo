@@ -1,0 +1,5 @@
+version: 1
+defaults: all
+release: main
+exclude: tools
+modules: a

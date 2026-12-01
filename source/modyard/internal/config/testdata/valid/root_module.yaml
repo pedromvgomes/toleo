@@ -1,0 +1,7 @@
+version: 1
+defaults:
+  bump_on: all
+modules:
+  - path: .
+  - path: libs/a
+    bump_on: [.]
