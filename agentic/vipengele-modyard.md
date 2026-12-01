@@ -16,6 +16,11 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   other module may import its packages, not even by mistake. `internal/app` builds the App on
   `go.vipengele.org/cli` (the framework gt uses) with `version` and `update`. A new command is a
   `spec.Command` added there, or in a package of its own under `internal/`.
+- `internal/output` is how a command prints its result: a versioned JSON envelope (`SchemaVersion`)
+  behind `--json`, a `Printer` for human or JSON output, a typed `Error` with stable codes, and an
+  `Effects` helper whose `DryRun` records what `--dry-run` would do instead of doing it. Commands
+  add `JSONFlag` and `DryRunFlag` and read them with `PrinterFor` and `EffectsFor`. Each command's
+  data is part of the JSON interface, so changing its shape bumps `SchemaVersion`.
 - Releases are signed with the minisign key embedded from `internal/app/minisign.pub`.
 
 ## Coverage
