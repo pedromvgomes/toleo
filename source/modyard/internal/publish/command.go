@@ -236,6 +236,16 @@ func run(d CommandDeps, inv *spec.Invocation, vo verifyOptions) (Report, error) 
 		return Report{}, err
 	}
 	fx := output.EffectsFor(inv)
+	_, dry := fx.(*output.DryRun)
+	if vo.verify && vo.opts.Build && !dry && len(res.Releases) > 0 {
+		pre := make([]Target, len(res.Releases))
+		for i, r := range res.Releases {
+			pre[i] = Target{Release: r, Commit: res.Commit}
+		}
+		if err := RequireHead(g, pre); err != nil {
+			return Report{}, err
+		}
+	}
 	out, err := Publish(PublishDeps{
 		Git:     g,
 		GitHub:  func() (github.Client, error) { return d.GitHub(dir, d.Run, getenv) },
@@ -244,7 +254,6 @@ func run(d CommandDeps, inv *spec.Invocation, vo verifyOptions) (Report, error) 
 	if err != nil {
 		return Report{}, err
 	}
-	_, dry := fx.(*output.DryRun)
 	rep := Report{Released: reportOf(out.Released), Swept: reportOf(out.Swept), dryRun: dry}
 	if !vo.verify || dry {
 		return rep, nil

@@ -198,7 +198,7 @@ func Verify(d VerifyDeps, targets []Target, o VerifyOptions) (Verification, erro
 		return out, nil
 	}
 	if o.Build {
-		if err := requireHead(d.Git, targets); err != nil {
+		if err := RequireHead(d.Git, targets); err != nil {
 			return Verification{}, err
 		}
 	}
@@ -236,9 +236,10 @@ func Verify(d VerifyDeps, targets []Target, o VerifyOptions) (Verification, erro
 	return out, nil
 }
 
-// requireHead fails with [CodeUsage] unless every target's commit is the HEAD
-// commit of the working tree.
-func requireHead(g git.Git, targets []Target) error {
+// RequireHead fails with [CodeUsage] unless every target's commit is the HEAD
+// commit of the working tree. Publishing with --build calls it before any
+// tag is pushed, so a refusal leaves nothing released.
+func RequireHead(g git.Git, targets []Target) error {
 	head, err := g.ResolveRev("HEAD")
 	if err != nil {
 		return &output.Error{Code: CodeGit, Message: fmt.Sprintf("resolve HEAD: %v", err)}

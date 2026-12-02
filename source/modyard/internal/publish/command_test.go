@@ -453,6 +453,27 @@ func TestPublishVerifyVerifiesWhatTheRunReleased(t *testing.T) {
 	}
 }
 
+func TestPublishVerifyBuildRefusesBeforeTaggingWhenHeadIsNotTheReleaseCommit(t *testing.T) {
+	f := newFixture(t, nil)
+	run := &fakeGo{respond: releasedServed}
+	got := execute(t, f.verifyDeps(t, run, newClock()), f.repo.Path(), nil, "--verify", "--build", "--json")
+	if got.code == 0 || !strings.Contains(got.stdout, `"code": "usage"`) || !strings.Contains(got.stdout, f.merged) {
+		t.Errorf("run = %+v, want the usage error naming the release commit", got)
+	}
+	if tags := f.repo.Run("tag", "-l"); tags != "libs/a/v0.1.0\nservices/b/v0.1.0" {
+		t.Errorf("tags = %q, want no new tag", tags)
+	}
+	if tag := f.remoteTag("libs/a/v0.2.0"); tag != "" {
+		t.Errorf("origin tag = %q, want none", tag)
+	}
+	if n := len(f.gh.Calls()); n != 0 {
+		t.Errorf("GitHub calls = %d, want none", n)
+	}
+	if len(run.calls) != 0 {
+		t.Errorf("go runs = %+v, want none", run.calls)
+	}
+}
+
 func TestPublishVerifyPrintsOneLinePerTag(t *testing.T) {
 	f := newFixture(t, nil)
 	got := execute(t, f.verifyDeps(t, &fakeGo{respond: releasedServed}, newClock()), f.repo.Path(), nil, "--verify")
