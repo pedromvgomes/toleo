@@ -310,7 +310,7 @@ func TestCheckRunsTheWorkspaceChecks(t *testing.T) {
 
 func TestHelpListsEveryCommand(t *testing.T) {
 	got := run(t, testDeps(t, newServer(t)), "--help")
-	for _, name := range []string{"version", "update", "init", "graph", "status", "check", "verify", "release"} {
+	for _, name := range []string{"version", "update", "init", "graph", "status", "check", "verify", "release", "exec"} {
 		if !strings.Contains(got.stdout, "\n  "+name+" ") {
 			t.Errorf("help lacks %q:\n%s", name, got.stdout)
 		}
@@ -351,5 +351,18 @@ func TestReleaseWritesTheReleaseOfAGitRepository(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(r.Path(), "a", "CHANGELOG.md")); err != nil {
 		t.Errorf("CHANGELOG.md: %v", err)
+	}
+}
+
+func TestExecDryRunListsTheChangedModulesInLevelOrder(t *testing.T) {
+	r := gittest.NewRepo(t)
+	r.Write(".modyard.yaml", "version: 1\nmodules:\n  - path: a\n  - path: b\n")
+	r.Write("a/go.mod", "module example.com/a\n\ngo 1.26\n")
+	r.Write("b/go.mod", "module example.com/b\n\ngo 1.26\n\nrequire example.com/a v0.1.0\n")
+	r.Commit("feat: start", ".")
+	got := runIn(t, testDeps(t, newServer(t)), r.Path(), "exec", "--changed", "--dry-run", "--", "go", "test", "./...")
+	want := "would run go test ./... in a (level 0)\nwould run go test ./... in b (level 1)\n"
+	if got.code != 0 || got.stdout != want {
+		t.Errorf("exit code = %d, stdout %q, stderr %q; want %q", got.code, got.stdout, got.stderr, want)
 	}
 }

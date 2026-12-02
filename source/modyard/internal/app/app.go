@@ -17,6 +17,7 @@ import (
 	"go.vipengele.org/update/updatecmd"
 
 	"github.com/vipengele/modyard/internal/checkcmd"
+	"github.com/vipengele/modyard/internal/execcmd"
 	"github.com/vipengele/modyard/internal/graphcmd"
 	"github.com/vipengele/modyard/internal/guard"
 	"github.com/vipengele/modyard/internal/initcmd"
@@ -77,7 +78,7 @@ func Production() Deps {
 	return Deps{Build: buildinfo.Read()}
 }
 
-// New returns modyard's App, holding "version", "update", "init", "graph", "status", "check", "verify" and "release", with
+// New returns modyard's App, holding "version", "update", "init", "graph", "status", "check", "verify", "release" and "exec", with
 // the background update check around every command not annotated
 // [spec.SkipUpdateCheck]. A development build, whose version is not a release,
 // starts no background check, and "update" refuses it.
@@ -109,6 +110,7 @@ func newApp(d Deps, updateCfg update.Config) *cli.App {
 	a.Add(checkcmd.Command(checkcmd.Deps{}))
 	a.Add(verifycmd.Command(verifycmd.Deps{}))
 	a.Add(release.Command(release.CommandDeps{Now: d.Now}))
+	a.Add(execcmd.Command(execcmd.Deps{}))
 	return a
 }
 
