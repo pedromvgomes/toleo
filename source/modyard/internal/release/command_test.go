@@ -189,6 +189,17 @@ func TestReleaseHumanOutputListsReleasesAndSkippedModules(t *testing.T) {
 	}
 }
 
+func TestReleaseHumanOutputWhenEveryChangedModuleIsSkipped(t *testing.T) {
+	r := commandRepo(t)
+	got := executeIn(t, r.Path(), "--no-pr", "--yes", "--skip", "libs/a,services/c")
+	if got.code != 0 || strings.Contains(got.stdout, "nothing to release") ||
+		!strings.Contains(got.stdout, "no module released: every changed module was skipped\n") ||
+		!strings.Contains(got.stdout, "skipped libs/a: "+DefaultSkipReason+"\n") ||
+		!strings.Contains(got.stdout, "skipped services/c: "+DefaultSkipReason+"\n") {
+		t.Errorf("exit code = %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
+	}
+}
+
 func TestReleaseAcceptsABumpOverrideAndANotesFile(t *testing.T) {
 	r := commandRepo(t)
 	notes := filepath.Join(t.TempDir(), "b.md")

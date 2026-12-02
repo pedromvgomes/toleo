@@ -256,8 +256,11 @@ func treesOf(changes []Change) map[string]string {
 // human prints the releases and the skipped modules, and in a dry run the diff of every file.
 func (r Report) human(w io.Writer) error {
 	var b strings.Builder
-	if len(r.Releases) == 0 {
+	switch {
+	case len(r.Releases) == 0 && len(r.Skipped) == 0:
 		b.WriteString("nothing to release\n")
+	case len(r.Releases) == 0:
+		b.WriteString("no module released: every changed module was skipped\n")
 	}
 	for _, rel := range r.Releases {
 		prev := rel.Previous
