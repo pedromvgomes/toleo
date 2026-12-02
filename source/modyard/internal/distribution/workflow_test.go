@@ -136,6 +136,17 @@ func commands(job workflowJob) []string {
 	return out
 }
 
+// argsOf lists the `with.args` of the steps that run command, in order.
+func argsOf(job workflowJob, command string) []string {
+	var out []string
+	for _, s := range job.Steps {
+		if s.With["command"] == command {
+			out = append(out, s.With["args"])
+		}
+	}
+	return out
+}
+
 // stepKeys lists each step of a job: a step that uses the local action by the action, and any
 // other by its id, or by what it uses when it has none.
 func stepKeys(job workflowJob) []string {
@@ -216,6 +227,18 @@ func TestCommandsListsTheLocalActionSteps(t *testing.T) {
 	}
 	if err := checkOrder(commands(job), "check", "init"); err == nil {
 		t.Error("commandOrder accepted a reversed pair")
+	}
+}
+
+func TestArgsOfListsTheArgsOfOneCommandInOrder(t *testing.T) {
+	job := workflowJob{Steps: []workflowStep{
+		{Uses: localAction, With: map[string]string{"command": "exec --", "args": "b"}},
+		{Uses: localAction, With: map[string]string{"command": "check", "args": "x"}},
+		{Run: "true"},
+		{Uses: localAction, With: map[string]string{"command": "exec --", "args": "t"}},
+	}}
+	if got := argsOf(job, "exec --"); !slices.Equal(got, []string{"b", "t"}) {
+		t.Errorf("argsOf = %v", got)
 	}
 }
 
@@ -347,6 +370,8 @@ func TestWorkflowGrantsWriteToPublishOnly(t *testing.T) {
 func TestWorkflowRunsModyardCommandsInOrder(t *testing.T) {
 	w, _ := loadWorkflow(t, workflowPath)
 
+	buildThenTest := []string{"${{ inputs.build-command }}", "${{ inputs.test-command }}"}
+
 	check := commands(w.Jobs["check"])
 	if !slices.Equal(check, []string{"init", "exec --", "exec --", "check"}) {
 		t.Errorf("check runs %v", check)
@@ -356,19 +381,16 @@ func TestWorkflowRunsModyardCommandsInOrder(t *testing.T) {
 			t.Error(err)
 		}
 	}
+	if got := argsOf(w.Jobs["check"], "exec --"); !slices.Equal(got, buildThenTest) {
+		t.Errorf("check exec steps run %v", got)
+	}
 
 	pr := w.Jobs["release-pr"]
 	if got := commands(pr); !slices.Equal(got, []string{"init --release", "exec --planned --", "exec --planned --", "check --release"}) {
 		t.Errorf("release-pr runs %v", got)
 	}
-	var args []string
-	for _, s := range pr.Steps {
-		if s.With["command"] == "exec --planned --" {
-			args = append(args, s.With["args"])
-		}
-	}
-	if !slices.Equal(args, []string{"${{ inputs.build-command }}", "${{ inputs.test-command }}"}) {
-		t.Errorf("release-pr exec steps run %v", args)
+	if got := argsOf(pr, "exec --planned --"); !slices.Equal(got, buildThenTest) {
+		t.Errorf("release-pr exec steps run %v", got)
 	}
 }
 
@@ -424,6 +446,18 @@ func TestWorkflowAndExampleNeverRunOnPullRequestTarget(t *testing.T) {
 	for _, path := range []string{workflowPath, examplePath} {
 		if strings.Contains(readFile(t, path), "pull_request_target") {
 			t.Errorf("%s mentions pull_request_target", path)
+		}
+	}
+}
+
+func TestWorkflowTellsAPinnedCallerToPinModyardRefToo(t *testing.T) {
+	raw := readFile(t, workflowPath)
+	for _, part := range []string{
+		"A tag such as v1 is\n# a mutable ref",
+		"pins release.yml by commit SHA\n# also sets modyard-ref to that same SHA",
+	} {
+		if !strings.Contains(raw, part) {
+			t.Errorf("release.yml header does not say %q", part)
 		}
 	}
 }

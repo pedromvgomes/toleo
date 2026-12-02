@@ -54,6 +54,13 @@
 # default v1 points at the commit of the latest v1.x.y release. A modyard-ref that no release tag
 # points at, a branch or a commit, fails until version names the release to install.
 #
+# modyard-ref, not the ref release.yml is called at, selects the vipengele/modyard commit whose
+# action handles the App's private key and whose release binary is installed. A tag such as v1 is
+# a mutable ref: whoever moves it changes that code. A caller who pins release.yml by commit SHA
+# also sets modyard-ref to that same SHA, so the pin covers the code that handles the key; the
+# version is then the release tag that points at that commit, and the workflow fails when none
+# does.
+#
 # No expression is expanded into a script: the commands travel through the action's `with:`
 # inputs, and the scripts that read an input or a step's output read it from `env:`.
 name: release
@@ -62,7 +69,11 @@ on:
   workflow_call:
     inputs:
       modyard-ref:
-        description: The ref of vipengele/modyard whose action runs modyard.
+        description: >-
+          The ref of vipengele/modyard whose action handles the App's private key and whose
+          release binary is installed. A tag such as v1 is a mutable ref; a caller who pins
+          release.yml by commit SHA sets this to that same SHA, so the pin covers the code that
+          handles the key.
         type: string
         default: v1
       version:
