@@ -31,7 +31,8 @@ inputs:
       The modyard release to install: a version such as `1.4.2` or `v1.4.2`, or `latest`. Empty
       means the release matching the ref the action is used at when that ref is a version tag
       (`v1.4.2`) or a major tag (`v1`, the highest `v1.x.y` release), and the latest release
-      otherwise. `source` builds modyard from `source/modyard` of the checkout at `source-path`
+      otherwise. A ref that is a full commit SHA names no release, so it requires an explicit
+      version. `source` builds modyard from `source/modyard` of the checkout at `source-path`
       instead of downloading it.
     required: false
     default: ""
@@ -164,6 +165,9 @@ runs:
           "")
             if [[ "$ACTION_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+].*)?$ ]]; then
               tag="$ACTION_REF"
+            elif [[ "$ACTION_REF" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::the action is pinned to commit ${ACTION_REF}, which names no release; set version"
+              exit 1
             elif [[ "$ACTION_REF" =~ ^v([0-9]+)$ ]]; then
               tag="$(latest_of_major "${BASH_REMATCH[1]}")"
               if [[ -z "$tag" ]]; then
