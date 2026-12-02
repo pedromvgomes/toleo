@@ -53,10 +53,12 @@ type MadeCommit struct {
 // A revision is a commit SHA, a tag name, a branch name or "HEAD". Log's until also takes
 // "<rev>^!", the commit rev names without its ancestors.
 type Fake struct {
-	// CreatedTags, DeletedTags, PushedTags, PushedBranches, CreatedBranches, ResetBranches,
+	// CreatedTags, MovedTags, DeletedTags, PushedTags, ForcePushedTags, PushedBranches, CreatedBranches, ResetBranches,
 	// Switches, Fetches and MadeCommits record the mutating calls in the order they were
 	// made.
 	CreatedTags     []CreatedTag
+	MovedTags       []CreatedTag
+	ForcePushedTags []PushedTags
 	DeletedTags     []string
 	PushedTags      []PushedTags
 	PushedBranches  []PushedBranch
@@ -414,6 +416,34 @@ func (f *Fake) PushTags(remote string, tags []string) error {
 		}
 	}
 	f.PushedTags = append(f.PushedTags, PushedTags{Remote: remote, Tags: slices.Clone(tags)})
+	return nil
+}
+
+// MoveAnnotatedTag points the tag at rev, creating it when it does not exist, and records
+// it.
+func (f *Fake) MoveAnnotatedTag(name, rev, message string) error {
+	if err := f.fail("MoveAnnotatedTag"); err != nil {
+		return err
+	}
+	idx, err := f.resolve(rev)
+	if err != nil {
+		return err
+	}
+	sha := f.commits[idx].SHA
+	f.tags[name] = sha
+	f.MovedTags = append(f.MovedTags, CreatedTag{Name: name, Commit: sha, Message: message})
+	return nil
+}
+
+// ForcePushTag records the push of the one tag. A tag that does not exist is an error.
+func (f *Fake) ForcePushTag(remote, name string) error {
+	if err := f.fail("ForcePushTag"); err != nil {
+		return err
+	}
+	if _, ok := f.tags[name]; !ok {
+		return fmt.Errorf("tag %q does not exist", name)
+	}
+	f.ForcePushedTags = append(f.ForcePushedTags, PushedTags{Remote: remote, Tags: []string{name}})
 	return nil
 }
 

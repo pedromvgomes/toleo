@@ -1,5 +1,5 @@
 {
-  "schema": 2,
+  "schema": 3,
   "command": "publish",
   "data": {
     "released": [
@@ -21,6 +21,7 @@
       }
     ],
     "swept": [],
+    "floated": [],
     "verification": {
       "verified": [
         {

@@ -1,5 +1,5 @@
 {
-  "schema": 2,
+  "schema": 3,
   "command": "publish",
   "data": {
     "released": [
@@ -20,6 +20,7 @@
         "release_url": "https://github.com/fake/repo/releases/tag/services/b/v0.1.1"
       }
     ],
-    "swept": []
+    "swept": [],
+    "floated": []
   }
 }

@@ -427,6 +427,8 @@ func TestFailuresNameTheGitCommand(t *testing.T) {
 		"tag -a":                  func() error { return g.CreateAnnotatedTag("v1", "HEAD", "m") },
 		"push --atomic":           func() error { return g.PushTags("origin", []string{"v1"}) },
 		"tag -d":                  func() error { return g.DeleteTag("v1") },
+		"tag -a -f":               func() error { return g.MoveAnnotatedTag("v1", "HEAD", "m") },
+		"push --force":            func() error { return g.ForcePushTag("origin", "v1") },
 		"symbolic-ref":            func() error { _, err := g.CurrentBranch(); return err },
 		"switch -c":               func() error { return g.CreateBranch("b", "HEAD") },
 		"add --all":               func() error { _, err := g.Commit("m", []string{"p"}); return err },
@@ -531,6 +533,47 @@ func TestDeleteTagRemovesTheLocalTagAlone(t *testing.T) {
 	}
 	if err := g.DeleteTag("libs/a/v1.0.0"); err == nil {
 		t.Error("DeleteTag of a missing tag succeeded")
+	}
+}
+
+func TestForcePushTagMovesOnlyThatTagOnTheRemote(t *testing.T) {
+	dir := newRepo(t)
+	first := commitFiles(t, dir, "feat: a", nil)
+	remote := t.TempDir()
+	mustGit(t, remote, "init", "-q", "--bare")
+	g := New(dir)
+	for _, tag := range []string{"v1", "v2"} {
+		if err := g.CreateAnnotatedTag(tag, "HEAD", "release "+tag); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := g.PushTags(remote, []string{"v1", "v2"}); err != nil {
+		t.Fatal(err)
+	}
+	second := commitFiles(t, dir, "feat: b", nil)
+	if err := g.MoveAnnotatedTag("v1", second, "moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.MoveAnnotatedTag("v2", second, "moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.PushTags(remote, []string{"v1"}); err == nil {
+		t.Fatal("a plain push replaced a remote tag")
+	}
+	if err := g.ForcePushTag(remote, "v1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustGit(t, remote, "rev-parse", "v1^{commit}"); got != second {
+		t.Errorf("remote v1 = %s, want %s", got, second)
+	}
+	if got := mustGit(t, remote, "rev-parse", "v2^{commit}"); got != first {
+		t.Errorf("remote v2 = %s, want it left at %s", got, first)
+	}
+	if msg := mustGit(t, remote, "tag", "-l", "--format=%(contents:subject)", "v1"); msg != "moved" {
+		t.Errorf("remote v1 message = %q", msg)
+	}
+	if got := mustGit(t, remote, "cat-file", "-t", "v1"); got != "tag" {
+		t.Errorf("remote v1 is a %s, want an annotated tag", got)
 	}
 }
 

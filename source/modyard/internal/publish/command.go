@@ -44,6 +44,10 @@ type Report struct {
 	// Swept are the tags that existed without a GitHub Release and got one
 	// this run, in level order. It is empty, never null, when none did.
 	Swept []ReportRelease `json:"swept"`
+	// Floated are the floating major tags this run moved to the release
+	// commit, or in a dry run would move. It is empty, never null, when none
+	// did.
+	Floated []ReportFloat `json:"floated"`
 	// Verification is what --verify found, or the error that stopped it
 	// after the run released. It is omitted without --verify and in a dry
 	// run, which releases nothing to verify.
@@ -62,6 +66,12 @@ type ReportRelease struct {
 	Level   int    `json:"level"`
 	// ReleaseURL is empty in a dry run.
 	ReleaseURL string `json:"release_url"`
+}
+
+// ReportFloat is one floating major tag and the release commit it points to.
+type ReportFloat struct {
+	Tag    string `json:"tag"`
+	Commit string `json:"commit"`
 }
 
 // CommandDeps are the seams of the command.
@@ -116,7 +126,11 @@ func Command(d CommandDeps) *spec.Command {
 			"be created or pushed deletes the tags the run created, so nothing reaches\n" +
 			"origin. A failure after the push leaves tags without Releases, which the next\n" +
 			"run creates.\n" +
-			"With --dry-run, print the tags and releases instead of creating them.\n" +
+			"A module that sets float_major then has its floating major tag, <prefix>vN, or\n" +
+			"vN for an empty prefix, moved to the release commit and force-pushed alone, when\n" +
+			"the version it releases is v1.0.0 or later and not a pre-release. A failure moving\n" +
+			"it leaves the version tags pushed, and the next run does not retry it.\n" +
+			"With --dry-run, print the tags, releases and floating tags instead of creating them.\n" +
 			"With --verify, then prove that every version the run released is what consumers\n" +
 			"get: it resolves from its origin, retried until --timeout, with go.sum hashes equal\n" +
 			"to those its release commit records in its workspace dependents. --build also\n" +
@@ -260,7 +274,7 @@ func run(ctx context.Context, d CommandDeps, inv *spec.Invocation, vo verifyOpti
 	if err != nil {
 		return Report{}, err
 	}
-	rep := Report{Released: reportOf(out.Released), Swept: reportOf(out.Swept), dryRun: dry}
+	rep := Report{Released: reportOf(out.Released), Swept: reportOf(out.Swept), Floated: floatsOf(out.Floated), dryRun: dry}
 	if !vo.verify || dry {
 		return rep, nil
 	}
@@ -296,10 +310,20 @@ func reportOf(ps []Published) []ReportRelease {
 	return out
 }
 
+// floatsOf returns the report rows of fs, empty and never null when there are
+// none.
+func floatsOf(fs []Floated) []ReportFloat {
+	out := []ReportFloat{}
+	for _, f := range fs {
+		out = append(out, ReportFloat{Tag: f.Tag, Commit: f.Commit})
+	}
+	return out
+}
+
 // human prints every tag created and every Release created for an existing
-// tag, or "nothing to release" when there was neither, then one line for
-// every version verified. A dry run has already printed what it would do, so
-// it adds nothing more.
+// tag and every floating tag moved, or "nothing to release" when there was
+// none, then one line for every version verified. A dry run has already
+// printed what it would do, so it adds nothing more.
 func (r Report) human(w io.Writer) error {
 	var b strings.Builder
 	switch {
@@ -312,6 +336,9 @@ func (r Report) human(w io.Writer) error {
 		}
 		for _, rel := range r.Swept {
 			fmt.Fprintf(&b, "created the missing release of %s: %s\n", rel.Tag, rel.ReleaseURL)
+		}
+		for _, f := range r.Floated {
+			fmt.Fprintf(&b, "moved the floating tag %s to %s\n", f.Tag, f.Commit)
 		}
 	}
 	if r.Verification != nil {
