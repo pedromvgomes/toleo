@@ -1,0 +1,298 @@
+# Commands
+
+```text
+modyard <command> [flags]
+```
+
+modyard has ten commands: `init`, `graph`, `status`, `check`, `verify`, `release`, `exec`,
+`publish`, `version` and `update`. Run `modyard <command> --help` for the same text in the
+terminal.
+
+## Global flags
+
+Every command accepts `-h`, `--help`, which prints its usage. There are no other global flags.
+
+Two flags recur across commands and mean the same everywhere:
+
+- `--json` prints the result as a versioned JSON envelope on standard output instead of text. The
+  shape of each command's data is in [json.md](json.md).
+- `--dry-run` reports what a command would change without changing it. When `--json` is also set,
+  the report goes to standard error so the envelope stays the only thing on standard output.
+
+Commands that talk to GitHub authenticate as the user `GH_TOKEN` names (`modyard publish` also
+reads `GITHUB_TOKEN`), else as `gh auth token` reports. The repository is `GITHUB_REPOSITORY`, else
+the `origin` remote. Environment variables of modyard itself carry the prefix `MODYARD_`.
+
+A failed command with `--json` prints an error envelope with a stable `code` and exits non-zero.
+
+## modyard init
+
+Writes a `.modyard.yaml` listing every Go module of the repository when it has none, a `go.work`
+using every configured module at the highest `go` version among them, and the `/go.work` and
+`/go.work.sum` lines of `.gitignore`. An existing `.modyard.yaml` is never changed, and a file that
+is already up to date is not rewritten.
+
+```sh
+modyard init
+modyard init --check            # CI: fail when a file is out of date
+modyard init --dry-run --json
+```
+
+| Flag | Meaning |
+|---|---|
+| `--check` | Exit non-zero when a file is out of date, writing none. |
+| `--dry-run` | Report what would change without changing it. |
+| `--json` | Print the result as a JSON document. |
+
+`modyard init --release` sets up the environment in which a release builds its modules as
+consumers will, and writes none of the workspace files. It sets `GOWORK=off` and serves the
+planned versions of `.modyard/release.yaml` from a local module proxy, exporting `GOFLAGS`,
+`GOPROXY` and `GONOSUMDB`. The environment is appended to the file `GITHUB_ENV` names, or printed as
+`export` lines when it is unset.
+
+```sh
+modyard init --release --proxy-dir "$RUNNER_TEMP/modyard-proxy"
+```
+
+| Flag | Meaning |
+|---|---|
+| `--release` | Set up the environment that builds modules as consumers will: no workspace, planned versions served by a local module proxy. |
+| `--proxy-dir` | The module proxy directory `--release` seeds. `$RUNNER_TEMP/modyard-proxy` when `RUNNER_TEMP` is set, a new temporary directory otherwise. |
+
+`modyard init --app` creates the GitHub App modyard releases with, and writes none of the workspace
+files. modyard opens GitHub in the browser to create the App, then to install it on the
+repository, and stores the App id and private key as repository secrets. The private key stays in
+memory and reaches GitHub sealed. With `--dry-run` it prints the App manifest and the steps and
+contacts nothing.
+
+```sh
+modyard init --app --org my-org
+modyard init --app --dry-run
+```
+
+| Flag | Meaning |
+|---|---|
+| `--app` | Create the GitHub App, install it on the repository and store its credentials as repository secrets. |
+| `--org` | The organization that owns the App. The repository owner when that is an organization, your account otherwise. |
+| `--app-id-secret` | The repository secret that holds the App id. Default `MODYARD_APP_ID`. |
+| `--private-key-secret` | The repository secret that holds the App private key. Default `MODYARD_APP_PRIVATE_KEY`. |
+| `--timeout` | How long `--app` waits for the App to be installed, as a duration such as `90s` or `10m`. Default `10m`. |
+
+## modyard graph
+
+A read-only view of the workspace: every module of `.modyard.yaml` with its module path, `go`
+version, tag prefix, dependency level and the workspace modules it requires, a dependency marked
+`bump_on` showing that a release of it forces a patch release of the module. Level 0 depends on no
+other workspace module.
+
+```sh
+modyard graph
+modyard graph --json
+```
+
+| Flag | Meaning |
+|---|---|
+| `--json` | Print the result as a JSON document. |
+
+## modyard status
+
+A read-only view of what every module would release at HEAD: its latest version, the version it
+would release as and why. A module is `changed` (commits of its own), `cascade` (a `bump_on`
+dependency releases), `affected` (a dependency changed but the module does not release) or clean.
+
+```sh
+modyard status
+modyard status -v
+modyard status --since v1.4.0 --json
+```
+
+| Flag | Meaning |
+|---|---|
+| `--since` | Count the commits after this revision for every module, instead of after each module's latest release. |
+| `-v`, `--verbose` | List the commits of every changed module. |
+| `--json` | Print the result as a JSON document. |
+
+## modyard check
+
+The CI gate. It runs every check of the workspace (`unlisted-module`, `bump-on-edge`,
+`go-directive-lower`, `go-directive-divergent` and `release-guardrails`), and on the release branch
+`release.branch` names, or with `--release`, the checks of a release branch (`plan-invalid`,
+`changed-not-planned`, `tree-drift`). It exits non-zero when a check reports an error.
+
+```sh
+modyard check
+modyard check --strict
+modyard check --release --json
+```
+
+| Flag | Meaning |
+|---|---|
+| `--strict` | Treat warnings as errors. |
+| `--release` | Also run the checks of a release branch, whatever branch is checked out. |
+| `--json` | Print the result as a JSON document. |
+
+## modyard verify
+
+A read-only, network-free check that HEAD is consistent with the existing tags. It checks every
+module's `go.mod` against the release guardrails (replace directives, local paths,
+pseudo-versions, unreleased or stale workspace dependencies, a release whose major disagrees with
+its module path, a lower `go` directive than a dependency's), resolves every workspace require
+against the tags that exist, reports the modules changed since their latest tag, and gives the
+order a release would tag them in. It exits non-zero on a violation or a require that names no tag.
+
+```sh
+modyard verify
+modyard verify --json
+```
+
+| Flag | Meaning |
+|---|---|
+| `--json` | Print the result as a JSON document. |
+
+## modyard release
+
+Selects the modules to release, confirms their versions and notes, and writes the changelogs, the
+`go.mod` and `go.sum` updates and the release plan `.modyard/release.yaml`. By default it works on
+the release branch, reset from the base branch, which must be checked out, clean and up to date
+with `origin`: it commits, force-pushes the branch and opens the release pull request, or updates
+the one already open. With `--no-pr` it writes the release to the working tree instead and leaves
+the commit to the caller. With `--dry-run` it prints the plan, the diff of every file, the commit and
+the pull request instead of changing anything.
+
+A version entering a major version of 2 or higher moves the module to the path of that major and
+rewrites its dependents once confirmed, or with `--migrate` ([versioning](versioning.md#major-migrations)).
+
+On a terminal it asks each question; with `--yes`, or when standard input is not a terminal, it
+answers from the flags and fails naming the flag that would have answered a question it cannot.
+
+```sh
+modyard release
+modyard release --dry-run
+modyard release --yes --bump libs/foo=minor,libs/bar=v1.0.0 --skip libs/baz
+modyard release --yes --migrate libs/foo --bump libs/foo=major
+modyard release --no-pr --yes
+```
+
+| Flag | Meaning |
+|---|---|
+| `--base` | The branch the release pull request merges into. The default branch of `origin` when unset. |
+| `--bump` | Versions as `module=major\|minor\|patch\|vX.Y.Z`, comma-separated. |
+| `--skip` | Modules to leave out of the release, comma-separated. |
+| `--notes` | Release notes as `module=file`, comma-separated. Relative files are read from the working directory. |
+| `--migrate` | Modules whose module path may move to a new major version, comma-separated. |
+| `--yes` | Accept every suggested selection, version and notes text. |
+| `--no-pr` | Write the release to the working tree without opening a pull request. |
+| `--dry-run` | Report what would change without changing it. |
+| `--json` | Print the result as a JSON document. |
+
+A release whose `go.mod` files the guardrails reject fails with the code `guard`.
+
+## modyard exec
+
+Runs the command after `--` in each selected module's directory, every module by default or those
+`--planned`, `--changed` or `--module` select. Modules run level by level in dependency order, and
+within a level by directory; `--parallel` runs a level's modules concurrently, at most `--jobs` at
+once. Every output line is prefixed with the module's directory. A failing command stops the run,
+after the other modules of its level under `--parallel`, and `exec` exits non-zero.
+
+`--planned`, `--changed` and `--module` are mutually exclusive.
+
+```sh
+modyard exec -- go test ./...
+modyard exec --changed --parallel --jobs 4 -- go vet ./...
+modyard exec --module libs/foo,libs/bar -- go build ./...
+modyard exec --planned --dry-run -- go mod tidy
+```
+
+| Flag | Meaning |
+|---|---|
+| `--planned` | Run only in the modules `.modyard/release.yaml` releases. |
+| `--changed` | Run only in the modules that changed or cascade since their latest release. |
+| `--module` | Run only in these modules: directories, separated by commas. |
+| `--parallel` | Run the modules of one level concurrently. |
+| `--jobs` | The most modules `--parallel` runs at once; `0` means `GOMAXPROCS`. |
+| `--dry-run` | Report what would run without running it. |
+| `--json` | Print the result as a JSON document. |
+
+## modyard publish
+
+The step after a release pull request merges. It tags every version the release plan at HEAD calls
+for on the commit that merged the plan, which `--branch` must reach, in dependency order, and pushes
+the tags to `origin` in one atomic push. Then it creates the GitHub Release of every planned tag
+that has none, with the version's section of the module's `CHANGELOG.md` as its notes.
+
+A module whose tree moved since it was planned, or whose `go.mod` breaks a guardrail, refuses the
+whole release and nothing is tagged. A tag that cannot be created or pushed deletes the tags the run
+created, so nothing reaches `origin`. A failure after the push leaves tags without Releases, which
+the next run creates.
+
+A module that sets `float_major` then has its floating major tag moved to the release commit
+([versioning](versioning.md#floating-major-tags)).
+
+With `--verify`, it then proves that every version the run released is what consumers get: each
+resolves from its origin, retried until `--timeout`, with `go.sum` hashes equal to those its release
+commit records in its workspace dependents. `--build` also builds every released dependent with a
+clean module cache; it builds the working tree, so it refuses a tag whose commit is not HEAD.
+`--verify-only` publishes nothing and verifies the versions `--tags` names. A dry run releases
+nothing, so it verifies nothing.
+
+```sh
+modyard publish
+modyard publish --dry-run --json
+modyard publish --verify --build --timeout 10m
+modyard publish --verify-only --tags libs/foo/v1.2.3,libs/bar/v0.4.0
+```
+
+| Flag | Meaning |
+|---|---|
+| `--branch` | The branch the release commit must be on. Default `main`. |
+| `--verify` | Verify that every version this run released resolves and matches the `go.sum` lines of its release. |
+| `--build` | When verifying, also build every released dependent with a clean module cache. Needs HEAD checked out at the release commit of every tag. |
+| `--verify-only` | Publish nothing and verify the versions of `--tags`. |
+| `--tags` | The tags `--verify-only` verifies, separated by commas. |
+| `--timeout` | How long verifying waits for the versions to resolve; no single download or `--build` build runs longer. Default `5m0s`. |
+| `--dry-run` | Report the tags, releases and floating tags that would be created. |
+| `--json` | Print the result as a JSON document. |
+
+## modyard version
+
+Prints the version and build information.
+
+```sh
+modyard version
+modyard version --json
+```
+
+| Flag | Meaning |
+|---|---|
+| `--json` | Print the build information as JSON. |
+
+## modyard update
+
+Updates modyard by replacing the running executable with a release. A release is installed only
+after its `checksums.txt` verifies against the minisign key the binary embeds. Without flags,
+modyard is updated to its latest release after a confirmation. A release below the highest version
+applied or running is refused unless `--allow-downgrade` is given; `--to` alone does not lift that.
+A development build and an install an external manager owns, such as Homebrew or Nix, are not
+updated.
+
+Releases come in three channels, each receiving everything the ones before it do: `stable`, then
+`beta`, then `edge`.
+
+With `--check`, nothing is installed: the result is printed on standard output, and the exit code is
+`10` when a newer release exists and `0` when modyard is up to date.
+
+```sh
+modyard update
+modyard update --check
+modyard update --to v1.2.3 --yes
+modyard update --channel beta
+```
+
+| Flag | Meaning |
+|---|---|
+| `--check` | Report whether a newer release exists, without installing it. |
+| `--to` | Install this release version, such as `v1.2.3`, instead of the latest. |
+| `--channel` | Follow this release channel for this run: `stable`, `beta` or `edge`. |
+| `--allow-downgrade` | Install a release below the highest version applied or running. |
+| `-y`, `--yes` | Update without asking for confirmation. |

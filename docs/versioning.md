@@ -1,0 +1,133 @@
+# Versioning
+
+Every module has its own version. modyard reads the commits since a module's latest release,
+suggests the next version, and lets the person releasing confirm or override it
+(`modyard release --bump`).
+
+## Bump rules
+
+modyard reads each commit as a [Conventional Commit](https://www.conventionalcommits.org). A module
+takes the largest bump among its commits:
+
+| Commit | Bump |
+|---|---|
+| breaking change (`!` after the type, or a `BREAKING CHANGE` footer) | major |
+| `feat` | minor |
+| `fix` | patch |
+| any other commit, including one that is not a Conventional Commit | patch |
+
+A commit that does not follow Conventional Commits still counts as a change and suggests a patch.
+Only the header and the last paragraph of the body, where footers sit, are read; a squash commit's
+bullet list is ignored.
+
+### Below 1.0
+
+For a module whose current version is below `v1.0.0` ([ADR 0007](adr/0007-versioning-below-1-0.md)):
+
+| Commit | Suggested bump |
+|---|---|
+| breaking change (`!` or a `BREAKING CHANGE` footer) | minor |
+| `feat` | minor |
+| `fix` | patch |
+| any other commit, including one that is not a Conventional Commit | patch |
+
+modyard never suggests `v1.0.0`. A module reaches 1.0 only by an explicit override, for example
+`modyard release --bump libs/foo=v1.0.0`. Any version greater than the current one is accepted as an
+override; a version that is not valid semver, or not greater, is refused.
+
+Below 1.0, a consumer can read a minor bump as "may break" and a patch bump as "should not".
+
+### Pre-releases
+
+A patch bump of a pre-release drops the suffix and yields the release core: `v1.2.0-rc.1` becomes
+`v1.2.0`. A minor or major bump is computed from the core, so `v1.2.0-rc.1` becomes `v1.3.0` or
+`v2.0.0`. A suggested version never carries a suffix. A pre-release is never given a floating major
+tag.
+
+## What counts for a module
+
+([ADR 0011](adr/0011-squash-merge-attribution.md).) In a squash-merging repository each pull request
+lands as one commit, which may touch several modules.
+
+- A commit counts for every module whose files it touches. A file belongs to the innermost module
+  directory containing it, so files in a nested module do not count for the enclosing one.
+- The commit's type, its `!` and its `BREAKING CHANGE` footer apply to every module it touches. The
+  footer is seen when the squash message includes the pull request body.
+- During `modyard release` the person releasing can change the bump a commit implies for any one
+  module, for a commit that is breaking for one module and a fix for another.
+- The commit subject is the note line in every touched module's release notes.
+
+A cross-cutting commit therefore appears in every module it touched, with the same note line. A
+`BREAKING CHANGE` written only in the pull request body is lost unless the repository's squash
+message includes the body.
+
+## Dependents and `bump_on`
+
+([ADR 0005](adr/0005-dependents-policy.md).) A dependency edge exists when one workspace module's
+`go.mod` requires another.
+
+- `bump_on: [paths]` on a module, or in `defaults`, makes a release of any listed dependency give
+  this module an automatic patch bump. `bump_on: all` does the same for every workspace dependency.
+  `modyard status` shows such a module as `cascade`.
+- Without `bump_on`, a module bumps only on its own changes. A module that only has a changed
+  dependency is shown as `affected` and does not release.
+- Requires are always rewritten. When a module releases in the same plan as one of its dependencies,
+  its `require` line for that dependency is rewritten to the planned version, whatever its `bump_on`
+  says.
+- A `bump_on` entry that is not a `go.mod` edge of the module is a configuration error, which
+  `modyard check` reports instead of ignoring it.
+
+## First releases
+
+([ADR 0009](adr/0009-initial-release.md).) A module with no tags has no previous release to measure
+changes from.
+
+- The history of an untagged module starts at the commit that added its `go.mod`, or at its
+  `bootstrap_sha` when one is configured.
+- The suggested first version is `v0.1.0`, or the module's `initial_version`, or the one in
+  `defaults`, when set.
+
+A module that moved, or was imported with history, sets `bootstrap_sha` to avoid inheriting
+unrelated commits. Adopting modyard in an existing repository needs no tags beforehand. A module
+with tags only of an earlier major than its module path admits starts after the latest of those
+tags.
+
+## Major migrations
+
+([ADR 0008](adr/0008-major-v2-plus-is-automated.md).) Go's semantic import versioning requires a
+module at major version 2 or higher to carry a `/vN` suffix on its module path, and every importer
+must use that path. A major bump is therefore a code change across the module and everything in the
+repository that imports it, not only a new tag. modyard automates it:
+
+- A bump to major version 2 or higher rewrites the module path in `go.mod` to end in `/vN`, and
+  rewrites the imports in the module itself and in its workspace dependents.
+- The module stays in its folder (the major-branch layout); no `vN/` subdirectory is created.
+- Tags are `<prefix>/vN.x.y`.
+
+A major release pull request carries the import-path rewrite, which reviewers see as part of the
+release. Consumers outside the repository still update their own imports, as Go requires. Tag names
+for a major release keep the module's prefix, so `<prefix>/v2.0.0` resolves to the module path
+ending in `/v2`.
+
+`modyard release` asks for confirmation of a migration. Scripted, `--migrate` names the modules whose
+module path may move, or `--yes` accepts it. The dependents are released too, the pull request body
+marks the migration, and `modyard status --json` carries `major_migration`. The guardrail
+`major-path-mismatch` rejects a release whose major disagrees with its module path.
+
+When looking for a module's latest release, only tags within the major its module path admits count:
+a path ending in `/vN` takes only `vN` tags, and a path with no suffix takes `v0` and `v1` tags.
+
+## Floating major tags
+
+A module with `float_major: true` in `.modyard.yaml` keeps a floating major tag, `<prefix>vN`
+(`vN` for an empty prefix), pointing at its latest release of that major, such as `libs/foo/v1`.
+`modyard publish` moves it to the release commit with a force-push of that one tag, after the
+version tags are pushed.
+
+- It floats only from `v1.0.0` on and never for a pre-release: a `v0` release does not move a
+  floating tag.
+- Only releases published by the run float. A run that finds every tag already created moves
+  nothing.
+- A failure moving the floating tag leaves the version tags pushed, and the next run does not retry
+  it; the error says which tags to move by hand.
+- The moved tags are the `floated` field of `modyard publish --json`.
