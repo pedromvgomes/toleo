@@ -23,6 +23,7 @@ modules:
     initial_version: v0.1.0  # first suggested version (ADR 0009)
     bootstrap_sha: <SHA>     # where history starts for an untagged module (ADR 0009)
     float_major: true        # maintain a floating major tag such as libs/foo/v1
+    fetchable: true          # false when the go command cannot fetch the module from its origin
 exclude:
   - examples/demo            # go.mod directories modyard ignores (ADR 0004)
 defaults:
@@ -35,6 +36,10 @@ release:
 - `version` is required and is `1`.
 - `tag_prefix` defaults to the module's `path`. An empty string means bare `vX.Y.Z` tags, for a
   module at the repository root or a module whose tags are the repository's own.
+- `fetchable` defaults to `true`. A module that sets it to `false` is one the go command cannot
+  fetch, such as a module whose path is not its directory in the repository. Nothing that needs its
+  released versions to resolve from the network is done for it: no `go.sum` lines in its
+  dependents, no seeded proxy entry, no network verification, and its requires are left unbumped.
 - `defaults` supplies `bump_on` and `initial_version` for any module that does not set them.
 - `release.branch` defaults to `modyard/release`.
 

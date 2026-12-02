@@ -262,6 +262,50 @@ func TestWriteProducesTheReleaseCommitsTreesAndGoSums(t *testing.T) {
 	}
 }
 
+func TestWriteComputesNoGoSumLinesForAModuleThatIsNotFetchable(t *testing.T) {
+	r := releaseRepo(t)
+	r.Write(".modyard.yaml", strings.Replace(writeConfig, "    tag_prefix: libs/a/\n", "    tag_prefix: libs/a/\n    fetchable: false\n", 1))
+	r.Commit("chore: a is not fetchable", ".")
+	if err := newTestWriter(r, nil, nil, output.Real{}).Write(preparedAt(t, r, releases())); err != nil {
+		t.Fatal(err)
+	}
+	r.Commit("chore: release", ".")
+
+	if got := readFile(t, r, "libs/b/go.mod"); !strings.Contains(got, "example.com/a v0.1.0") || strings.Contains(got, "example.com/a v0.2.0") {
+		t.Errorf("libs/b/go.mod =\n%s\nwant the require of a left at v0.1.0", got)
+	}
+	if got := readFile(t, r, "libs/b/go.sum"); got != sumA1 {
+		t.Errorf("libs/b/go.sum =\n%s\nwant it untouched:\n%s", got, sumA1)
+	}
+	got := readFile(t, r, "libs/c/go.sum")
+	if strings.Contains(got, "example.com/a v0.2.0") {
+		t.Errorf("libs/c/go.sum holds lines of the module that is not fetchable:\n%s", got)
+	}
+	if lineB := goSumLines(t, r, "libs/b", "example.com/b", "v0.2.0"); !strings.Contains(got, lineB) {
+		t.Errorf("libs/c/go.sum =\n%s\nwant the lines of b:\n%s", got, lineB)
+	}
+}
+
+func TestWriteStillGuardsTheGoModOfAReleasedModuleThatIsNotFetchable(t *testing.T) {
+	r := releaseRepo(t)
+	r.Write(".modyard.yaml", strings.Replace(writeConfig, "    tag_prefix: libs/a/\n", "    tag_prefix: libs/a/\n    fetchable: false\n", 1))
+	r.Write("libs/a/go.mod", "module example.com/a\n\ngo 1.22\n\nreplace example.com/x => ../x\n")
+	r.Commit("chore: a is not fetchable and replaces", ".")
+	err := newTestWriter(r, nil, nil, output.Real{}).Write(preparedAt(t, r, releases()))
+	var ge *GuardError
+	if !errors.As(err, &ge) {
+		t.Fatalf("err = %v, want a GuardError", err)
+	}
+	for _, v := range ge.Violations {
+		if v.Module != "libs/a" {
+			t.Errorf("violation %+v, want only libs/a's", v)
+		}
+	}
+	if len(ge.Violations) != 2 {
+		t.Errorf("violations = %+v, want local-path and replace-directive", ge.Violations)
+	}
+}
+
 func TestWriteHashesEveryModuleOfALevelAndEachPlannedVersionOnce(t *testing.T) {
 	r := releaseRepo(t)
 	r.Write(".modyard.yaml", writeConfig+"  - path: libs/d\n    tag_prefix: libs/d/\n")

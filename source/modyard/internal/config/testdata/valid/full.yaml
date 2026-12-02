@@ -16,5 +16,6 @@ modules:
   - path: libs/b
   - path: libs/c
     bump_on: []
+    fetchable: false
   - path: .
     tag_prefix: ""

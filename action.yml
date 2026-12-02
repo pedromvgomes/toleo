@@ -301,7 +301,9 @@ runs:
         fi
 
         bin="$(mktemp -d "${RUNNER_TEMP}/modyard-bin.XXXXXX")"
-        CGO_ENABLED=0 go -C "$module" build -trimpath -o "${bin}/modyard" ./cmd/modyard
+        # GOWORK=off: a go.work the caller's workspace exports does not list this copy of modyard,
+        # and the build would be refused.
+        CGO_ENABLED=0 GOWORK=off go -C "$module" build -trimpath -o "${bin}/modyard" ./cmd/modyard
         echo "$bin" >> "$GITHUB_PATH"
         echo "path=${bin}/modyard" >> "$GITHUB_OUTPUT"
         "${bin}/modyard" version

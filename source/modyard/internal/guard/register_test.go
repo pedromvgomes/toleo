@@ -32,7 +32,7 @@ func context(t *testing.T, bRequire, bExtra string, release bool, files fstest.M
 	for name, f := range files {
 		fsys[name] = f
 	}
-	cfg := config.Config{Modules: []config.Module{{Path: "a", TagPrefix: "a/"}, {Path: "b"}}}
+	cfg := config.Config{Modules: []config.Module{{Path: "a", TagPrefix: "a/", Fetchable: true}, {Path: "b", Fetchable: true}}}
 	ws, err := workspace.Load(fsys, cfg)
 	if err != nil {
 		t.Fatal(err)

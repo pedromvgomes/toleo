@@ -71,7 +71,7 @@ func files(m map[string]string) fstest.MapFS {
 func TestRewriteSetsPlannedVersionAndPreservesTheRest(t *testing.T) {
 	fsys := files(map[string]string{"a/go.mod": modA, "b/go.mod": modB})
 	ws := load(t, fsys, "a", "b")
-	got, err := Rewrite(fsys, ws, map[string]string{"example.com/a": "v0.2.0", "example.com/b": "v1.0.0"})
+	got, err := Rewrite(fsys, ws, map[string]string{"example.com/a": "v0.2.0", "example.com/b": "v1.0.0"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestRewriteSetsPlannedVersionAndPreservesTheRest(t *testing.T) {
 func TestRewriteLeavesModulesOutsideThePlan(t *testing.T) {
 	fsys := files(map[string]string{"a/go.mod": modA, "c/go.mod": modC})
 	ws := load(t, fsys, "a", "c")
-	got, err := Rewrite(fsys, ws, map[string]string{"example.com/a": "v0.2.0"})
+	got, err := Rewrite(fsys, ws, map[string]string{"example.com/a": "v0.2.0"}, nil)
 	if err != nil || len(got) != 0 {
 		t.Fatalf("got %v, %v; want no changes", got, err)
 	}
@@ -97,7 +97,7 @@ func TestRewriteDoesNotReadModulesOutsideThePlan(t *testing.T) {
 	fsys := files(map[string]string{"a/go.mod": modA, "c/go.mod": modC})
 	ws := load(t, fsys, "a", "c")
 	delete(fsys, "c/go.mod")
-	got, err := Rewrite(fsys, ws, map[string]string{"example.com/a": "v0.2.0"})
+	got, err := Rewrite(fsys, ws, map[string]string{"example.com/a": "v0.2.0"}, nil)
 	if err != nil || len(got) != 0 {
 		t.Fatalf("got %v, %v; want no changes", got, err)
 	}
@@ -106,7 +106,7 @@ func TestRewriteDoesNotReadModulesOutsideThePlan(t *testing.T) {
 func TestRewriteReplacesPseudoVersionKeepingIndirectMark(t *testing.T) {
 	fsys := files(map[string]string{"a/go.mod": modA, "p/go.mod": modPseud})
 	ws := load(t, fsys, "a", "p")
-	got, err := Rewrite(fsys, ws, map[string]string{"example.com/a": "v0.2.0", "example.com/p": "v0.1.0"})
+	got, err := Rewrite(fsys, ws, map[string]string{"example.com/a": "v0.2.0", "example.com/p": "v0.1.0"}, nil)
 	if err != nil || len(got) != 1 || string(got[0].After) != modPWant {
 		t.Fatalf("got %+v, %v", got, err)
 	}
@@ -115,7 +115,7 @@ func TestRewriteReplacesPseudoVersionKeepingIndirectMark(t *testing.T) {
 func TestRewriteYieldsNothingWithoutRequiresOnReleasingModules(t *testing.T) {
 	fsys := files(map[string]string{"a/go.mod": modA, "b/go.mod": modB})
 	ws := load(t, fsys, "a", "b")
-	got, err := Rewrite(fsys, ws, map[string]string{"example.com/b": "v1.0.0"})
+	got, err := Rewrite(fsys, ws, map[string]string{"example.com/b": "v1.0.0"}, nil)
 	if err != nil || len(got) != 0 {
 		t.Fatalf("got %v, %v; want no changes", got, err)
 	}
@@ -124,7 +124,7 @@ func TestRewriteYieldsNothingWithoutRequiresOnReleasingModules(t *testing.T) {
 func TestRewriteYieldsNothingWhenVersionAlreadyPlanned(t *testing.T) {
 	fsys := files(map[string]string{"a/go.mod": modA, "c/go.mod": modC})
 	ws := load(t, fsys, "a", "c")
-	got, err := Rewrite(fsys, ws, map[string]string{"example.com/a": "v0.1.0", "example.com/c": "v1.0.0"})
+	got, err := Rewrite(fsys, ws, map[string]string{"example.com/a": "v0.1.0", "example.com/c": "v1.0.0"}, nil)
 	if err != nil || len(got) != 0 {
 		t.Fatalf("got %v, %v; want no changes", got, err)
 	}
@@ -134,7 +134,7 @@ func TestRewriteOrdersChangesByWorkspaceModule(t *testing.T) {
 	fsys := files(map[string]string{"a/go.mod": modA, "p/go.mod": modPseud, "b/go.mod": modB})
 	ws := load(t, fsys, "a", "p", "b")
 	plan := map[string]string{"example.com/a": "v0.2.0", "example.com/b": "v1.0.0", "example.com/p": "v0.1.0"}
-	got, err := Rewrite(fsys, ws, plan)
+	got, err := Rewrite(fsys, ws, plan, nil)
 	if err != nil || len(got) != 2 || got[0].File != "p/go.mod" || got[1].File != "b/go.mod" {
 		t.Fatalf("got %+v, %v", got, err)
 	}
@@ -144,7 +144,7 @@ func TestRewriteReportsReadError(t *testing.T) {
 	fsys := files(map[string]string{"a/go.mod": modA, "b/go.mod": modB})
 	ws := load(t, fsys, "a", "b")
 	delete(fsys, "b/go.mod")
-	_, err := Rewrite(fsys, ws, map[string]string{"example.com/a": "v0.2.0", "example.com/b": "v1.0.0"})
+	_, err := Rewrite(fsys, ws, map[string]string{"example.com/a": "v0.2.0", "example.com/b": "v1.0.0"}, nil)
 	if !errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), "example.com/b") {
 		t.Fatalf("err = %v", err)
 	}
@@ -154,7 +154,7 @@ func TestRewriteReportsParseError(t *testing.T) {
 	fsys := files(map[string]string{"a/go.mod": modA, "b/go.mod": modB})
 	ws := load(t, fsys, "a", "b")
 	fsys["b/go.mod"] = &fstest.MapFile{Data: []byte("module example.com/b\nrequire (\n")}
-	_, err := Rewrite(fsys, ws, map[string]string{"example.com/a": "v0.2.0", "example.com/b": "v1.0.0"})
+	_, err := Rewrite(fsys, ws, map[string]string{"example.com/a": "v0.2.0", "example.com/b": "v1.0.0"}, nil)
 	if err == nil || !strings.Contains(err.Error(), "example.com/b") {
 		t.Fatalf("err = %v", err)
 	}
@@ -212,5 +212,17 @@ func TestApplyStopsAtWriteError(t *testing.T) {
 	err := Apply(&memFS{err: boom}, twoChanges, output.Real{})
 	if !errors.Is(err, boom) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRewriteLeavesARequireOfAnUnpinnedModule(t *testing.T) {
+	fsys := files(map[string]string{"a/go.mod": modA, "b/go.mod": modB})
+	ws := load(t, fsys, "a", "b")
+	got, err := Rewrite(fsys, ws, map[string]string{"example.com/a": "v0.2.0", "example.com/b": "v1.0.0"}, map[string]bool{"example.com/a": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Errorf("Rewrite = %v, want no change", got)
 	}
 }

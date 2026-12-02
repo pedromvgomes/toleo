@@ -246,9 +246,16 @@ type download struct {
 // working tree: building today's code against the dependency graph of an
 // older tag would report on a release that was never made.
 //
+// A target of a module that is not fetchable (see [config.Module]) is left out:
+// the go command cannot download it from its origin, so it is neither verified
+// nor built, and it does not appear in [Verification.Verified].
+//
 // Every go run stops when ctx is done.
 func Verify(ctx context.Context, d VerifyDeps, targets []Target, o VerifyOptions) (Verification, error) {
 	out := Verification{Verified: []Verified{}, OK: true}
+	targets = slices.DeleteFunc(slices.Clone(targets), func(t Target) bool {
+		return !t.Workspace.Module(t.Path).Config.Fetchable
+	})
 	if len(targets) == 0 {
 		return out, nil
 	}

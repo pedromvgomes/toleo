@@ -79,6 +79,13 @@ type Module struct {
 	BootstrapSHA string
 	// FloatMajor moves a floating <prefix>vN tag on release.
 	FloatMajor bool
+	// Fetchable is false for a module the go command cannot fetch from its
+	// origin, such as one whose path is not its directory in the repository.
+	// Nothing that needs the module's released versions to resolve from the
+	// network is done for it: no go.sum lines in its dependents, no seeded
+	// proxy entry and no network verification. It is true unless the module
+	// sets it.
+	Fetchable bool
 }
 
 // Error is one problem found in the configuration file.

@@ -285,13 +285,14 @@ func (p *parser) modules(n *yaml.Node, cfg *Config) {
 	prefixes := map[string]int{}
 	for i, item := range items {
 		key := fmt.Sprintf("modules[%d]", i)
-		m, ok := p.mapping(item, key, "path", "tag_prefix", "bump_on", "initial_version", "bootstrap_sha", "float_major")
+		m, ok := p.mapping(item, key, "path", "tag_prefix", "bump_on", "initial_version", "bootstrap_sha", "float_major", "fetchable")
 		if !ok {
 			continue
 		}
 		mod := Module{
 			BumpOn:         cfg.Defaults.BumpOn,
 			InitialVersion: cfg.Defaults.InitialVersion,
+			Fetchable:      true,
 		}
 
 		// The tag prefix defaults from the path, so a path that is missing,
@@ -349,6 +350,9 @@ func (p *parser) modules(n *yaml.Node, cfg *Config) {
 		}
 		if v, ok := m["float_major"]; ok {
 			mod.FloatMajor = p.boolean(v, key+".float_major")
+		}
+		if v, ok := m["fetchable"]; ok {
+			mod.Fetchable = p.boolean(v, key+".fetchable")
 		}
 		cfg.Modules = append(cfg.Modules, mod)
 	}

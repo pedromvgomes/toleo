@@ -83,6 +83,27 @@ type Violation struct {
 //
 // The violations are sorted by module directory, then ID, then detail.
 func Check(ws workspace.Workspace, releasing map[string]string, tags map[string][]string) []Violation {
+	return CheckUnpinned(ws, releasing, tags, nil)
+}
+
+// Unpinned returns the module paths of the workspace modules the go command
+// cannot fetch. A release leaves a require of such a module at its existing
+// version, so the require is not judged stale.
+func Unpinned(ws workspace.Workspace) map[string]bool {
+	out := map[string]bool{}
+	for _, m := range ws.Modules {
+		if !m.Config.Fetchable {
+			out[m.Path] = true
+		}
+	}
+	return out
+}
+
+// CheckUnpinned is Check, except that a require of a module whose path is in
+// unpinned never reports stale-dependency. Every other finding, for those
+// requires and for the unpinned modules' own go.mod files, is reported as in
+// Check.
+func CheckUnpinned(ws workspace.Workspace, releasing map[string]string, tags map[string][]string, unpinned map[string]bool) []Violation {
 	byPath := map[string]*workspace.Module{}
 	for _, m := range ws.Modules {
 		byPath[m.Path] = m
@@ -127,7 +148,7 @@ func Check(ws workspace.Workspace, releasing map[string]string, tags map[string]
 			case releases && r.Version == planned:
 			case !tagged:
 				add(UnreleasedDependency, "require %s %s", r.Path, r.Version)
-			case releases:
+			case releases && !unpinned[r.Path]:
 				add(StaleDependency, "require %s %s, releasing as %s", r.Path, r.Version, planned)
 			}
 			own, theirs := goVersion(m), goVersion(dep)
