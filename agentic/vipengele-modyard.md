@@ -176,6 +176,14 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   branch, `publish` for a push to the default branch. Each checks out `vipengele/modyard` at
   `modyard-ref` into `.modyard-action` and runs modyard through the root action; no expression is
   expanded into a script. `internal/distribution` guards its triggers, permissions and pins.
+- `.github/workflows/modyard-release.yml` is modyard releasing itself: its `release` job calls
+  `release.yml` of the same commit with `version: source`, and on a push to main its `binaries` job
+  builds the published tag with goreleaser (`source/modyard/.goreleaser.yaml`), signs `checksums.txt`
+  with minisign and uploads the archives, `checksums.txt` and `checksums.txt.minisig` to that tag's
+  GitHub Release. The root `.modyard.yaml` configures `source/modyard` with bare `vX.Y.Z` tags,
+  `float_major` and `fetchable: false`: the module path is the repository, so the go command cannot
+  fetch it, and the go.sum, seeded-proxy and network-verification steps skip it and its dependents'
+  requires of it are left unbumped.
 
 ## Coverage
 
