@@ -518,6 +518,10 @@ func TestFakeFailuresReturnZeroValues(t *testing.T) {
 		"Commit injected":             {"Commit", func(f *Fake) (string, error) { return f.Commit("m", []string{"p"}) }},
 		"Commit no paths":             {"", func(f *Fake) (string, error) { return f.Commit("m", nil) }},
 		"DefaultBranch injected":      {"DefaultBranch", func(f *Fake) (string, error) { return f.DefaultBranch("origin") }},
+		"DefaultBranch none": {"", func(f *Fake) (string, error) {
+			f.SetDefaultBranch("")
+			return f.DefaultBranch("origin")
+		}},
 	}
 	for name, tc := range strs {
 		f, _, _, _ := history()
@@ -529,16 +533,24 @@ func TestFakeFailuresReturnZeroValues(t *testing.T) {
 			t.Errorf("%s = %q, %v; want \"\" and an error", name, got, err)
 		}
 	}
-	for method, call := range map[string]func(f *Fake) (bool, error){
-		"IsShallow":   (*Fake).IsShallow,
-		"StatusClean": (*Fake).StatusClean,
-		"IsAncestor":  func(f *Fake) (bool, error) { return f.IsAncestor("HEAD", "HEAD") },
+	type boolCall struct {
+		method string
+		call   func(f *Fake) (bool, error)
+	}
+	for name, tc := range map[string]boolCall{
+		"IsShallow injected":   {"IsShallow", (*Fake).IsShallow},
+		"StatusClean injected": {"StatusClean", (*Fake).StatusClean},
+		"IsAncestor injected":  {"IsAncestor", func(f *Fake) (bool, error) { return f.IsAncestor("HEAD", "HEAD") }},
+		"IsAncestor ancestor":  {"", func(f *Fake) (bool, error) { return f.IsAncestor("gone", "HEAD") }},
+		"IsAncestor rev":       {"", func(f *Fake) (bool, error) { return f.IsAncestor("HEAD", "gone") }},
 	} {
-		f := NewFake()
+		f, _, _, _ := history()
 		f.SetShallow(true)
-		f.FailNext(method, boom)
-		if got, err := call(f); err == nil || got {
-			t.Errorf("%s = %v, %v; want false and an error", method, got, err)
+		if tc.method != "" {
+			f.FailNext(tc.method, boom)
+		}
+		if got, err := tc.call(f); err == nil || got {
+			t.Errorf("%s = %v, %v; want false and an error", name, got, err)
 		}
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/vipengele/modyard/internal/git"
 	"github.com/vipengele/modyard/internal/git/gittest"
 	"github.com/vipengele/modyard/internal/github"
 	"github.com/vipengele/modyard/internal/github/githubtest"
@@ -25,10 +26,15 @@ func openFixture() (*gittest.Fake, *githubtest.Fake, OpenDeps) {
 	d := OpenDeps{
 		Deps:    deps(workspaceFiles(), g, scripted(prompt.ScriptedAnswers{Yes: true}), &writes{}),
 		Changes: func() []Change { return []Change{{File: "libs/a/CHANGELOG.md"}, {File: "libs/b/go.mod"}} },
-		GitHub:  gh,
+		GitHub:  client(gh),
 		Effects: output.Real{},
 	}
 	return g, gh, d
+}
+
+// client returns an OpenDeps.GitHub that returns gh.
+func client(gh github.Client) func() (github.Client, error) {
+	return func() (github.Client, error) { return gh, nil }
 }
 
 func stepOf(err error) string {
@@ -156,7 +162,7 @@ func TestOpenWithNothingToReleaseOpensNothingAndSwitchesBack(t *testing.T) {
 	g.SetBranch("origin/main", "HEAD")
 	gh := githubtest.NewFake()
 	got, err := Open(OpenDeps{Deps: deps(workspaceFiles(), g, scripted(prompt.ScriptedAnswers{Yes: true}), &writes{}),
-		GitHub: gh, Effects: output.Real{}}, OpenOptions{})
+		GitHub: client(gh), Effects: output.Real{}}, OpenOptions{})
 	if err != nil || got.PullRequest != nil || got.Message != "" || len(got.Releases) != 0 {
 		t.Fatalf("Open = %+v, %v", got, err)
 	}
@@ -210,6 +216,13 @@ func (f failingAncestry) IsAncestor(ancestor, rev string) (bool, error) {
 	return f.Fake.IsAncestor(ancestor, rev)
 }
 
+// behindRemote is a Git whose HEAD lacks every commit of the remote-tracking branch.
+type behindRemote struct{ *gittest.Fake }
+
+func (f behindRemote) IsAncestor(ancestor, rev string) (bool, error) {
+	return ancestor == "HEAD", nil
+}
+
 func TestOpenFailsAtTheGitStepThatFails(t *testing.T) {
 	boom := errors.New("boom")
 	for _, method := range []string{"StatusClean", "DefaultBranch", "CurrentBranch", "Fetch", "IsAncestor",
@@ -245,6 +258,58 @@ func TestOpenReportsAFailureToSwitchBack(t *testing.T) {
 	_, err := Open(d, OpenOptions{})
 	if stepOf(err) != StepGit || !strings.Contains(err.Error(), "boom") || len(gh.PRs()) != 1 {
 		t.Errorf("err = %v, PRs %v", err, gh.PRs())
+	}
+}
+
+func TestCheckBaseReturnsNoBaseWhenItCannotReleaseFrom(t *testing.T) {
+	boom := errors.New("boom")
+	tests := []struct {
+		name  string
+		setup func(g *gittest.Fake) git.Git
+		step  string
+	}{
+		{"default branch fails", func(g *gittest.Fake) git.Git { g.FailNext("DefaultBranch", boom); return g }, StepBase},
+		{"unknown default branch", func(g *gittest.Fake) git.Git { g.SetDefaultBranch(""); return g }, StepBase},
+		{"current branch fails", func(g *gittest.Fake) git.Git { g.FailNext("CurrentBranch", boom); return g }, StepGit},
+		{"another branch checked out", func(g *gittest.Fake) git.Git { g.SetCurrentBranch("feature"); return g }, StepBase},
+		{"fetch fails", func(g *gittest.Fake) git.Git { g.FailNext("Fetch", boom); return g }, StepGit},
+		{"first ancestry check fails", func(g *gittest.Fake) git.Git { g.FailNext("IsAncestor", boom); return g }, StepGit},
+		{"behind", func(g *gittest.Fake) git.Git { return behindRemote{g} }, StepBase},
+		{"second ancestry check fails", func(g *gittest.Fake) git.Git { return failingAncestry{g} }, StepGit},
+		{"ahead", func(g *gittest.Fake) git.Git { g.SetBranch("origin/main", "libs/a/v0.1.0"); return g }, StepBase},
+	}
+	for _, tt := range tests {
+		g, _, _ := openFixture()
+		base, err := checkBase(tt.setup(g), "")
+		if base != "" || stepOf(err) != tt.step {
+			t.Errorf("%s: checkBase = %q, %v (step %q); want \"\" and step %q", tt.name, base, err, stepOf(err), tt.step)
+		}
+	}
+	g, _, _ := openFixture()
+	if base, err := checkBase(g, ""); base != "main" || err != nil {
+		t.Errorf("checkBase = %q, %v; want main", base, err)
+	}
+}
+
+func TestOpenMakesTheGitHubClientAfterItsChecksAndBeforeChangingAnyBranch(t *testing.T) {
+	g, _, d := openFixture()
+	d.GitHub = func() (github.Client, error) { return nil, github.ErrNoToken }
+	_, err := Open(d, OpenOptions{})
+	if !errors.Is(err, github.ErrNoToken) || stepOf(err) != StepGitHub {
+		t.Errorf("err = %v (step %q)", err, stepOf(err))
+	}
+	if n := len(g.ResetBranches) + len(g.Switches) + len(g.MadeCommits) + len(g.PushedBranches); n != 0 {
+		t.Errorf("resets %v, switches %v, commits %v, pushes %v", g.ResetBranches, g.Switches, g.MadeCommits, g.PushedBranches)
+	}
+
+	g, _, d = openFixture()
+	g.SetClean(false)
+	d.GitHub = func() (github.Client, error) {
+		t.Error("made a client for a dirty tree")
+		return nil, github.ErrNoToken
+	}
+	if _, err := Open(d, OpenOptions{}); stepOf(err) != StepDirty {
+		t.Errorf("dirty tree: err = %v (step %q)", err, stepOf(err))
 	}
 }
 

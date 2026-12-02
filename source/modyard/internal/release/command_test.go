@@ -655,8 +655,8 @@ func TestReleaseWithNothingToReleaseOpensNoPullRequest(t *testing.T) {
 	}
 }
 
-func TestReleaseReportsAGitHubClientThatCannotBeMade(t *testing.T) {
-	r, _, _ := prRepo(t)
+func TestReleaseReportsAGitHubClientThatCannotBeMadeBeforePushingAnything(t *testing.T) {
+	r, remote, _ := prRepo(t)
 	d := prDeps(r, nil)
 	d.GitHub = func(string, git.Runner, func(string) string) (github.Client, error) {
 		return nil, github.ErrNoToken
@@ -665,7 +665,26 @@ func TestReleaseReportsAGitHubClientThatCannotBeMade(t *testing.T) {
 	if got.code == 0 || errorCode(t, got.stdout) != StepGitHub {
 		t.Errorf("exit code = %d, stdout %q", got.code, got.stdout)
 	}
+	if refs := remoteRun(t, remote, "branch", "--list", "modyard/release"); refs != "" {
+		t.Errorf("pushed %q without a GitHub client", refs)
+	}
+	if refs := r.Run("branch", "--list", "modyard/release"); refs != "" {
+		t.Errorf("created %q without a GitHub client", refs)
+	}
 	assertClean(t, r)
+}
+
+func TestReleaseWithoutATokenReportsADirtyTreeFirst(t *testing.T) {
+	r, _, _ := prRepo(t)
+	r.Write("stray.txt", "x\n")
+	d := prDeps(r, nil)
+	d.GitHub = func(string, git.Runner, func(string) string) (github.Client, error) {
+		return nil, github.ErrNoToken
+	}
+	got := executeWith(t, d, r.Path(), "--yes", "--json")
+	if got.code == 0 || errorCode(t, got.stdout) != StepDirty {
+		t.Errorf("exit code = %d, stdout %q", got.code, got.stdout)
+	}
 }
 
 func TestReleaseReachesGitHubWithTheEnvironmentOfTheInvocation(t *testing.T) {

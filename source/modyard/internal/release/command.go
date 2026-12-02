@@ -212,10 +212,7 @@ func run(d CommandDeps, inv *spec.Invocation) (Report, error) {
 		v, _ := inv.Env.LookupEnv(key)
 		return v
 	}
-	gh, err := newGitHub(dir, runner, getenv)
-	if err != nil {
-		return Report{}, &output.Error{Code: StepGitHub, Message: err.Error()}
-	}
+	gh := func() (github.Client, error) { return newGitHub(dir, runner, getenv) }
 	op, err := Open(OpenDeps{Deps: deps, Changes: w.Changes, GitHub: gh, Effects: fx}, OpenOptions{Base: BaseFlag.Get(inv)})
 	if err != nil {
 		return Report{}, classify(err)

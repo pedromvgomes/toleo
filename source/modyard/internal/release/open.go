@@ -29,8 +29,11 @@ type OpenDeps struct {
 	// Changes returns the files the last call of Deps.Write wrote, which the release commit
 	// holds.
 	Changes func() []Change
-	// GitHub finds, opens and updates the release pull request.
-	GitHub github.Client
+	// GitHub returns the client that finds, opens and updates the release pull request.
+	// Open calls it once the working tree, the configuration and the base branch pass their
+	// checks and before it changes any branch, so a client that cannot be made neither hides
+	// what those checks report nor leaves a pushed release branch without a pull request.
+	GitHub func() (github.Client, error)
 	// Effects performs every change Open makes to a branch, the remote or GitHub. Deps.Write
 	// is expected to write through the same Effects.
 	Effects output.Effects
@@ -105,6 +108,10 @@ func Open(deps OpenDeps, opts OpenOptions) (_ Opened, err error) {
 		return Opened{}, &Error{Step: StepBase, Err: fmt.Errorf(
 			"the release branch %s is the base branch: pass another --base or set release.branch", base)}
 	}
+	gh, err := deps.GitHub()
+	if err != nil {
+		return Opened{}, &Error{Step: StepGitHub, Err: err}
+	}
 
 	switched := false
 	err = deps.Effects.Do("reset branch "+out.Branch+" to "+base, func() error {
@@ -135,7 +142,7 @@ func Open(deps OpenDeps, opts OpenOptions) (_ Opened, err error) {
 	if err := commitAndPush(deps, &out); err != nil {
 		return Opened{}, err
 	}
-	if out.PullRequest, err = openPR(deps, out); err != nil {
+	if out.PullRequest, err = openPR(gh, deps.Effects, out); err != nil {
 		return Opened{}, err
 	}
 	return out, nil
@@ -208,24 +215,24 @@ func commitAndPush(deps OpenDeps, out *Opened) error {
 
 // openPR updates the open pull request from the release branch into the base branch, or
 // opens one when there is none.
-func openPR(deps OpenDeps, out Opened) (*PullRequest, error) {
+func openPR(gh github.Client, fx output.Effects, out Opened) (*PullRequest, error) {
 	title, _ := CommitMessage(out.Releases)
 	pr := &PullRequest{Title: title, Body: PRBody(out.Result)}
-	found, err := deps.GitHub.FindOpenPR(out.Branch, out.Base)
+	found, err := gh.FindOpenPR(out.Branch, out.Base)
 	if err != nil {
 		return nil, &Error{Step: StepGitHub, Err: err}
 	}
 	var got *github.PR
 	if found != nil {
 		pr.Number, pr.URL = found.Number, found.URL
-		err = deps.Effects.Do(fmt.Sprintf("update pull request #%d", found.Number), func() (e error) {
-			got, e = deps.GitHub.UpdatePR(found.Number, pr.Title, pr.Body)
+		err = fx.Do(fmt.Sprintf("update pull request #%d", found.Number), func() (e error) {
+			got, e = gh.UpdatePR(found.Number, pr.Title, pr.Body)
 			return e
 		})
 	} else {
 		pr.Created = true
-		err = deps.Effects.Do("open a pull request from "+out.Branch+" into "+out.Base, func() (e error) {
-			got, e = deps.GitHub.CreatePR(out.Branch, out.Base, pr.Title, pr.Body)
+		err = fx.Do("open a pull request from "+out.Branch+" into "+out.Base, func() (e error) {
+			got, e = gh.CreatePR(out.Branch, out.Base, pr.Title, pr.Body)
 			return e
 		})
 	}
