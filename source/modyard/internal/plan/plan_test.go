@@ -294,6 +294,45 @@ func TestCompute(t *testing.T) {
 	}
 }
 
+func TestComputeFlagsMajorMigration(t *testing.T) {
+	cases := []struct {
+		name    string
+		path    string
+		current string
+		initial string
+		subject string
+		want    *MajorMigration
+	}{
+		{"v1 module with a breaking change migrates to v2", "example.com/r/libs/a", "v1.4.0", "", "feat!: break", &MajorMigration{From: 1, To: 2}},
+		{"v1 module without a breaking change does not migrate", "example.com/r/libs/a", "v1.4.0", "", "feat: add", nil},
+		{"v0 module breaking within v0 does not migrate", "example.com/r/libs/a", "v0.4.0", "", "feat!: break", nil},
+		{"v2 module bumping within v2 does not migrate", "example.com/r/libs/a/v2", "v2.1.0", "", "fix: repair", nil},
+		{"v2 module with a breaking change migrates to v3", "example.com/r/libs/a/v2", "v2.1.0", "", "feat!: break", &MajorMigration{From: 2, To: 3}},
+		{"v2 module without a tag releasing its v2 initial version does not migrate", "example.com/r/libs/a/v2", "", "v2.0.0", "feat: add", nil},
+		{"v1 module without a tag and a v2 initial version migrates", "example.com/r/libs/a", "", "v2.0.0", "feat: add", &MajorMigration{From: 1, To: 2}},
+		{"an untagged module releasing v0 does not migrate", "example.com/r/libs/a", "", "", "feat: add", nil},
+		{"a module that does not release does not migrate", "example.com/r/libs/a", "v1.4.0", "", "docs: note", nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			fsys := fstest.MapFS{"libs/a/go.mod": {Data: []byte("module " + c.path + "\n\ngo 1.27.4\n")}}
+			cfg := config.Config{Modules: []config.Module{{Path: "libs/a", InitialVersion: c.initial}}}
+			ws, err := workspace.Load(fsys, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hist := history.History{Head: "head", Modules: []history.Module{{
+				Dir: "libs/a", Version: c.current,
+				Commits: []git.Commit{{SHA: "c1", Subject: c.subject, Files: []string{"libs/a/x.go"}}},
+			}}}
+			got := Compute(*ws, cfg, hist).Modules[0].MajorMigration
+			if !reflect.DeepEqual(got, c.want) {
+				t.Errorf("MajorMigration = %+v, want %+v", got, c.want)
+			}
+		})
+	}
+}
+
 func TestComputeModuleWithoutHistory(t *testing.T) {
 	ws, cfg, _ := build(t, fixture{mods: []mod{{dir: "libs/a"}}})
 	got := summarise(Compute(ws, cfg, history.History{}))

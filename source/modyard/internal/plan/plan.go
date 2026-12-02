@@ -6,7 +6,10 @@ package plan
 import (
 	"path"
 	"slices"
+	"strconv"
 	"strings"
+
+	"golang.org/x/mod/semver"
 
 	"github.com/vipengele/modyard/internal/commits"
 	"github.com/vipengele/modyard/internal/config"
@@ -22,6 +25,16 @@ type Plan struct {
 	Head string
 	// Modules holds one entry per workspace module, sorted by Dir.
 	Modules []Module
+}
+
+// MajorMigration is a release that crosses into a major version the module's path does
+// not yet carry: the module path must gain the /vN suffix before the release can be
+// tagged.
+type MajorMigration struct {
+	// From is the major version of the module path, 1 for a path without a suffix.
+	From int
+	// To is the major version of the module's next release, at least 2.
+	To int
 }
 
 // Module is one module's part of the plan.
@@ -50,6 +63,9 @@ type Module struct {
 	// untagged module releases as its initial_version. Next is also empty when Current is
 	// not a valid version, which no history of release tags reports.
 	Next string
+	// MajorMigration is set when Next has a major version of 2 or more that differs from
+	// the module path's major; it is nil otherwise.
+	MajorMigration *MajorMigration
 	// Level is the module's release level from [workspace.Workspace.Levels], or -1 for
 	// every module when a dependency cycle leaves the workspace without levels.
 	Level int
@@ -112,6 +128,7 @@ func Compute(ws workspace.Workspace, cfg config.Config, hist history.History) Pl
 		e := entries[m]
 		e.Bump = suggest(e)
 		e.Next = next(e, m, cfg)
+		e.MajorMigration = migration(e.Next, m.Major())
 		p.Modules = append(p.Modules, *e)
 	}
 	return p
@@ -165,6 +182,19 @@ func next(e *Module, m *workspace.Module, cfg config.Config) string {
 		return ""
 	}
 	return v
+}
+
+// migration reports the major migration of releasing next from a module path of major
+// pathMajor, nil when there is none.
+func migration(next string, pathMajor int) *MajorMigration {
+	if !semver.IsValid(next) {
+		return nil
+	}
+	to, err := strconv.Atoi(strings.TrimPrefix(semver.Major(next), "v"))
+	if err != nil || to < 2 || to == pathMajor {
+		return nil
+	}
+	return &MajorMigration{From: pathMajor, To: to}
 }
 
 // ownerDirs is every directory that can own a file: the workspace modules' and the

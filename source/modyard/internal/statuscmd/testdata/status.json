@@ -1,5 +1,5 @@
 {
-  "schema": 3,
+  "schema": 4,
   "command": "status",
   "data": {
     "head": "95522e901e09023873b16faecae4cd4943515ca0",
@@ -11,6 +11,7 @@
         "current": "v0.1.0",
         "next": "v0.2.0",
         "bump": "major",
+        "major_migration": null,
         "level": 0,
         "changed": true,
         "cascade": false,
@@ -37,6 +38,7 @@
         "current": "v0.1.0",
         "next": "v0.1.1",
         "bump": "patch",
+        "major_migration": null,
         "level": 1,
         "changed": false,
         "cascade": true,
@@ -52,6 +54,7 @@
         "current": "v0.1.0",
         "next": "",
         "bump": "none",
+        "major_migration": null,
         "level": 1,
         "changed": false,
         "cascade": false,

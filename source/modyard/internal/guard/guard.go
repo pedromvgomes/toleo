@@ -8,9 +8,12 @@ import (
 	"fmt"
 	goversion "go/version"
 	"slices"
+	"strconv"
+	"strings"
 
 	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"
+	"golang.org/x/mod/semver"
 
 	"github.com/vipengele/modyard/internal/workspace"
 )
@@ -39,6 +42,10 @@ const (
 	// GoDirectiveLower is a go directive lower than that of a workspace
 	// module the module requires.
 	GoDirectiveLower = "go-directive-lower"
+	// MajorPathMismatch is a release whose major version disagrees with the
+	// major of its module path: v0 and v1 belong to a path without a version
+	// suffix, and vN to one ending in /vN.
+	MajorPathMismatch = "major-path-mismatch"
 )
 
 // defaultGoVersion is the language version the go command assumes for a
@@ -71,6 +78,9 @@ type Violation struct {
 // for a version that exists as a tag but is not the planned one. A require on
 // the planned version, or on a tag of a module not releasing, passes.
 //
+// A releasing module whose version has a major that disagrees with its module
+// path's reports major-path-mismatch. An empty or invalid version is not judged.
+//
 // The violations are sorted by module directory, then ID, then detail.
 func Check(ws workspace.Workspace, releasing map[string]string, tags map[string][]string) []Violation {
 	byPath := map[string]*workspace.Module{}
@@ -84,6 +94,11 @@ func Check(ws workspace.Workspace, releasing map[string]string, tags map[string]
 		}
 		add := func(id, format string, args ...any) {
 			out = append(out, Violation{ID: id, Module: m.Dir, Detail: fmt.Sprintf(format, args...)})
+		}
+		if v := releasing[m.Dir]; semver.IsValid(v) {
+			if major, err := strconv.Atoi(strings.TrimPrefix(semver.Major(v), "v")); err == nil && max(major, 1) != m.Major() {
+				add(MajorPathMismatch, "version %s does not match module path %s", v, m.Path)
+			}
 		}
 		for _, r := range m.Replaces {
 			target := r.NewPath

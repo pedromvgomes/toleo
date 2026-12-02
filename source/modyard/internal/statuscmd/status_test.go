@@ -155,6 +155,43 @@ func TestJSONOutputMatchesTheSchema(t *testing.T) {
 	golden(t, "status.json", r.stdout)
 }
 
+func TestMajorMigrationIsReportedInJSONAndHumanOutput(t *testing.T) {
+	r := gittest.NewRepo(t)
+	r.Write(".modyard.yaml", "version: 1\nmodules:\n  - path: a\n    tag_prefix: a/\n  - path: b\n    tag_prefix: b/\n")
+	r.Write("a/go.mod", "module example.com/a\n")
+	r.Write("b/go.mod", "module example.com/b\n")
+	r.Commit("chore: start", ".")
+	r.Tag("a/v1.2.0")
+	r.Tag("b/v1.0.0")
+	r.Write("a/a.go", "package a\n")
+	r.Commit("feat!: break a", "a")
+	r.Write("b/b.go", "package b\n")
+	r.Commit("fix: repair b", "b")
+
+	js := execute(t, r.Path(), "--json")
+	var env struct {
+		Data Result `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(js.stdout), &env); err != nil {
+		t.Fatal(err)
+	}
+	a, b := env.Data.Modules[0], env.Data.Modules[1]
+	if a.Next != "v2.0.0" || a.MajorMigration == nil || *a.MajorMigration != (MajorMigration{From: 1, To: 2}) {
+		t.Errorf("a = %+v, want v2.0.0 migrating 1 -> 2", a)
+	}
+	if b.MajorMigration != nil || !strings.Contains(js.stdout, `"major_migration": null`) {
+		t.Errorf("b = %+v, want no migration, null in %s", b, js.stdout)
+	}
+
+	human := execute(t, r.Path())
+	if !strings.Contains(human.stdout, "changed, major migration v1 -> v2") {
+		t.Errorf("stdout lacks the migration:\n%s", human.stdout)
+	}
+	if strings.Count(human.stdout, "major migration") != 1 {
+		t.Errorf("stdout marks more than one module:\n%s", human.stdout)
+	}
+}
+
 func TestSinceRestrictsCommitsForEveryModule(t *testing.T) {
 	dir, second := released(t)
 	r := execute(t, dir, "--json", "--since", second)
