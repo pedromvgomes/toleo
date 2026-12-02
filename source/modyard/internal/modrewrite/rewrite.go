@@ -40,8 +40,9 @@ type WritableFS interface {
 // plan keeps its requires, and a require is set to the planned version
 // whatever its current version, a pseudo-version included. Changes follow
 // workspace module order. go.mod files are read from fsys, whose root is the
-// repository root.
-func Rewrite(fsys fs.FS, ws *workspace.Workspace, planned map[string]string) ([]Change, error) {
+// repository root. A require of a module path in unpinned is left as it is,
+// though its module may still be in the plan and have its own requires set.
+func Rewrite(fsys fs.FS, ws *workspace.Workspace, planned map[string]string, unpinned map[string]bool) ([]Change, error) {
 	var changes []Change
 	for _, m := range ws.Modules {
 		if _, ok := planned[m.Path]; !ok {
@@ -57,7 +58,7 @@ func Rewrite(fsys fs.FS, ws *workspace.Workspace, planned map[string]string) ([]
 			return nil, fmt.Errorf("module %s: %w", m.Path, err)
 		}
 		for _, r := range f.Require {
-			if version, ok := planned[r.Mod.Path]; ok {
+			if version, ok := planned[r.Mod.Path]; ok && !unpinned[r.Mod.Path] {
 				// The version is the last token of a require line, quoted
 				// path or not; editing it leaves comments and layout alone.
 				r.Syntax.Token[len(r.Syntax.Token)-1] = version

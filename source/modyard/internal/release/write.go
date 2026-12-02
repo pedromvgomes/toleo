@@ -154,7 +154,15 @@ func (w *Writer) compute(p Prepared) (_ []Change, err error) {
 	}
 	// The requires are pinned in the migrated go.mod files, against the migrated workspace,
 	// so a migrated module and the requires of its new path are found.
-	rewrites, err := modrewrite.Rewrite(s, p.Workspace, planned)
+	// A module the go command cannot fetch has no go.sum lines, so a require of it stays at
+	// its version to keep go.mod and go.sum agreeing.
+	unpinned := map[string]bool{}
+	for _, m := range p.Workspace.Modules {
+		if !m.Config.Fetchable {
+			unpinned[m.Path] = true
+		}
+	}
+	rewrites, err := modrewrite.Rewrite(s, p.Workspace, planned, unpinned)
 	if err != nil {
 		return nil, err
 	}
@@ -169,6 +177,13 @@ func (w *Writer) compute(p Prepared) (_ []Change, err error) {
 	tags, err := w.tags(ws)
 	if err != nil {
 		return nil, err
+	}
+	// A require left at the existing version of an unpinned module is not stale, so the
+	// module is not judged as releasing.
+	for _, m := range p.Workspace.Modules {
+		if !m.Config.Fetchable {
+			delete(releasing, m.Dir)
+		}
 	}
 	if v := guard.Check(*ws, releasing, tags); len(v) > 0 {
 		return nil, &GuardError{Violations: v}

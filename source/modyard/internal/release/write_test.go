@@ -271,6 +271,9 @@ func TestWriteComputesNoGoSumLinesForAModuleThatIsNotFetchable(t *testing.T) {
 	}
 	r.Commit("chore: release", ".")
 
+	if got := readFile(t, r, "libs/b/go.mod"); !strings.Contains(got, "example.com/a v0.1.0") || strings.Contains(got, "example.com/a v0.2.0") {
+		t.Errorf("libs/b/go.mod =\n%s\nwant the require of a left at v0.1.0", got)
+	}
 	if got := readFile(t, r, "libs/b/go.sum"); got != sumA1 {
 		t.Errorf("libs/b/go.sum =\n%s\nwant it untouched:\n%s", got, sumA1)
 	}
