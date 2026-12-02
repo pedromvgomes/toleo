@@ -5,12 +5,15 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/fstest"
 
+	"github.com/vipengele/modyard/internal/config"
 	"github.com/vipengele/modyard/internal/git/gittest"
 	"github.com/vipengele/modyard/internal/github"
 	"github.com/vipengele/modyard/internal/github/githubtest"
 	"github.com/vipengele/modyard/internal/output"
 	"github.com/vipengele/modyard/internal/planfile"
+	"github.com/vipengele/modyard/internal/workspace"
 )
 
 // floatModule is one module of a float fixture: its directory and tag
@@ -290,4 +293,37 @@ func floatPlan() planfile.File {
 	return planfile.File{Version: planfile.SchemaVersion, Releases: []planfile.Release{
 		{Path: "libs/a", Module: "example.com/a", Previous: "v1.2.0", Version: "v1.3.0", Level: 0, Tree: "tree-a", Reason: planfile.ReasonChanged},
 	}}
+}
+
+func TestFloatTagDecidesEachConditionIndependently(t *testing.T) {
+	tests := []struct {
+		name, prefix, version string
+		float                 bool
+		want                  string
+		ok                    bool
+	}{
+		{name: "float_major off", prefix: "libs/a/", version: "v1.2.3"},
+		{name: "float_major off with a major above one", prefix: "libs/a/", version: "v2.0.1"},
+		{name: "v0 release", prefix: "libs/a/", version: "v0.2.0", float: true},
+		{name: "v0 first release", prefix: "libs/a/", version: "v0.0.1", float: true},
+		{name: "v1 pre-release", prefix: "libs/a/", version: "v1.0.0-rc.1", float: true},
+		{name: "v2 pre-release", prefix: "libs/a/", version: "v2.0.1-beta.2", float: true},
+		{name: "v1.0.0 with a prefix", prefix: "libs/a/", version: "v1.0.0", float: true, want: "libs/a/v1", ok: true},
+		{name: "v1.0.0 without a prefix", version: "v1.0.0", float: true, want: "v1", ok: true},
+		{name: "v2.0.1 with a prefix", prefix: "libs/a/", version: "v2.0.1", float: true, want: "libs/a/v2", ok: true},
+		{name: "v2.0.1 without a prefix", version: "v2.0.1", float: true, want: "v2", ok: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := config.Config{Modules: []config.Module{{Path: "m", TagPrefix: tt.prefix, FloatMajor: tt.float}}}
+			ws, err := workspace.Load(fstest.MapFS{"m/go.mod": {Data: []byte("module example.com/m\n\ngo 1.22\n")}}, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, ok := floatTag(Result{Workspace: ws}, Release{Path: "m", Version: tt.version})
+			if got != tt.want || ok != tt.ok {
+				t.Errorf("floatTag = (%q, %v), want (%q, %v)", got, ok, tt.want, tt.ok)
+			}
+		})
+	}
 }
