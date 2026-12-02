@@ -25,8 +25,9 @@ import (
 const (
 	// CodeUsage is a command line publish cannot act on: --verify with
 	// --verify-only, --tags without --verify-only, --verify-only without
-	// --tags, --build without verifying, a --timeout that is not a positive
-	// duration, or a tag that names no workspace module.
+	// --tags, --build without verifying, --build for a tag whose commit is not
+	// HEAD, a --timeout that is not a positive duration, or a tag that names no
+	// workspace module.
 	CodeUsage = "usage"
 	// CodeVerify is a verification that cannot run: no temporary directory,
 	// or a go command that succeeds without reporting both hashes.
@@ -187,10 +188,19 @@ type download struct {
 // another target is built with `go build ./...` in its directory of the
 // working tree, outside any workspace, from its origin alone and with a new
 // empty module cache of its own; a failing build fails with [CodeBuild].
+// The working tree is what gets built, so o.Build refuses, with [CodeUsage]
+// and before any download, a target whose commit is not the HEAD of the
+// working tree: building today's code against the dependency graph of an
+// older tag would report on a release that was never made.
 func Verify(d VerifyDeps, targets []Target, o VerifyOptions) (Verification, error) {
 	out := Verification{Verified: []Verified{}, OK: true}
 	if len(targets) == 0 {
 		return out, nil
+	}
+	if o.Build {
+		if err := requireHead(d.Git, targets); err != nil {
+			return Verification{}, err
+		}
 	}
 	root, err := d.TempDir()
 	if err != nil {
@@ -224,6 +234,23 @@ func Verify(d VerifyDeps, targets []Target, o VerifyOptions) (Verification, erro
 		return Verification{}, err
 	}
 	return out, nil
+}
+
+// requireHead fails with [CodeUsage] unless every target's commit is the HEAD
+// commit of the working tree.
+func requireHead(g git.Git, targets []Target) error {
+	head, err := g.ResolveRev("HEAD")
+	if err != nil {
+		return &output.Error{Code: CodeGit, Message: fmt.Sprintf("resolve HEAD: %v", err)}
+	}
+	for _, t := range targets {
+		if t.Commit != head {
+			return &output.Error{Code: CodeUsage, Message: fmt.Sprintf(
+				"--build builds the working tree, which is at %s, not %s, the commit of %s; check out that commit or verify without --build",
+				head, t.Commit, t.Tag)}
+		}
+	}
+	return nil
 }
 
 // resolve downloads t in the temporary module at root until it resolves or

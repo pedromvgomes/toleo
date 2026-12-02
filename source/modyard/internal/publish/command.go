@@ -32,7 +32,7 @@ var (
 	// TimeoutFlag bounds how long verifying waits for the versions to resolve.
 	TimeoutFlag = spec.StringFlag("timeout", "how long verifying waits for the versions to resolve", spec.Default(DefaultTimeout.String()))
 	// BuildFlag builds the released dependents when verifying.
-	BuildFlag = spec.BoolFlag("build", "when verifying, also build every released dependent with a clean module cache")
+	BuildFlag = spec.BoolFlag("build", "when verifying, also build every released dependent with a clean module cache; needs HEAD checked out at the release commit of every tag")
 )
 
 // Report is the data of "modyard publish" in its JSON envelope.
@@ -118,7 +118,8 @@ func Command(d CommandDeps) *spec.Command {
 			"With --verify, then prove that every version the run released is what consumers\n" +
 			"get: it resolves from its origin, retried until --timeout, with go.sum hashes equal\n" +
 			"to those its release commit records in its workspace dependents. --build also\n" +
-			"builds every released dependent with a clean module cache. A dry run releases\n" +
+			"builds every released dependent with a clean module cache; it builds the working\n" +
+			"tree, so it refuses a tag whose commit is not HEAD. A dry run releases\n" +
 			"nothing, so it verifies nothing. --verify-only publishes nothing and verifies\n" +
 			"the versions --tags names.",
 		Flags: []spec.Flag{BranchFlag, VerifyFlag, VerifyOnlyFlag, TagsFlag, TimeoutFlag, BuildFlag, output.DryRunFlag, output.JSONFlag},

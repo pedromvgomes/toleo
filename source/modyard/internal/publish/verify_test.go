@@ -108,6 +108,21 @@ func (r repo) targets(t *testing.T) []Target {
 	return out
 }
 
+// headTargets is targets with every commit moved to HEAD, the commit
+// VerifyOptions.Build accepts.
+func (r repo) headTargets(t *testing.T) []Target {
+	t.Helper()
+	head, err := r.git.ResolveRev("HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := r.targets(t)
+	for i := range out {
+		out[i].Commit = head
+	}
+	return out
+}
+
 // deps returns VerifyDeps on r's git, run and clock, with temporary
 // directories under the test's own.
 func (r repo) deps(t *testing.T, run *fakeGo, clock *fakeClock) VerifyDeps {
@@ -165,7 +180,7 @@ func TestVerifyMatchesTheGoSumLinesOfTheDependents(t *testing.T) {
 func TestVerifyReportsATamperedGoSumLineWithBothHashes(t *testing.T) {
 	r := verifyRepo(strings.Replace(goSumB, "example.com/a v0.2.0/go.mod "+modSumA, "example.com/a v0.2.0/go.mod h1:tampered=", 1))
 	run := &fakeGo{respond: bothServed}
-	v, err := Verify(r.deps(t, run, newClock()), r.targets(t), VerifyOptions{Build: true})
+	v, err := Verify(r.deps(t, run, newClock()), r.headTargets(t), VerifyOptions{Build: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +324,7 @@ func TestVerifyBuildsTheReleasedDependentsWithAnEmptyModuleCache(t *testing.T) {
 		return bothServed(c)
 	}}
 	dir := t.TempDir()
-	v, err := Verify(r.deps(t, run, newClock()), r.targets(t), VerifyOptions{Build: true, Dir: dir})
+	v, err := Verify(r.deps(t, run, newClock()), r.headTargets(t), VerifyOptions{Build: true, Dir: dir})
 	if err != nil || !v.OK {
 		t.Fatalf("verification = %+v, %v", v, err)
 	}
@@ -342,7 +357,7 @@ func TestVerifyBuildFails(t *testing.T) {
 		}
 		return bothServed(c)
 	}}
-	_, err := Verify(r.deps(t, run, newClock()), r.targets(t), VerifyOptions{Build: true})
+	_, err := Verify(r.deps(t, run, newClock()), r.headTargets(t), VerifyOptions{Build: true})
 	wantCode(t, err, CodeBuild, "libs/b", "missing go.sum entry")
 
 	d := r.deps(t, &fakeGo{respond: bothServed}, newClock())
@@ -353,8 +368,37 @@ func TestVerifyBuildFails(t *testing.T) {
 		}
 		return t.TempDir(), nil
 	}
-	_, err = Verify(d, r.targets(t), VerifyOptions{Build: true})
+	_, err = Verify(d, r.headTargets(t), VerifyOptions{Build: true})
 	wantCode(t, err, CodeVerify, "module cache", "disk full")
+}
+
+func TestVerifyBuildRefusesATargetNotAtHeadBeforeAnyDownload(t *testing.T) {
+	r := verifyRepo(goSumB)
+	run := &fakeGo{respond: bothServed}
+	d := r.deps(t, run, newClock())
+	made := false
+	d.TempDir = func() (string, error) { made = true; return t.TempDir(), nil }
+	head, err := r.git.ResolveRev("HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = Verify(d, r.targets(t), VerifyOptions{Build: true})
+	wantCode(t, err, CodeUsage, "--build", "libs/a/v0.2.0", r.merged, head)
+	if len(run.calls) != 0 || made {
+		t.Errorf("go runs = %+v, temporary directory made = %v, want neither", run.calls, made)
+	}
+
+	v, err := Verify(d, r.targets(t), VerifyOptions{})
+	if err != nil || !v.OK {
+		t.Errorf("without Build: verification = %+v, %v, want one that ignores HEAD", v, err)
+	}
+}
+
+func TestVerifyBuildFailsWhenHeadDoesNotResolve(t *testing.T) {
+	r := verifyRepo(goSumB)
+	r.git.FailNext("ResolveRev", errors.New("not a repository"))
+	_, err := Verify(r.deps(t, &fakeGo{respond: bothServed}, newClock()), r.targets(t), VerifyOptions{Build: true})
+	wantCode(t, err, CodeGit, "resolve HEAD", "not a repository")
 }
 
 func TestVerificationErrOfNothingIsNil(t *testing.T) {

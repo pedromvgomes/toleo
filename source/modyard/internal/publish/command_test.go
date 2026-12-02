@@ -437,6 +437,7 @@ var releasedServed = served(map[string][2]string{
 
 func TestPublishVerifyVerifiesWhatTheRunReleased(t *testing.T) {
 	f := newFixture(t, nil)
+	f.repo.Run("reset", "-q", "--hard", f.merged)
 	run := &fakeGo{respond: releasedServed}
 	got := execute(t, f.verifyDeps(t, run, newClock()), f.repo.Path(), nil, "--verify", "--build", "--json")
 	if got.code != 0 {
@@ -533,6 +534,33 @@ func TestPublishVerifyOnlyVerifiesTheTagsAndPublishesNothing(t *testing.T) {
 	got := execute(t, f.verifyDeps(t, &fakeGo{respond: releasedServed}, newClock()), f.repo.Path(), nil, "--verify-only", "--tags", "libs/a/v0.2.0")
 	if want := "verified libs/a/v0.2.0: " + sumA + " " + modSumA + "\n"; got.code != 0 || got.stdout != want {
 		t.Errorf("run = %+v, want %q", got, want)
+	}
+}
+
+func TestPublishVerifyOnlyBuildNeedsHeadAtTheTagsCommit(t *testing.T) {
+	f := newFixture(t, nil)
+	if got := f.run(t); got.code != 0 {
+		t.Fatalf("publish = %+v", got)
+	}
+	run := &fakeGo{respond: releasedServed}
+	got := execute(t, f.verifyDeps(t, run, newClock()), f.repo.Path(), nil,
+		"--verify-only", "--tags", "libs/a/v0.2.0,services/b/v0.1.1", "--build", "--json")
+	if got.code == 0 || !strings.Contains(got.stdout, `"code": "usage"`) || !strings.Contains(got.stdout, f.merged) {
+		t.Errorf("run = %+v, want the usage error naming the tag's commit", got)
+	}
+	if len(run.calls) != 0 {
+		t.Errorf("go runs = %+v, want none", run.calls)
+	}
+
+	f.repo.Run("reset", "-q", "--hard", f.merged)
+	run = &fakeGo{respond: releasedServed}
+	got = execute(t, f.verifyDeps(t, run, newClock()), f.repo.Path(), nil,
+		"--verify-only", "--tags", "libs/a/v0.2.0,services/b/v0.1.1", "--build", "--json")
+	if got.code != 0 {
+		t.Fatalf("run = %+v, want the build of the tag at HEAD", got)
+	}
+	if b := run.calls[len(run.calls)-1]; b.Args[0] != "build" {
+		t.Errorf("last go run = %+v, want a build", b)
 	}
 }
 
