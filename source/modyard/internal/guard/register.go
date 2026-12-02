@@ -49,7 +49,7 @@ func run(c *checkcmd.Context) ([]checkcmd.Finding, error) {
 		for _, r := range f.Releases {
 			releasing[r.Path] = r.Version
 		}
-		violations = Check(*c.Workspace, releasing, tags)
+		violations = CheckUnpinned(*c.Workspace, releasing, tags, Unpinned(*c.Workspace))
 	} else {
 		for _, m := range c.Workspace.Modules {
 			violations = append(violations, Check(*c.Workspace, map[string]string{m.Dir: ""}, tags)...)

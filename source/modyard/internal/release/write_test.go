@@ -286,6 +286,26 @@ func TestWriteComputesNoGoSumLinesForAModuleThatIsNotFetchable(t *testing.T) {
 	}
 }
 
+func TestWriteStillGuardsTheGoModOfAReleasedModuleThatIsNotFetchable(t *testing.T) {
+	r := releaseRepo(t)
+	r.Write(".modyard.yaml", strings.Replace(writeConfig, "    tag_prefix: libs/a/\n", "    tag_prefix: libs/a/\n    fetchable: false\n", 1))
+	r.Write("libs/a/go.mod", "module example.com/a\n\ngo 1.22\n\nreplace example.com/x => ../x\n")
+	r.Commit("chore: a is not fetchable and replaces", ".")
+	err := newTestWriter(r, nil, nil, output.Real{}).Write(preparedAt(t, r, releases()))
+	var ge *GuardError
+	if !errors.As(err, &ge) {
+		t.Fatalf("err = %v, want a GuardError", err)
+	}
+	for _, v := range ge.Violations {
+		if v.Module != "libs/a" {
+			t.Errorf("violation %+v, want only libs/a's", v)
+		}
+	}
+	if len(ge.Violations) != 2 {
+		t.Errorf("violations = %+v, want local-path and replace-directive", ge.Violations)
+	}
+}
+
 func TestWriteHashesEveryModuleOfALevelAndEachPlannedVersionOnce(t *testing.T) {
 	r := releaseRepo(t)
 	r.Write(".modyard.yaml", writeConfig+"  - path: libs/d\n    tag_prefix: libs/d/\n")

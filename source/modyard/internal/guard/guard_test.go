@@ -213,3 +213,38 @@ func TestCheckWithoutViolationsReturnsNil(t *testing.T) {
 		t.Errorf("Check() = %#v, want nil", got)
 	}
 }
+
+func TestCheckUnpinnedSkipsStaleDependencyOnlyForTheNamedModules(t *testing.T) {
+	ws := load(t,
+		"go 1.27.4\nreplace example.com/other => ../other\n",
+		"go 1.27.4\nrequire example.com/r/libs/a v1.1.0\nrequire example.com/r/services/c v1.5.0\n",
+		"go 1.27.4\nrequire example.com/r/libs/b "+pseudo+"\n",
+	)
+	releasing := map[string]string{"libs/a": "v1.2.0", "libs/b": "v1.0.0", "services/c": "v1.0.0"}
+	tags := map[string][]string{"libs/a": {"v1.1.0"}, "libs/b": {"v0.9.0"}}
+
+	got := CheckUnpinned(ws, releasing, tags, map[string]bool{"example.com/r/libs/a": true})
+	want := []Violation{
+		{LocalPath, "libs/a", "replace example.com/other => ../other"},
+		{ReplaceDirective, "libs/a", "replace example.com/other => ../other"},
+		{UnreleasedDependency, "libs/b", "require example.com/r/services/c v1.5.0"},
+		{PseudoVersion, "services/c", "require example.com/r/libs/b " + pseudo},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("CheckUnpinned() =\n%#v\nwant\n%#v", got, want)
+	}
+
+	got = CheckUnpinned(ws, releasing, tags, map[string]bool{"example.com/r/libs/b": true})
+	if len(got) != 5 || got[2].ID != StaleDependency {
+		t.Errorf("CheckUnpinned() = %#v, want the stale-dependency of a kept", got)
+	}
+}
+
+func TestUnpinnedNamesTheModulesThatAreNotFetchable(t *testing.T) {
+	ws := load(t, go1, go1, go1)
+	ws.Modules[1].Config.Fetchable = true
+	got := Unpinned(ws)
+	if len(got) != 2 || got[ws.Modules[1].Path] || !got[ws.Modules[0].Path] {
+		t.Errorf("Unpinned() = %v", got)
+	}
+}

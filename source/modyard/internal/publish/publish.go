@@ -326,7 +326,7 @@ func guardrails(f planfile.File, ws *workspace.Workspace, tags map[string][]git.
 			versions[m.Dir] = append(versions[m.Dir], strings.TrimPrefix(t.Name, m.Config.TagPrefix))
 		}
 	}
-	violations := guard.Check(*ws, releasing, versions)
+	violations := guard.CheckUnpinned(*ws, releasing, versions, guard.Unpinned(*ws))
 	if len(violations) == 0 {
 		return nil
 	}
