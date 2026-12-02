@@ -54,10 +54,10 @@ func Migrate(fsys fs.FS, ws *workspace.Workspace, module string, toMajor int) ([
 	if toMajor == m.Major() {
 		return nil, fmt.Errorf("module %s is already at major version %d", m.Path, toMajor)
 	}
-	newPath, err := pathAtMajor(m.Path, toMajor)
-	if err != nil {
+	if err := checkMajorSuffix(m.Path); err != nil {
 		return nil, err
 	}
+	newPath := pathAtMajor(m.Path, toMajor)
 
 	r := newImportRewriter(ws, m, newPath)
 	var changes []Change
@@ -100,18 +100,24 @@ func Migrate(fsys fs.FS, ws *workspace.Workspace, module string, toMajor int) ([
 	return changes, nil
 }
 
-// pathAtMajor returns modPath with its major version suffix set to major: /vN,
-// or .vN for a gopkg.in path.
-func pathAtMajor(modPath string, major int) (string, error) {
-	prefix, pathMajor, ok := module.SplitPathVersion(modPath)
-	if !ok {
-		return "", fmt.Errorf("module path %q has no valid major version suffix", modPath)
+// checkMajorSuffix reports an error when modPath has no valid major version
+// suffix.
+func checkMajorSuffix(modPath string) error {
+	if _, _, ok := module.SplitPathVersion(modPath); !ok {
+		return fmt.Errorf("module path %q has no valid major version suffix", modPath)
 	}
+	return nil
+}
+
+// pathAtMajor returns modPath with its major version suffix set to major: /vN,
+// or .vN for a gopkg.in path. modPath must pass checkMajorSuffix.
+func pathAtMajor(modPath string, major int) string {
+	prefix, pathMajor, _ := module.SplitPathVersion(modPath)
 	sep := "/"
 	if strings.HasPrefix(pathMajor, ".") {
 		sep = "."
 	}
-	return fmt.Sprintf("%s%sv%d", prefix, sep, major), nil
+	return fmt.Sprintf("%s%sv%d", prefix, sep, major)
 }
 
 // rewriteGoMod reads the go.mod of m, applies edit to it and returns the

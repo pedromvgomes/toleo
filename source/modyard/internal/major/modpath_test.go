@@ -229,3 +229,22 @@ func TestApplyStopsAtWriteError(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestPathAtMajor(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"example.com/a", "example.com/a/v3"},
+		{"example.com/a/v2", "example.com/a/v3"},
+		{"gopkg.in/a.v1", "gopkg.in/a.v3"},
+	}
+	for _, tt := range tests {
+		if err := checkMajorSuffix(tt.in); err != nil {
+			t.Errorf("checkMajorSuffix(%q) = %v", tt.in, err)
+		}
+		if got := pathAtMajor(tt.in, 3); got != tt.want {
+			t.Errorf("pathAtMajor(%q, 3) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+	if err := checkMajorSuffix("gopkg.in/a"); err == nil {
+		t.Error("checkMajorSuffix(gopkg.in/a) = nil, want an error")
+	}
+}

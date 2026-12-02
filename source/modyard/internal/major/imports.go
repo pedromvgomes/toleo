@@ -38,18 +38,18 @@ func within(p, prefix string) bool {
 	return p == prefix || strings.HasPrefix(p, prefix+"/")
 }
 
-// rewrite returns the new import path for p, and false when p is not a
-// package of the migrating module.
-func (r importRewriter) rewrite(p string) (string, bool) {
+// rewrite returns the new import path for p, and the empty string when p is
+// not a package of the migrating module.
+func (r importRewriter) rewrite(p string) string {
 	if !within(p, r.oldPath) {
-		return "", false
+		return ""
 	}
 	for _, k := range r.keep {
 		if within(p, k) {
-			return "", false
+			return ""
 		}
 	}
-	return r.newPath + p[len(r.oldPath):], true
+	return r.newPath + p[len(r.oldPath):]
 }
 
 // rewriteImports returns a change for every Go file of module m whose imports
@@ -71,8 +71,8 @@ func rewriteImports(fsys fs.FS, m *workspace.Module, r importRewriter) ([]Change
 		if !strings.HasSuffix(file, ".go") {
 			return nil
 		}
-		c, changed, err := rewriteFile(fsys, file, r)
-		if err != nil || !changed {
+		c, err := rewriteFile(fsys, file, r)
+		if err != nil || c.File == "" {
 			return err
 		}
 		changes = append(changes, c)
@@ -99,24 +99,25 @@ func skipDir(fsys fs.FS, dir, name string) bool {
 
 // rewriteFile rewrites the import paths of one Go file. Only the import path
 // literals change; every other byte, comments and layout included, is kept.
-// A literal keeps its quoting: a raw string stays raw.
-func rewriteFile(fsys fs.FS, file string, r importRewriter) (Change, bool, error) {
+// A literal keeps its quoting: a raw string stays raw. The zero Change means
+// the file has no import to rewrite.
+func rewriteFile(fsys fs.FS, file string, r importRewriter) (Change, error) {
 	before, err := fs.ReadFile(fsys, file)
 	if err != nil {
-		return Change{}, false, err
+		return Change{}, err
 	}
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, file, before, parser.ImportsOnly|parser.ParseComments)
 	if err != nil {
-		return Change{}, false, err
+		return Change{}, err
 	}
 	var after bytes.Buffer
 	last := 0
 	for _, spec := range f.Imports {
 		// A parsed import path is always a valid string literal.
 		p, _ := strconv.Unquote(spec.Path.Value)
-		np, ok := r.rewrite(p)
-		if !ok {
+		np := r.rewrite(p)
+		if np == "" {
 			continue
 		}
 		lit := strconv.Quote(np)
@@ -129,8 +130,8 @@ func rewriteFile(fsys fs.FS, file string, r importRewriter) (Change, bool, error
 		last = start + len(spec.Path.Value)
 	}
 	if last == 0 {
-		return Change{}, false, nil
+		return Change{}, nil
 	}
 	after.Write(before[last:])
-	return Change{File: file, Before: before, After: after.Bytes()}, true, nil
+	return Change{File: file, Before: before, After: after.Bytes()}, nil
 }

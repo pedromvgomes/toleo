@@ -239,3 +239,31 @@ func TestMigratedWorkspaceBuilds(t *testing.T) {
 	}
 	build()
 }
+
+func TestImportRewriterRewrite(t *testing.T) {
+	r := importRewriter{oldPath: "example.com/a", newPath: "example.com/a/v2", keep: []string{"example.com/a/n"}}
+	tests := []struct{ in, want string }{
+		{"example.com/a", "example.com/a/v2"},
+		{"example.com/a/x", "example.com/a/v2/x"},
+		{"example.com/ab", ""},
+		{"example.com/a/n/deep", ""},
+		{"fmt", ""},
+	}
+	for _, tt := range tests {
+		if got := r.rewrite(tt.in); got != tt.want {
+			t.Errorf("rewrite(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestRewriteFileLeavesUnrelatedFilesZero(t *testing.T) {
+	fsys := fstest.MapFS{"f.go": {Data: []byte("package f\n\nimport \"fmt\"\n")}}
+	r := importRewriter{oldPath: "example.com/a", newPath: "example.com/a/v2"}
+	c, err := rewriteFile(fsys, "f.go", r)
+	if err != nil || !reflect.DeepEqual(c, Change{}) {
+		t.Fatalf("rewriteFile = %+v, %v; want the zero Change", c, err)
+	}
+	if _, err := rewriteFile(fsys, "gone.go", r); err == nil {
+		t.Fatal("missing file: err = nil")
+	}
+}
