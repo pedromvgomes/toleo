@@ -1,0 +1,2 @@
+.modyard.yaml:4: modules[0].fetchable: must be true or false
+.modyard.yaml:6: modules[1].fetchable: must be true or false

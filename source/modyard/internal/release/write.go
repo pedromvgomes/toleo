@@ -217,6 +217,10 @@ func (w *Writer) compute(p Prepared) (_ []Change, err error) {
 			return nil, err
 		}
 		for _, rel := range level {
+			// A module the go command cannot fetch has no go.sum lines to compute.
+			if !ws.Module(rel.Dir).Config.Fetchable {
+				continue
+			}
 			if entries[rel.Dir], err = sc.entry(tree, commit, rel); err != nil {
 				return nil, err
 			}

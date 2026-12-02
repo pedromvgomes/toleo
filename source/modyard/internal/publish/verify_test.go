@@ -191,6 +191,37 @@ func TestVerifyMatchesTheGoSumLinesOfTheDependents(t *testing.T) {
 	}
 }
 
+func TestVerifySkipsModulesThatAreNotFetchable(t *testing.T) {
+	r := verifyRepo(goSumB)
+	targets := r.targets(t)
+	targets[0].Workspace.Module(targets[0].Path).Config.Fetchable = false
+	run := &fakeGo{respond: bothServed}
+	v, err := Verify(t.Context(), r.deps(t, run, newClock()), targets, VerifyOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Verified) != 1 || v.Verified[0].Tag != "libs/b/v0.2.0" || !v.OK {
+		t.Errorf("verified = %+v, want only libs/b/v0.2.0", v.Verified)
+	}
+	calls := run.downloads()
+	if len(calls) != 1 || len(run.calls) != 1 || calls[0].Args[3] != "example.com/b@v0.2.0" {
+		t.Errorf("go runs = %+v, want one download of example.com/b", run.calls)
+	}
+}
+
+func TestVerifyOfOnlyUnfetchableModulesRunsNothing(t *testing.T) {
+	r := verifyRepo(goSumB)
+	targets := r.targets(t)
+	for _, tg := range targets {
+		tg.Workspace.Module(tg.Path).Config.Fetchable = false
+	}
+	run := &fakeGo{respond: bothServed}
+	v, err := Verify(t.Context(), r.deps(t, run, newClock()), targets, VerifyOptions{Build: true})
+	if err != nil || !v.OK || len(v.Verified) != 0 || len(run.calls) != 0 {
+		t.Errorf("verification = %+v, %v, go runs = %+v; want nothing verified and nothing run", v, err, run.calls)
+	}
+}
+
 func TestVerifyReportsATamperedGoSumLineWithBothHashes(t *testing.T) {
 	r := verifyRepo(strings.Replace(goSumB, "example.com/a v0.2.0/go.mod "+modSumA, "example.com/a v0.2.0/go.mod h1:tampered=", 1))
 	run := &fakeGo{respond: bothServed}

@@ -360,6 +360,23 @@ func TestReleaseWithoutPlanSetsOnlyGOWORK(t *testing.T) {
 	}
 }
 
+func TestReleaseSeedsNoProxyEntryForAModuleThatIsNotFetchable(t *testing.T) {
+	r := releaseRepo(t, true)
+	r.Write(config.FileName, "version: 1\nmodules:\n  - path: libs/a\n    fetchable: false\n  - path: libs/b\n")
+	runnerTemp := t.TempDir()
+	got := executeRelease(t, r.Path(), map[string]string{RunnerTempVar: runnerTemp}, testDeps(t, r.Runner()), "--json")
+	if got.code != 0 {
+		t.Fatalf("exit %d: %s", got.code, got.stderr)
+	}
+	want := ReleaseResult{Mode: ModeRelease, Env: map[string]string{"GOWORK": "off"}, Proxy: []ProxyVersion{}}
+	if data := releaseData(t, got.stdout); !reflect.DeepEqual(data, want) {
+		t.Errorf("data = %+v, want %+v", data, want)
+	}
+	if _, err := os.Stat(filepath.Join(runnerTemp, "modyard-proxy")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("proxy directory exists: %v", err)
+	}
+}
+
 func TestReleaseWithEmptyPlanSetsOnlyGOWORK(t *testing.T) {
 	r := releaseRepo(t, false)
 	r.Write(planfile.FileName, "version: 1\nreleases: []\n")

@@ -262,6 +262,27 @@ func TestWriteProducesTheReleaseCommitsTreesAndGoSums(t *testing.T) {
 	}
 }
 
+func TestWriteComputesNoGoSumLinesForAModuleThatIsNotFetchable(t *testing.T) {
+	r := releaseRepo(t)
+	r.Write(".modyard.yaml", strings.Replace(writeConfig, "    tag_prefix: libs/a/\n", "    tag_prefix: libs/a/\n    fetchable: false\n", 1))
+	r.Commit("chore: a is not fetchable", ".")
+	if err := newTestWriter(r, nil, nil, output.Real{}).Write(preparedAt(t, r, releases())); err != nil {
+		t.Fatal(err)
+	}
+	r.Commit("chore: release", ".")
+
+	if got := readFile(t, r, "libs/b/go.sum"); got != sumA1 {
+		t.Errorf("libs/b/go.sum =\n%s\nwant it untouched:\n%s", got, sumA1)
+	}
+	got := readFile(t, r, "libs/c/go.sum")
+	if strings.Contains(got, "example.com/a v0.2.0") {
+		t.Errorf("libs/c/go.sum holds lines of the module that is not fetchable:\n%s", got)
+	}
+	if lineB := goSumLines(t, r, "libs/b", "example.com/b", "v0.2.0"); !strings.Contains(got, lineB) {
+		t.Errorf("libs/c/go.sum =\n%s\nwant the lines of b:\n%s", got, lineB)
+	}
+}
+
 func TestWriteHashesEveryModuleOfALevelAndEachPlannedVersionOnce(t *testing.T) {
 	r := releaseRepo(t)
 	r.Write(".modyard.yaml", writeConfig+"  - path: libs/d\n    tag_prefix: libs/d/\n")

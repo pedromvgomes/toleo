@@ -202,6 +202,12 @@ func prepareRelease(inv *spec.Invocation, d releaseDeps, eff output.Effects) (Re
 		}
 	}
 
+	// The go command cannot fetch a module that is not fetchable, so no version of
+	// it is served.
+	plan.Releases = slices.DeleteFunc(plan.Releases, func(rel planfile.Release) bool {
+		return !ws.Module(rel.Path).Config.Fetchable
+	})
+
 	res.vars = []envVar{{"GOWORK", "off"}}
 	if len(plan.Releases) > 0 {
 		if err := res.seed(root, inv, d, eff, plan, getenv); err != nil {
