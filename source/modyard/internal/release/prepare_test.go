@@ -2,7 +2,10 @@ package release
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -10,6 +13,7 @@ import (
 
 	"github.com/vipengele/modyard/internal/config"
 	"github.com/vipengele/modyard/internal/git/gittest"
+	"github.com/vipengele/modyard/internal/output"
 	"github.com/vipengele/modyard/internal/plan"
 	"github.com/vipengele/modyard/internal/planfile"
 	"github.com/vipengele/modyard/internal/prompt"
@@ -86,6 +90,7 @@ type fake struct {
 	selectFn  func(options []string) ([]string, error)
 	versionFn func(module, current, suggested string) (string, error)
 	notesFn   func(module, version, generated string) (string, error)
+	confirmFn func(question string) (bool, error)
 
 	asked    []string
 	versions [][]string
@@ -113,8 +118,11 @@ func (f *fake) EditNotes(module, version, generated string) (string, error) {
 	return generated, nil
 }
 
-func (f *fake) Confirm(string) (bool, error) {
-	f.asked = append(f.asked, "confirm")
+func (f *fake) Confirm(question string) (bool, error) {
+	f.asked = append(f.asked, "confirm "+question)
+	if f.confirmFn != nil {
+		return f.confirmFn(question)
+	}
 	return true, nil
 }
 
@@ -399,23 +407,48 @@ func TestUntaggedModuleTakesAScriptedBumpKeyword(t *testing.T) {
 	}
 }
 
-func TestUntaggedModuleRefusesAFirstReleaseThatChangesTheModulePath(t *testing.T) {
+func TestScriptedMigrationWithoutMigrateOrYesAbortsNamingTheFlag(t *testing.T) {
 	g := gittest.NewFake()
 	g.AddCommit("feat: start", "", "libs/a/go.mod", "libs/b/go.mod", "libs/c/go.mod", "libs/d/go.mod")
-	a := prompt.ScriptedAnswers{Yes: true, Bump: map[string]string{"libs/a": "v2.0.0"}}
+	a := prompt.ScriptedAnswers{Skip: []string{"libs/d"}, Bump: map[string]string{"libs/a": "v2.0.0"}}
 	w := &writes{}
 
 	res, err := Prepare(deps(workspaceFiles(), g, scripted(a), w), Options{})
 	var e *Error
-	if !errors.As(err, &e) || e.Step != StepVersion {
-		t.Fatalf("error %v, want an *Error at %q", err, StepVersion)
+	if !errors.As(err, &e) || e.Step != StepPrompt {
+		t.Fatalf("error %v, want an *Error at %q", err, StepPrompt)
 	}
-	want := "version of libs/a: v2.0.0 enters a new major version from v0.0.0 (untagged), which changes the module path example.com/a"
-	if !strings.Contains(err.Error(), want) {
-		t.Errorf("error %q, want it to contain %q", err, want)
+	want := `no answer for "migrate libs/a to /v2 and update 3 dependents?": pass --migrate libs/a or --yes`
+	if err.Error() != want {
+		t.Errorf("error %q, want %q", err, want)
 	}
 	if !reflect.DeepEqual(res, Result{}) || w.calls != nil {
 		t.Errorf("result %+v, writes %v alongside the error", res, w.calls)
+	}
+}
+
+func TestScriptedMigrateAcceptsTheMigrationOfAnUntaggedModule(t *testing.T) {
+	g := gittest.NewFake()
+	g.AddCommit("feat: start", "", "libs/a/go.mod", "libs/b/go.mod", "libs/c/go.mod", "libs/d/go.mod")
+	a := prompt.ScriptedAnswers{Skip: []string{"libs/d"}, Migrate: []string{"libs/a"},
+		Bump:  map[string]string{"libs/a": "v2.0.0", "libs/b": "minor", "libs/c": "minor", "libs/d": "patch"},
+		Notes: map[string]string{"libs/a": "a.md", "libs/b": "b.md", "libs/c": "c.md", "libs/d": "d.md"}}
+
+	res, err := Prepare(deps(workspaceFiles(), g, scripted(a), &writes{}), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// d is deselected, yet requires a and so releases with it.
+	if got := dirs(res.Releases); !reflect.DeepEqual(got, []string{
+		"libs/a@v2.0.0/changed", "libs/b@v0.1.0/changed", "libs/d@v0.0.1/changed", "libs/c@v0.1.0/changed",
+	}) {
+		t.Errorf("releases %q", got)
+	}
+	if res.Skipped != nil {
+		t.Errorf("skipped %v", res.Skipped)
+	}
+	if a := res.Releases[0]; a.Module != "example.com/a/v2" || a.MigratedFrom != "example.com/a" {
+		t.Errorf("libs/a module %q migrated from %q", a.Module, a.MigratedFrom)
 	}
 }
 
@@ -541,9 +574,41 @@ func TestPrepareFailsAtTheStepThatFails(t *testing.T) {
 			step:   StepVersion, msg: `version of libs/a: invalid proposed version "1.0"`,
 		},
 		{
-			name:   "confirmed version changes the module path",
+			name: "migration declined",
+			prompt: &fake{
+				versionFn: func(string, string, string) (string, error) { return "v2.0.0", nil },
+				confirmFn: func(string) (bool, error) { return false, nil },
+			},
+			step: StepMigrate,
+			msg:  "version of libs/a: v2.0.0 enters major version 2, which changes the module path example.com/a, and the migration was declined",
+		},
+		{
+			name: "migration unanswered",
+			prompt: &fake{
+				versionFn: func(string, string, string) (string, error) { return "v2.0.0", nil },
+				confirmFn: func(string) (bool, error) { return false, boom },
+			},
+			step: StepPrompt, msg: "boom",
+		},
+		{
+			name:   "migration cannot rewrite a Go file",
+			fsys:   edit(func(f fstest.MapFS) { f["libs/b/b.go"] = &fstest.MapFile{Data: []byte("not go")} }),
 			prompt: &fake{versionFn: func(string, string, string) (string, error) { return "v2.0.0", nil }},
-			step:   StepVersion, msg: "version of libs/a: v2.0.0 enters a new major version from v0.1.0, which changes the module path example.com/a",
+			step:   StepMigrate, msg: "migrate libs/a to major version 2: module example.com/b: libs/b/b.go",
+		},
+		{
+			name: "migrated path taken by another module",
+			fsys: edit(func(f fstest.MapFS) {
+				f[".modyard.yaml"] = &fstest.MapFile{Data: []byte(modyardYAML + "  - path: libs/a2\n    tag_prefix: libs/a2/\n")}
+				f["libs/a2/go.mod"] = &fstest.MapFile{Data: []byte("module example.com/a/v2\n\ngo 1.22\n")}
+			}),
+			git: func() *gittest.Fake {
+				g := withFeat()
+				g.AddCommit("chore: add a2", "", "libs/a2/go.mod")
+				return g
+			},
+			prompt: &fake{versionFn: func(string, string, string) (string, error) { return "v2.0.0", nil }},
+			step:   StepMigrate, msg: "modules libs/a and libs/a2 both declare the module path example.com/a/v2",
 		},
 		{
 			name:   "notes unanswered",
@@ -610,11 +675,14 @@ func TestDecideReportsNoReleaseAlongsideAnError(t *testing.T) {
 	}{
 		{"version unanswered", &fake{versionFn: func(string, string, string) (string, error) { return "", boom }}, StepPrompt},
 		{"version not greater", &fake{versionFn: func(string, string, string) (string, error) { return "v0.0.9", nil }}, StepVersion},
-		{"version changes the module path", &fake{versionFn: func(string, string, string) (string, error) { return "v2.0.0", nil }}, StepVersion},
+		{"migration declined", &fake{
+			versionFn: func(string, string, string) (string, error) { return "v2.0.0", nil },
+			confirmFn: func(string) (bool, error) { return false, nil },
+		}, StepMigrate},
 		{"notes unanswered", &fake{notesFn: func(string, string, string) (string, error) { return "", boom }}, StepPrompt},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := decider{deps: Deps{Prompter: tc.p}, ws: ws, releasing: map[string]string{}, date: "2026-12-01"}
+			d := newDecider(Deps{FS: fsys, Prompter: tc.p, Now: func() time.Time { return now }}, cfg, ws)
 			rel, ok, err := d.decide(plan.Module{Dir: "libs/a", Current: "v0.1.0", Next: "v0.2.0", Changed: true})
 			var e *Error
 			if !errors.As(err, &e) || e.Step != tc.step {
@@ -633,5 +701,202 @@ func TestDirtyTreeErrorMatchesErrDirty(t *testing.T) {
 	_, err := Prepare(deps(workspaceFiles(), g, &fake{}, &writes{}), Options{})
 	if !errors.Is(err, ErrDirty) {
 		t.Errorf("error %v is not ErrDirty", err)
+	}
+}
+
+// migratingFiles is the workspace with Go files that import a, and b, through their packages.
+func migratingFiles() fstest.MapFS {
+	fsys := workspaceFiles()
+	fsys["libs/a/a.go"] = &fstest.MapFile{Data: []byte("package a\n\nconst X = 1\n")}
+	fsys["libs/b/b.go"] = &fstest.MapFile{Data: []byte("package b\n\nimport \"example.com/a\"\n\nconst Y = a.X\n")}
+	fsys["libs/c/c.go"] = &fstest.MapFile{Data: []byte("package c\n\nimport (\n\t\"example.com/a\"\n\t\"example.com/b\"\n)\n\nconst Z = a.X + b.Y\n")}
+	return fsys
+}
+
+func TestMajorMigrationMovesTheModuleAndReleasesEveryDependent(t *testing.T) {
+	g := tagged()
+	g.AddCommit("feat!: drop the old api", "", "libs/a/a.go")
+	w := &writes{}
+	// Only a is selected; b also enters v2, so c is rewritten by both migrations.
+	p := &fake{
+		selectFn: func([]string) ([]string, error) { return []string{"libs/a"}, nil },
+		versionFn: func(module, _, suggested string) (string, error) {
+			if module == "libs/a" || module == "libs/b" {
+				return "v2.0.0", nil
+			}
+			return suggested, nil
+		},
+	}
+
+	res, err := Prepare(deps(migratingFiles(), g, p, w), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := dirs(res.Releases); !reflect.DeepEqual(got, []string{
+		"libs/a@v2.0.0/changed", "libs/b@v2.0.0/cascade", "libs/d@v0.1.1/cascade", "libs/c@v0.1.1/cascade",
+	}) {
+		t.Errorf("releases %q", got)
+	}
+	var modules []string
+	for _, r := range res.Releases {
+		modules = append(modules, r.Module+" from "+r.MigratedFrom)
+	}
+	if want := []string{"example.com/a/v2 from example.com/a", "example.com/b/v2 from example.com/b",
+		"example.com/d from ", "example.com/c from "}; !reflect.DeepEqual(modules, want) {
+		t.Errorf("modules %q, want %q", modules, want)
+	}
+	if f := res.File(); f.Releases[0].Module != "example.com/a/v2" {
+		t.Errorf("plan file releases %+v", f.Releases)
+	}
+
+	for _, q := range []string{"confirm migrate libs/a to /v2 and update 3 dependents?", "confirm migrate libs/b to /v2 and update 1 dependents?"} {
+		if !slices.Contains(p.asked, q) {
+			t.Errorf("asked %q, want %q among them", p.asked, q)
+		}
+	}
+	wantReasons := map[string][]string{
+		"libs/d": {"requires example.com/a/v2, migrated from example.com/a to release as v2.0.0"},
+		"libs/c": {"bump_on libs/a, releasing as v2.0.0", "bump_on libs/b, releasing as v2.0.0",
+			"requires example.com/a/v2, migrated from example.com/a to release as v2.0.0",
+			"requires example.com/b/v2, migrated from example.com/b to release as v2.0.0"},
+	}
+	for dir, want := range wantReasons {
+		if got := p.reasons[dir]; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s reasons %q, want %q", dir, got, want)
+		}
+	}
+	if got := res.Releases[3].Notes; !strings.Contains(got, "- Require example.com/a/v2 v2.0.0\n- Require example.com/b/v2 v2.0.0\n") {
+		t.Errorf("libs/c notes %q", got)
+	}
+
+	if len(w.calls) != 1 {
+		t.Fatalf("write called %d times", len(w.calls))
+	}
+	got := w.calls[0]
+	if a, b := got.Workspace.Module("libs/a"), got.Workspace.Module("libs/b"); a.Path != "example.com/a/v2" || b.Path != "example.com/b/v2" {
+		t.Errorf("workspace paths %s, %s", a.Path, b.Path)
+	}
+	files := map[string]string{}
+	var order []string
+	for _, c := range got.Migrations {
+		order = append(order, c.File)
+		files[c.File] = string(c.After)
+		if want := string(migratingFiles()[c.File].Data); string(c.Before) != want {
+			t.Errorf("%s before %q, want the working tree's %q", c.File, c.Before, want)
+		}
+	}
+	if want := []string{"libs/a/go.mod", "libs/b/go.mod", "libs/b/b.go", "libs/c/go.mod", "libs/c/c.go", "libs/d/go.mod"}; !reflect.DeepEqual(order, want) {
+		t.Errorf("migrated files %q, want %q", order, want)
+	}
+	for file, want := range map[string]string{
+		"libs/a/go.mod": "module example.com/a/v2\n\ngo 1.22\n",
+		"libs/b/go.mod": "module example.com/b/v2\n\ngo 1.22\n\nrequire example.com/a/v2 v2.0.0\n",
+		"libs/b/b.go":   "package b\n\nimport \"example.com/a/v2\"\n\nconst Y = a.X\n",
+		"libs/c/go.mod": "module example.com/c\n\ngo 1.22\n\nrequire (\n\texample.com/a/v2 v2.0.0\n\texample.com/b/v2 v2.0.0\n)\n",
+		"libs/c/c.go":   "package c\n\nimport (\n\t\"example.com/a/v2\"\n\t\"example.com/b/v2\"\n)\n\nconst Z = a.X + b.Y\n",
+		"libs/d/go.mod": "module example.com/d\n\ngo 1.22\n\nrequire example.com/a/v2 v2.0.0\n",
+	} {
+		if files[file] != want {
+			t.Errorf("%s =\n%s\nwant\n%s", file, files[file], want)
+		}
+	}
+}
+
+func TestModuleWhosePathAlreadyCarriesTheNewMajorDoesNotMigrate(t *testing.T) {
+	fsys := workspaceFiles()
+	fsys["libs/d/go.mod"] = &fstest.MapFile{Data: []byte("module example.com/d/v2\n\ngo 1.22\n")}
+	g := tagged()
+	g.AddCommit("fix: repair d", "", "libs/d/d.go")
+	p := &fake{versionFn: func(string, string, string) (string, error) { return "v2.0.0", nil }}
+	w := &writes{}
+
+	res, err := Prepare(deps(fsys, g, p, w), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := dirs(res.Releases); !reflect.DeepEqual(got, []string{"libs/d@v2.0.0/changed"}) || res.Releases[0].MigratedFrom != "" {
+		t.Errorf("releases %q, %+v", got, res.Releases)
+	}
+	if slices.ContainsFunc(p.asked, func(q string) bool { return strings.HasPrefix(q, "confirm") }) || w.calls[0].Migrations != nil {
+		t.Errorf("asked %q, migrations %v", p.asked, w.calls[0].Migrations)
+	}
+}
+
+// migrationRepo returns a repository whose a is tagged v1.2.0, requires c and is imported by
+// b, and whose a has a breaking change and c a fix since.
+func migrationRepo(t *testing.T) *gittest.Repo {
+	t.Helper()
+	r := gittest.NewRepo(t)
+	r.Write(".modyard.yaml", "version: 1\nmodules:\n  - path: libs/a\n    tag_prefix: libs/a/\n  - path: libs/b\n    tag_prefix: libs/b/\n"+
+		"  - path: libs/c\n    tag_prefix: libs/c/\n")
+	r.Write("libs/a/go.mod", "module example.com/a\n\ngo 1.22\n\nrequire example.com/c v0.1.0\n")
+	r.Write("libs/c/go.mod", "module example.com/c\n\ngo 1.22\n")
+	r.Write("libs/c/c.go", "package c\n")
+	r.Write("libs/a/a.go", "package a\n\nconst X = 1\n")
+	r.Write("libs/b/go.mod", "module example.com/b\n\ngo 1.22\n\nrequire example.com/a v1.2.0\n")
+	r.Write("libs/b/go.sum", "example.com/a v1.2.0 h1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=\n"+
+		"example.com/a v1.2.0/go.mod h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n")
+	r.Write("libs/b/b.go", "package b\n\nimport \"example.com/a\"\n\nconst Y = a.X\n")
+	r.Commit("chore: start", ".")
+	r.Tag("libs/a/v1.2.0")
+	r.Tag("libs/b/v1.0.0")
+	r.Tag("libs/c/v0.1.0")
+	r.Write("libs/a/a.go", "package a\n\nconst X = 2\n")
+	r.Commit("feat!: change x", "libs/a")
+	r.Write("libs/c/c.go", "package c\n\nconst Z = 1\n")
+	r.Commit("fix: add z", "libs/c")
+	return r
+}
+
+func TestMajorMigrationWritesTheMigratedModuleAndItsDependents(t *testing.T) {
+	r := migrationRepo(t)
+	w := NewWriter(r.Path(), r.Runner(), output.Real{})
+	d := Deps{FS: os.DirFS(r.Path()), Git: r.Git(), Prompter: scripted(prompt.ScriptedAnswers{Yes: true}),
+		Now: func() time.Time { return now }, Write: w.Write}
+
+	res, err := Prepare(d, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := dirs(res.Releases); !reflect.DeepEqual(got, []string{"libs/c@v0.1.1/changed", "libs/a@v2.0.0/changed", "libs/b@v1.0.1/cascade"}) {
+		t.Errorf("releases %q", got)
+	}
+	read := func(name string) string {
+		data, err := os.ReadFile(filepath.Join(r.Path(), name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	for name, want := range map[string]string{
+		"libs/a/go.mod": "module example.com/a/v2\n\ngo 1.22\n\nrequire example.com/c v0.1.1\n",
+		"libs/b/go.mod": "module example.com/b\n\ngo 1.22\n\nrequire example.com/a/v2 v2.0.0\n",
+		"libs/b/b.go":   "package b\n\nimport \"example.com/a/v2\"\n\nconst Y = a.X\n",
+	} {
+		if got := read(name); got != want {
+			t.Errorf("%s =\n%s\nwant\n%s", name, got, want)
+		}
+	}
+	if sum := read("libs/b/go.sum"); !strings.Contains(sum, "example.com/a/v2 v2.0.0 h1:") || !strings.Contains(sum, "example.com/a/v2 v2.0.0/go.mod h1:") {
+		t.Errorf("libs/b/go.sum lacks the lines of example.com/a/v2 v2.0.0:\n%s", sum)
+	}
+	plan, err := planfile.Read(os.DirFS(r.Path()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := plan.Releases[1]; a.Module != "example.com/a/v2" || a.Version != "v2.0.0" || a.Tree == "" {
+		t.Errorf("plan release of libs/a %+v", a)
+	}
+	var written []string
+	for _, c := range w.Changes() {
+		written = append(written, c.File)
+	}
+	// a's go.mod is migrated and then pinned to c's release: one change.
+	if want := []string{"libs/c/CHANGELOG.md", "libs/a/CHANGELOG.md", "libs/b/CHANGELOG.md", "libs/a/go.mod", "libs/b/go.mod",
+		"libs/b/b.go", "libs/a/go.sum", "libs/b/go.sum", planfile.FileName}; !reflect.DeepEqual(written, want) {
+		t.Errorf("changes %q, want %q", written, want)
+	}
+	if body := PRBody(res); !strings.Contains(body, "> major migration: import path changed to `example.com/a/v2`.") {
+		t.Errorf("PR body does not mark the migration:\n%s", body)
 	}
 }

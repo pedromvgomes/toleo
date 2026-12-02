@@ -4,22 +4,32 @@
 //
 // [Prepare] computes the plan at HEAD, asks the [prompt.Prompter] to select the modules, to
 // confirm each version and to edit each module's notes, and recomputes the bump_on cascade
-// from what actually releases. It reads the repository only through [Deps], so every
+// from what actually releases. A version that enters a new major version of 2 or higher
+// migrates the module to the path of that major, with its dependents, once the prompter
+// confirms it. It reads the repository only through [Deps], so every
 // decision can be tested against a fake git and a scripted prompter.
 package release
 
 import (
+	"bytes"
 	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
+	"path"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
+
+	"golang.org/x/mod/modfile"
+	"golang.org/x/mod/semver"
 
 	"github.com/vipengele/modyard/internal/commits"
 	"github.com/vipengele/modyard/internal/config"
 	"github.com/vipengele/modyard/internal/git"
 	"github.com/vipengele/modyard/internal/history"
+	"github.com/vipengele/modyard/internal/major"
 	"github.com/vipengele/modyard/internal/notes"
 	"github.com/vipengele/modyard/internal/plan"
 	"github.com/vipengele/modyard/internal/planfile"
@@ -43,6 +53,8 @@ const (
 	StepPrompt = "prompt"
 	// StepVersion is a confirmed version that is not an acceptable successor.
 	StepVersion = "version"
+	// StepMigrate is a major-version migration that is declined or cannot be computed.
+	StepMigrate = "migrate"
 	// StepWrite is a failure of [Deps.Write].
 	StepWrite = "write"
 )
@@ -102,9 +114,15 @@ type Options struct {
 // Prepared is everything a writer needs: the decisions and the configuration and workspace
 // they were made against.
 type Prepared struct {
-	Config    config.Config
+	Config config.Config
+	// Workspace is the workspace as the migrations leave it: a migrated module carries its
+	// new path, and its dependents require that path.
 	Workspace *workspace.Workspace
 	Result    Result
+	// Migrations are the file changes of every major-version migration, one per file, in the
+	// order the files were first changed. Before is the file's working-tree content and After
+	// its content once every migration is applied.
+	Migrations []major.Change
 }
 
 // Result is the decisions of one [Prepare].
@@ -122,8 +140,12 @@ type Result struct {
 type Release struct {
 	// Dir is the module's directory, relative to the repository root.
 	Dir string
-	// Module is the module path its go.mod declares.
+	// Module is the module path its go.mod declares in the release: the new path of a
+	// module that migrates.
 	Module string
+	// MigratedFrom is the module path before the release's major-version migration, and
+	// empty when the release keeps its path.
+	MigratedFrom string
 	// Previous is the module's latest released version, empty for a first release.
 	Previous string
 	// Suggested is the version modyard proposed.
@@ -168,9 +190,16 @@ func (r Result) File() planfile.File {
 // deselecting a dependency withdraws the cascade it caused; a deselected cascade module does
 // not release and is not recorded as skipped. Each releasing module's version is confirmed,
 // starting from the plan's suggestion, and must exceed its previous version without
-// entering a new major version of 2 or higher, which changes the module path. Its notes are
+// entering a new major version of 2 or higher unless the module migrates to it. Its notes are
 // then edited, starting from notes generated from its commits and the releasing workspace
 // modules it requires.
+//
+// A version whose major is 2 or higher and differs from the major of the module path is a
+// major-version migration. The prompter confirms it, through ConfirmMigration when it has
+// one, so a scripted prompter can require --migrate; a declined migration aborts the
+// release. The module's go.mod then declares the path of the new major, and every module
+// requiring it requires and imports that path. Those dependents release, at least as a patch
+// and whether or not they were selected, since their files change in the release.
 //
 // A working tree with uncommitted changes is refused with [ErrDirty]. Every error is an
 // [*Error].
@@ -208,7 +237,13 @@ func Prepare(deps Deps, opts Options) (Result, error) {
 
 	p := plan.Compute(*ws, cfg, hist)
 	res := Result{Head: p.Head}
-	candidates := candidatesOf(p)
+	modules := byLevel(p)
+	var candidates []plan.Module
+	for _, m := range modules {
+		if m.Bump != version.None {
+			candidates = append(candidates, m)
+		}
+	}
 	if len(candidates) == 0 {
 		return res, nil
 	}
@@ -222,9 +257,14 @@ func Prepare(deps Deps, opts Options) (Result, error) {
 		return Result{}, &Error{Step: StepPrompt, Err: err}
 	}
 
-	d := decider{deps: deps, ws: ws, releasing: map[string]string{}, date: deps.Now().UTC().Format(time.DateOnly)}
-	for _, c := range candidates {
-		if !slices.Contains(chosen, c.Dir) {
+	d := newDecider(deps, cfg, ws)
+	for _, c := range modules {
+		_, forced := d.forced[c.Dir]
+		switch {
+		case forced:
+		case c.Bump == version.None:
+			continue
+		case !slices.Contains(chosen, c.Dir):
 			if c.Changed {
 				res.Skipped = append(res.Skipped, planfile.Skip{Path: c.Dir, Reason: cmp.Or(opts.SkipReasons[c.Dir], DefaultSkipReason)})
 			}
@@ -243,36 +283,60 @@ func Prepare(deps Deps, opts Options) (Result, error) {
 	if len(res.Releases) == 0 || deps.Write == nil {
 		return res, nil
 	}
-	if err := deps.Write(Prepared{Config: cfg, Workspace: ws, Result: res}); err != nil {
+	if err := deps.Write(Prepared{Config: cfg, Workspace: d.ws, Result: res, Migrations: d.changes}); err != nil {
 		return Result{}, &Error{Step: StepWrite, Err: err}
 	}
 	return res, nil
 }
 
-// candidatesOf returns the modules p releases, ordered by level, then directory.
-func candidatesOf(p plan.Plan) []plan.Module {
-	var out []plan.Module
-	for _, m := range p.Modules {
-		if m.Bump != version.None {
-			out = append(out, m)
-		}
-	}
+// byLevel returns the modules of p ordered by level, then directory.
+func byLevel(p plan.Plan) []plan.Module {
+	out := slices.Clone(p.Modules)
 	slices.SortStableFunc(out, func(a, b plan.Module) int { return cmp.Compare(a.Level, b.Level) })
 	return out
 }
 
+// migrationConfirmer is a [prompt.Prompter] that confirms a major-version migration knowing
+// which module migrates, as [prompt.Scripted] does to answer from --migrate.
+type migrationConfirmer interface {
+	ConfirmMigration(module, question string) (bool, error)
+}
+
 // decider confirms the releases of one Prepare. Modules are decided in level order, so
-// every workspace dependency of a module is decided before it.
+// every workspace dependency of a module is decided before it, and a migration has
+// rewritten a dependent's files before the dependent is decided.
 type decider struct {
 	deps Deps
-	ws   *workspace.Workspace
+	cfg  config.Config
+	// ws is the workspace as the migrations decided so far leave it, read from fsys.
+	ws *workspace.Workspace
+	// fsys is the working tree with the migrations decided so far applied.
+	fsys overlay
 	// releasing maps the directory of each module decided to release to its version.
 	releasing map[string]string
-	date      string
+	// forced maps the directory of each dependent of a migrated module to why it releases.
+	forced map[string][]string
+	// changes are the migrations' file changes, one per file; at indexes them by file.
+	changes []major.Change
+	at      map[string]int
+	date    string
+}
+
+func newDecider(deps Deps, cfg config.Config, ws *workspace.Workspace) *decider {
+	return &decider{
+		deps:      deps,
+		cfg:       cfg,
+		ws:        ws,
+		fsys:      overlay{FS: deps.FS, files: map[string][]byte{}},
+		releasing: map[string]string{},
+		forced:    map[string][]string{},
+		at:        map[string]int{},
+		date:      deps.Now().UTC().Format(time.DateOnly),
+	}
 }
 
 // decide confirms the version and notes of the selected module pm, and reports false when
-// it has no reason to release.
+// it has no reason to release. A dependent of a migrated module always has one.
 func (d *decider) decide(pm plan.Module) (Release, bool, error) {
 	m := d.ws.Module(pm.Dir)
 	var cascadeFrom []string
@@ -281,17 +345,26 @@ func (d *decider) decide(pm plan.Module) (Release, bool, error) {
 			cascadeFrom = append(cascadeFrom, fmt.Sprintf("bump_on %s, releasing as %s", dep.Dir, v))
 		}
 	}
-	rel := Release{Dir: pm.Dir, Module: m.Path, Previous: pm.Current, Suggested: pm.Next, Level: pm.Level}
+	forced, isForced := d.forced[pm.Dir]
+	current := cmp.Or(pm.Current, untaggedBase)
+	suggested := pm.Next
+	if suggested == "" {
+		// A module released only because it requires a migrated module has no suggestion of
+		// its own. Its current version is a release tag or untaggedBase, both valid, so the
+		// patch bump cannot fail.
+		suggested, _ = version.Next(current, version.Patch)
+	}
+	rel := Release{Dir: pm.Dir, Module: m.Path, Previous: pm.Current, Suggested: suggested, Level: pm.Level}
 	switch {
 	case pm.Changed:
 		rel.Reason = planfile.ReasonChanged
-	case len(cascadeFrom) > 0:
+	case len(cascadeFrom) > 0 || isForced:
 		rel.Reason = planfile.ReasonCascade
 	default:
 		return Release{}, false, nil
 	}
 
-	reasons := make([]string, 0, len(pm.Commits)+len(cascadeFrom))
+	reasons := make([]string, 0, len(pm.Commits)+len(cascadeFrom)+len(forced))
 	msgs := make([]commits.Message, len(pm.Commits))
 	shas := make([]string, len(pm.Commits))
 	for i, c := range pm.Commits {
@@ -300,25 +373,25 @@ func (d *decider) decide(pm plan.Module) (Release, bool, error) {
 		shas[i] = c.SHA
 	}
 	reasons = append(reasons, cascadeFrom...)
+	reasons = append(reasons, forced...)
 
-	current := cmp.Or(pm.Current, untaggedBase)
-	v, err := d.deps.Prompter.ConfirmVersion(pm.Dir, current, pm.Next, reasons)
+	v, err := d.deps.Prompter.ConfirmVersion(pm.Dir, current, suggested, reasons)
 	if err != nil {
 		return Release{}, false, &Error{Step: StepPrompt, Err: err}
 	}
 	if err := version.Validate(current, v); err != nil {
 		return Release{}, false, &Error{Step: StepVersion, Err: fmt.Errorf("version of %s: %w", pm.Dir, err)}
 	}
-	// An untagged module's path carries no /vN suffix either, so its first release is held
-	// to the same major-version rule as any other.
-	if version.NeedsMigration(current, v) {
-		from := current
-		if pm.Current == "" {
-			from += " (untagged)"
+	// A valid version's major is "v" followed by digits.
+	to, _ := strconv.Atoi(strings.TrimPrefix(semver.Major(v), "v"))
+	// An untagged module's path is held to the same rule: a first release at v2.0.0 of a
+	// path without a /v2 suffix migrates it.
+	if to >= 2 && to != m.Major() {
+		if err := d.migrate(m, v, to); err != nil {
+			return Release{}, false, err
 		}
-		return Release{}, false, &Error{Step: StepVersion, Err: fmt.Errorf(
-			"version of %s: %s enters a new major version from %s, which changes the module path %s",
-			pm.Dir, v, from, m.Path)}
+		m = d.ws.Module(pm.Dir)
+		rel.MigratedFrom, rel.Module = rel.Module, m.Path
 	}
 	rel.Version = v
 	d.releasing[pm.Dir] = v
@@ -333,4 +406,96 @@ func (d *decider) decide(pm plan.Module) (Release, bool, error) {
 		return Release{}, false, &Error{Step: StepPrompt, Err: err}
 	}
 	return rel, true, nil
+}
+
+// migrate confirms and applies the migration of m to major version to, which its release at
+// v enters. The migrated files join d.changes and d.fsys, d.ws is reloaded from them, and
+// every module requiring m is forced to release.
+func (d *decider) migrate(m *workspace.Module, v string, to int) error {
+	dependents := d.ws.DirectDependents(m)
+	question := fmt.Sprintf("migrate %s to /v%d and update %d dependents?", m.Dir, to, len(dependents))
+	confirm := d.deps.Prompter.Confirm
+	if mc, ok := d.deps.Prompter.(migrationConfirmer); ok {
+		confirm = func(q string) (bool, error) { return mc.ConfirmMigration(m.Dir, q) }
+	}
+	ok, err := confirm(question)
+	if err != nil {
+		return &Error{Step: StepPrompt, Err: err}
+	}
+	if !ok {
+		return &Error{Step: StepMigrate, Err: fmt.Errorf(
+			"version of %s: %s enters major version %d, which changes the module path %s, and the migration was declined",
+			m.Dir, v, to, m.Path)}
+	}
+
+	changes, err := major.Migrate(d.fsys, d.ws, m.Dir, to)
+	var ws *workspace.Workspace
+	if err == nil {
+		pinMigrated(changes, v)
+		for _, c := range changes {
+			d.record(c)
+		}
+		ws, err = workspace.Load(d.fsys, d.cfg)
+	}
+	if err != nil {
+		return &Error{Step: StepMigrate, Err: fmt.Errorf("migrate %s to major version %d: %w", m.Dir, to, err)}
+	}
+	d.ws = ws
+	newPath := ws.Module(m.Dir).Path
+	for _, dep := range dependents {
+		d.forced[dep.Dir] = append(d.forced[dep.Dir], fmt.Sprintf("requires %s, migrated from %s to release as %s", newPath, m.Path, v))
+	}
+	return nil
+}
+
+// pinMigrated sets every require of the migrated module's new path in the go.mod files of
+// changes to v, the version the migrated module releases as. [major.Migrate] keeps the
+// version each dependent required, whose major disagrees with the new path, so its go.mod
+// does not parse until the version is set. The migrated module's go.mod comes first in
+// changes and declares the new path. A go.mod that still does not parse is left as it is,
+// for loading the workspace to report.
+func pinMigrated(changes []major.Change, v string) {
+	newPath := modfile.ModulePath(changes[0].After)
+	fix := func(p, ver string) (string, error) {
+		if p == newPath {
+			return v, nil
+		}
+		return ver, nil
+	}
+	for i, c := range changes {
+		if path.Base(c.File) != "go.mod" {
+			continue
+		}
+		if f, err := modfile.Parse(c.File, c.After, fix); err == nil {
+			changes[i].After = modfile.Format(f.Syntax)
+		}
+	}
+}
+
+// record adds c to the migrations' changes. A file an earlier migration changed keeps its
+// working-tree content as Before and takes c's content as After.
+func (d *decider) record(c major.Change) {
+	d.fsys.files[c.File] = c.After
+	if i, ok := d.at[c.File]; ok {
+		d.changes[i].After = c.After
+		return
+	}
+	d.at[c.File] = len(d.changes)
+	d.changes = append(d.changes, c)
+}
+
+// overlay is a working tree whose files read as files maps them, and as the working tree
+// holds them otherwise. Directory listings are the working tree's: the files it maps exist
+// there.
+type overlay struct {
+	fs.FS
+	files map[string][]byte
+}
+
+// ReadFile returns the content files maps name to, or its content in the working tree.
+func (o overlay) ReadFile(name string) ([]byte, error) {
+	if data, ok := o.files[name]; ok {
+		return bytes.Clone(data), nil
+	}
+	return fs.ReadFile(o.FS, name)
 }

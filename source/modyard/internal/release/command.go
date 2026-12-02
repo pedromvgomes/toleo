@@ -29,7 +29,7 @@ const (
 	CodeGuard = "guard"
 )
 
-// The flags of the command. --bump, --skip and --notes take a comma-separated list, because
+// The flags of the command. --bump, --skip, --migrate and --notes take a comma-separated list, because
 // a flag holds one value: --bump libs/a=minor,libs/b=v1.0.0.
 var (
 	// NoPRFlag selects the mode that writes the release to the working tree and opens no
@@ -43,6 +43,9 @@ var (
 	BumpFlag = spec.StringFlag("bump", "versions as module=major|minor|patch|vX.Y.Z, comma-separated")
 	// SkipFlag deselects modules from the release.
 	SkipFlag = spec.StringFlag("skip", "modules to leave out of the release, comma-separated")
+	// MigrateFlag accepts the major-version migration of modules whose confirmed version
+	// enters a new major version of 2 or higher.
+	MigrateFlag = spec.StringFlag("migrate", "modules whose module path may move to a new major version, comma-separated")
 	// NotesFlag replaces the generated notes of modules with the content of files.
 	NotesFlag = spec.StringFlag("notes", "release notes as module=file, comma-separated; relative files are read from the working directory")
 )
@@ -152,9 +155,11 @@ func Command(d CommandDeps) *spec.Command {
 			"authenticates.\n" +
 			"With --no-pr, write the release to the working tree instead and leave the commit\n" +
 			"to the caller.\n" +
+			"A version entering a new major version of 2 or higher moves the module to the\n" +
+			"path of that major and rewrites its dependents, once confirmed, or with --migrate.\n" +
 			"With --dry-run, print the plan, the diff of every file, the commit and the pull\n" +
 			"request instead of changing anything.",
-		Flags: []spec.Flag{NoPRFlag, BaseFlag, YesFlag, BumpFlag, SkipFlag, NotesFlag, output.DryRunFlag, output.JSONFlag},
+		Flags: []spec.Flag{NoPRFlag, BaseFlag, YesFlag, BumpFlag, SkipFlag, MigrateFlag, NotesFlag, output.DryRunFlag, output.JSONFlag},
 		Run: func(_ context.Context, inv *spec.Invocation) error {
 			p := output.PrinterFor(inv)
 			rep, err := run(d, inv)
@@ -256,7 +261,7 @@ func reportOf(res Result, changes []Change, dry bool) Report {
 
 // answersOf parses the scripted-answer flags of inv. Relative notes files are read from dir.
 func answersOf(inv *spec.Invocation, dir string) (prompt.ScriptedAnswers, error) {
-	a := prompt.ScriptedAnswers{Yes: YesFlag.Get(inv), Skip: splitList(SkipFlag.Get(inv))}
+	a := prompt.ScriptedAnswers{Yes: YesFlag.Get(inv), Skip: splitList(SkipFlag.Get(inv)), Migrate: splitList(MigrateFlag.Get(inv))}
 	var err error
 	if a.Bump, err = parsePairs("--bump", BumpFlag.Get(inv)); err != nil {
 		return a, err
