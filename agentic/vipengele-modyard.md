@@ -22,7 +22,7 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   add `JSONFlag` and `DryRunFlag` and read them with `PrinterFor` and `EffectsFor`. Each command's
   data is part of the JSON interface, so changing its shape bumps `SchemaVersion`.
 - `internal/git` is how modyard reaches a repository: a `Git` interface (tags, log, file and tree
-  reads, tagging, pushing, status) implemented by running the `git` binary through an injectable
+  reads, branches, fetching, tagging, pushing, status) implemented by running the `git` binary through an injectable
   `Runner`. Callers depend on the interface; tests use `internal/git/gittest`, which has an
   in-memory `Fake` and a helper that builds a real temporary repository. The contract test there
   holds the two to the same behaviour, so a change to one is a change to both.
@@ -105,12 +105,16 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   `UpdateSums` and `PruneSums` edit `go.sum` lines for planned versions, and `SeedProxy` lays out a
   file-based module proxy (`GOPROXY=file://<dir>`) serving them. `ArchiveWithRunner` takes optional
   literal pathspecs to archive only part of the tree.
-- `internal/release` is `modyard release --no-pr`: `Prepare` decides the release at HEAD (selection,
+- `internal/release` is `modyard release`: `Prepare` decides the release at HEAD (selection,
   versions and notes, from flags or prompts) and hands it to a `Writer`, which applies it to the
   working tree atomically (`go.mod` requires, `go.sum`, changelogs and `.modyard/release.yaml`),
-  computing go.sum and tree hashes from `internal/gosum` archives. `--dry-run` records the changes
-  without writing them; a release whose `go.mod` files the guardrails reject fails with `CodeGuard`,
-  and a run without `--no-pr` fails with `CodeNoPR`.
+  computing go.sum and tree hashes from `internal/gosum` archives. `Open` is the default: on a
+  clean, up-to-date base branch (`--base`, else the default branch of `origin`) it resets the
+  `release.branch` branch to the base, runs `Prepare` there, commits, force-pushes, and opens or
+  updates the release pull request (`PRBody`, `CommitMessage`), then switches back to the base.
+  `--no-pr` stops after `Prepare`, leaving the release in the working tree. `--dry-run` records the
+  changes, branch moves, push and GitHub writes without making them; a release whose `go.mod`
+  files the guardrails reject fails with `CodeGuard`.
 - Releases are signed with the minisign key embedded from `internal/app/minisign.pub`.
 
 ## Coverage
