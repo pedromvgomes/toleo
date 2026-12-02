@@ -426,6 +426,7 @@ func TestFailuresNameTheGitCommand(t *testing.T) {
 		"--is-shallow-repository": func() error { _, err := g.IsShallow(); return err },
 		"tag -a":                  func() error { return g.CreateAnnotatedTag("v1", "HEAD", "m") },
 		"push --atomic":           func() error { return g.PushTags("origin", []string{"v1"}) },
+		"tag -d":                  func() error { return g.DeleteTag("v1") },
 		"symbolic-ref":            func() error { _, err := g.CurrentBranch(); return err },
 		"switch -c":               func() error { return g.CreateBranch("b", "HEAD") },
 		"add --all":               func() error { _, err := g.Commit("m", []string{"p"}); return err },
@@ -500,6 +501,36 @@ func TestPushTagsPushesEveryTagInOneAtomicPush(t *testing.T) {
 	}
 	if err := g.PushTags(remote, nil); err == nil {
 		t.Fatal("PushTags with no tags succeeded")
+	}
+}
+
+func TestDeleteTagRemovesTheLocalTagAlone(t *testing.T) {
+	dir := newRepo(t)
+	commitFiles(t, dir, "feat: a", nil)
+	remote := t.TempDir()
+	mustGit(t, remote, "init", "-q", "--bare")
+	g := New(dir)
+	for _, tag := range []string{"libs/a/v1.0.0", "libs/b/v1.0.0"} {
+		if err := g.CreateAnnotatedTag(tag, "HEAD", "release "+tag); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := g.PushTags(remote, []string{"libs/a/v1.0.0"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tag := range []string{"libs/a/v1.0.0", "libs/b/v1.0.0"} {
+		if err := g.DeleteTag(tag); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if tags := mustGit(t, dir, "tag", "-l"); tags != "" {
+		t.Errorf("local tags = %q, want none", tags)
+	}
+	if tags := mustGit(t, remote, "tag", "-l"); tags != "libs/a/v1.0.0" {
+		t.Errorf("remote tags = %q, want the pushed tag kept", tags)
+	}
+	if err := g.DeleteTag("libs/a/v1.0.0"); err == nil {
+		t.Error("DeleteTag of a missing tag succeeded")
 	}
 }
 

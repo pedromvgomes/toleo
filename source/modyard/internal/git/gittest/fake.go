@@ -53,9 +53,11 @@ type MadeCommit struct {
 // A revision is a commit SHA, a tag name, a branch name or "HEAD". Log's until also takes
 // "<rev>^!", the commit rev names without its ancestors.
 type Fake struct {
-	// CreatedTags, PushedTags, PushedBranches, CreatedBranches, ResetBranches, Switches,
-	// Fetches and MadeCommits record the mutating calls in the order they were made.
+	// CreatedTags, DeletedTags, PushedTags, PushedBranches, CreatedBranches, ResetBranches,
+	// Switches, Fetches and MadeCommits record the mutating calls in the order they were
+	// made.
 	CreatedTags     []CreatedTag
+	DeletedTags     []string
 	PushedTags      []PushedTags
 	PushedBranches  []PushedBranch
 	CreatedBranches []CreatedBranch
@@ -382,6 +384,19 @@ func (f *Fake) CreateAnnotatedTag(name, rev, message string) error {
 	sha := f.commits[idx].SHA
 	f.tags[name] = sha
 	f.CreatedTags = append(f.CreatedTags, CreatedTag{Name: name, Commit: sha, Message: message})
+	return nil
+}
+
+// DeleteTag removes the tag and records it. A tag that does not exist is an error.
+func (f *Fake) DeleteTag(name string) error {
+	if err := f.fail("DeleteTag"); err != nil {
+		return err
+	}
+	if _, ok := f.tags[name]; !ok {
+		return fmt.Errorf("tag %q does not exist", name)
+	}
+	delete(f.tags, name)
+	f.DeletedTags = append(f.DeletedTags, name)
 	return nil
 }
 

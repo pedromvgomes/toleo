@@ -60,6 +60,10 @@ type Git interface {
 	// CreateAnnotatedTag creates an annotated tag called name at rev with message.
 	CreateAnnotatedTag(name, rev, message string) error
 
+	// DeleteTag deletes the local tag called name. It returns an error when there is
+	// no such tag.
+	DeleteTag(name string) error
+
 	// PushTags pushes tags to remote in a single atomic push: either every tag lands or
 	// none does.
 	PushTags(remote string, tags []string) error

@@ -247,7 +247,7 @@ func TestGetReleaseByTagNotFound(t *testing.T) {
 
 func TestCreateRelease(t *testing.T) {
 	c, reqs := serve(t, reply(201, relJSON))
-	rel, err := c.CreateRelease("v1", "N", "B")
+	rel, err := c.CreateRelease("v1", "abc123", "N", "B")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,13 +256,13 @@ func TestCreateRelease(t *testing.T) {
 	if s.method != "POST" || s.path != "/repos/own/rep/releases" {
 		t.Errorf("request = %s %s", s.method, s.path)
 	}
-	checkJSON(t, s.body, map[string]string{"tag_name": "v1", "name": "N", "body": "B"})
+	checkJSON(t, s.body, map[string]string{"tag_name": "v1", "target_commitish": "abc123", "name": "N", "body": "B"})
 	checkHeaders(t, s, true)
 }
 
 func TestCreateReleaseError(t *testing.T) {
 	c, _ := serve(t, reply(500, ""))
-	if _, err := c.CreateRelease("v1", "N", "B"); err == nil {
+	if _, err := c.CreateRelease("v1", "abc123", "N", "B"); err == nil {
 		t.Error("want error")
 	}
 }

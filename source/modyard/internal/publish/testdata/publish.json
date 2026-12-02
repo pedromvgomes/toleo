@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "command": "publish",
+  "data": {
+    "released": [
+      {
+        "path": "libs/a",
+        "module": "example.com/a",
+        "version": "v0.2.0",
+        "tag": "libs/a/v0.2.0",
+        "level": 0,
+        "release_url": "https://github.com/fake/repo/releases/tag/libs/a/v0.2.0"
+      },
+      {
+        "path": "services/b",
+        "module": "example.com/b",
+        "version": "v0.1.1",
+        "tag": "services/b/v0.1.1",
+        "level": 1,
+        "release_url": "https://github.com/fake/repo/releases/tag/services/b/v0.1.1"
+      }
+    ],
+    "swept": []
+  }
+}

@@ -310,7 +310,7 @@ func TestCheckRunsTheWorkspaceChecks(t *testing.T) {
 
 func TestHelpListsEveryCommand(t *testing.T) {
 	got := run(t, testDeps(t, newServer(t)), "--help")
-	for _, name := range []string{"version", "update", "init", "graph", "status", "check", "verify", "release", "exec"} {
+	for _, name := range []string{"version", "update", "init", "graph", "status", "check", "verify", "release", "exec", "publish"} {
 		if !strings.Contains(got.stdout, "\n  "+name+" ") {
 			t.Errorf("help lacks %q:\n%s", name, got.stdout)
 		}
@@ -364,5 +364,16 @@ func TestExecDryRunListsTheChangedModulesInLevelOrder(t *testing.T) {
 	want := "would run go test ./... in a (level 0)\nwould run go test ./... in b (level 1)\n"
 	if got.code != 0 || got.stdout != want {
 		t.Errorf("exit code = %d, stdout %q, stderr %q; want %q", got.code, got.stdout, got.stderr, want)
+	}
+}
+
+func TestPublishWithoutAPlanHasNothingToRelease(t *testing.T) {
+	r := gittest.NewRepo(t)
+	r.Write(".modyard.yaml", "version: 1\nmodules:\n  - path: a\n")
+	r.Write("a/go.mod", "module example.com/a\n\ngo 1.26\n")
+	r.Commit("feat: start", ".")
+	got := runIn(t, testDeps(t, newServer(t)), r.Path(), "publish", "--dry-run")
+	if got.code != 0 || got.stdout != "nothing to release\n" {
+		t.Errorf("exit code = %d, stdout %q, stderr %q; want nothing to release", got.code, got.stdout, got.stderr)
 	}
 }

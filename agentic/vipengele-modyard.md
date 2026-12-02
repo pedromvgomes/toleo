@@ -123,6 +123,14 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   `--no-pr` stops after `Prepare`, leaving the release in the working tree. `--dry-run` records the
   changes, branch moves, push and GitHub writes without making them; a release whose `go.mod`
   files the guardrails reject fails with `CodeGuard`.
+- `internal/publish` is `modyard publish`: the step after a release pull request merges. `Determine`
+  reads `.modyard/release.yaml` and, at the release commit, decides which planned versions have no
+  tag yet; it refuses (with a stable `Code`) a plan that does not fit the workspace, a release
+  commit `--branch` does not reach, a planned tag that sits on another commit, a module whose tree
+  drifted from the plan, or a `go.mod` the guardrails reject. `Publish` tags the pending versions
+  on the release commit in `workspace.Levels` order, pushes them in one atomic push, then creates
+  the GitHub Release of every planned tag that has none (a sweep, so a run that failed part way is
+  finished by the next one). `--dry-run` records the tags and releases instead of creating them.
 - Releases are signed with the minisign key embedded from `internal/app/minisign.pub`.
 
 ## Coverage

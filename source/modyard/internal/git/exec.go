@@ -326,6 +326,12 @@ func (g *Exec) CreateAnnotatedTag(name, rev, message string) error {
 	return err
 }
 
+// DeleteTag deletes the tag with `git tag -d`. The remote is left untouched.
+func (g *Exec) DeleteTag(name string) error {
+	_, err := g.git("tag", "-d", name)
+	return err
+}
+
 // PushTags pushes every tag in one `git push --atomic`, so the remote applies all of
 // them or none.
 func (g *Exec) PushTags(remote string, tags []string) error {
