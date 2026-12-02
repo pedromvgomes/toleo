@@ -2,6 +2,7 @@ package publish
 
 import (
 	"fmt"
+	"strings"
 
 	"golang.org/x/mod/semver"
 
@@ -40,11 +41,14 @@ func floatTag(res Result, r Release) (string, bool) {
 // the tags it moved, empty and never nil when there are none.
 //
 // Only pending releases float: a run that finds every tag already created
-// moves nothing. A failure therefore leaves the version tags pushed and the
-// floating tags where they were, and a rerun does not retry them, so the
-// error names the tag to move by hand.
+// moves nothing. A tag that fails to move does not stop the others, so one
+// failure never strands the floating tags of later releases. The failures come
+// back as one error naming every tag with its target commit and cause: the
+// version tags are pushed and the next run does not retry floating tags, so
+// each is moved by hand.
 func floatTags(d PublishDeps, res Result, o PublishOptions) ([]Floated, error) {
 	moved := []Floated{}
+	var failed []string
 	for _, r := range res.Pending() {
 		name, ok := floatTag(res, r)
 		if !ok {
@@ -61,11 +65,15 @@ func floatTags(d PublishDeps, res Result, o PublishOptions) ([]Floated, error) {
 			return d.Git.ForcePushTag(Remote, name)
 		})
 		if err != nil {
-			return nil, &output.Error{Code: CodeGit, Message: fmt.Sprintf(
-				"move the floating tag %s: %v; the version tags are pushed, and the next run does not retry floating tags, so move %s to %s by hand",
-				name, err, name, res.Commit)}
+			failed = append(failed, fmt.Sprintf("%s to %s (%v)", name, res.Commit, err))
+			continue
 		}
 		moved = append(moved, Floated{Tag: name, Commit: res.Commit})
+	}
+	if len(failed) > 0 {
+		return nil, &output.Error{Code: CodeGit, Message: fmt.Sprintf(
+			"move the floating tags: the version tags are pushed, and the next run does not retry floating tags, so move each by hand: %s",
+			strings.Join(failed, "; "))}
 	}
 	return moved, nil
 }

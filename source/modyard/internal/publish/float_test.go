@@ -227,12 +227,46 @@ func TestPublishFloatFailureLeavesTheVersionTagsPushed(t *testing.T) {
 			r, res := floatFake(t)
 			r.git.FailNext(step, errors.New("boom"))
 			_, err := Publish(r.floatDeps(output.Real{}), res, PublishOptions{})
-			wantCode(t, err, CodeGit, "move the floating tag libs/a/v1", "boom", "version tags are pushed",
+			wantCode(t, err, CodeGit, "move the floating tags", "boom", "version tags are pushed",
 				"does not retry", "libs/a/v1 to "+r.merged)
 			if len(r.git.PushedTags) != 1 || len(r.git.DeletedTags) != 0 {
 				t.Errorf("pushes = %+v, deleted = %v, want the version tag pushed and kept", r.git.PushedTags, r.git.DeletedTags)
 			}
 		})
+	}
+}
+
+func TestPublishFloatFailureStillMovesTheOtherFloatingTags(t *testing.T) {
+	g := gittest.NewFake()
+	start := g.AddCommit("chore: start", "", ".modyard.yaml", "libs/a/go.mod", "libs/b/go.mod")
+	g.SetFile(start, ".modyard.yaml", []byte("version: 1\nmodules:\n"+
+		"  - path: libs/a\n    tag_prefix: libs/a/\n    float_major: true\n"+
+		"  - path: libs/b\n    tag_prefix: libs/b/\n    float_major: true\n"))
+	g.SetFile(start, "libs/a/go.mod", []byte(goModA))
+	g.SetFile(start, "libs/b/go.mod", []byte("module example.com/b\n\ngo 1.22\n"))
+	for _, tag := range []string{"libs/a/v1.2.0", "libs/a/v1", "libs/b/v1.2.0", "libs/b/v1"} {
+		g.AddTag(tag, start)
+	}
+	merged := g.AddCommit("chore: release", "", planfile.FileName, "libs/a/a.go", "libs/b/b.go")
+	g.SetFile(merged, "libs/a/CHANGELOG.md", []byte("# Changelog\n\n## v1.3.0 - 2026-12-01\n\n- add a\n"))
+	g.SetFile(merged, "libs/b/CHANGELOG.md", []byte("# Changelog\n\n## v1.3.0 - 2026-12-01\n\n- add b\n"))
+	g.SetTreeHash(merged, "libs/a", "tree-a")
+	g.SetTreeHash(merged, "libs/b", "tree-b")
+	plan := floatPlan()
+	plan.Releases = append(plan.Releases, planfile.Release{Path: "libs/b", Module: "example.com/b", Previous: "v1.2.0",
+		Version: "v1.3.0", Level: 0, Tree: "tree-b", Reason: planfile.ReasonChanged})
+	res, err := Determine(Deps{FS: planFS(t, plan), Git: g}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.FailNext("MoveAnnotatedTag", errors.New("boom"))
+	_, err = Publish(repo{git: g}.floatDeps(output.Real{}), res, PublishOptions{})
+	wantCode(t, err, CodeGit, "boom", "libs/a/v1 to "+merged, "does not retry", "by hand")
+	if strings.Contains(err.Error(), "libs/b/v1") {
+		t.Errorf("error = %v, want only the failed tag named", err)
+	}
+	if len(g.MovedTags) != 1 || g.MovedTags[0].Name != "libs/b/v1" || g.MovedTags[0].Commit != merged {
+		t.Errorf("moved tags = %+v, want libs/b/v1 moved after libs/a/v1 failed", g.MovedTags)
 	}
 }
 
