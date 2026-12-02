@@ -149,12 +149,20 @@ func Command() *spec.Command {
 		Description: "Write a .modyard.yaml listing every Go module of the repository when it has none,\n" +
 			"a go.work using every configured module at the highest go version among them, and\n" +
 			"the /go.work and /go.work.sum lines of .gitignore. An existing .modyard.yaml is\n" +
-			"never changed, and a file already up to date is not rewritten.",
-		Flags: []spec.Flag{output.JSONFlag, output.DryRunFlag, CheckFlag},
+			"never changed, and a file already up to date is not rewritten.\n\n" +
+			"With --release, write none of them and instead set up the environment in which a\n" +
+			"release builds its modules as consumers will: GOWORK=off, and the planned versions\n" +
+			"of .modyard/release.yaml served by a local module proxy. The environment is appended\n" +
+			"to the file GITHUB_ENV names, or printed as export lines when it is unset.",
+		Flags: []spec.Flag{output.JSONFlag, output.DryRunFlag, CheckFlag, ReleaseFlag, ProxyDirFlag},
 		FlagGroups: []spec.FlagGroup{
 			{Kind: spec.MutuallyExclusive, Flags: []string{output.DryRunFlag.Name(), CheckFlag.Name()}},
+			{Kind: spec.MutuallyExclusive, Flags: []string{ReleaseFlag.Name(), CheckFlag.Name()}},
 		},
 		Run: func(_ context.Context, inv *spec.Invocation) error {
+			if ReleaseFlag.Get(inv) || ProxyDirFlag.IsSet(inv) {
+				return runRelease(inv, osReleaseDeps())
+			}
 			return run(inv, DirFS(inv.Env.WorkDir))
 		},
 	}
