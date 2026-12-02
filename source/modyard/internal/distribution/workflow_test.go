@@ -136,6 +136,41 @@ func commands(job workflowJob) []string {
 	return out
 }
 
+// stepKeys lists each step of a job: a step that uses the local action by the action, and any
+// other by its id, or by what it uses when it has none.
+func stepKeys(job workflowJob) []string {
+	var keys []string
+	for _, s := range job.Steps {
+		key := s.ID
+		if key == "" || s.Uses == localAction {
+			key = s.Uses
+		}
+		keys = append(keys, key)
+	}
+	return keys
+}
+
+// normaliseIf collapses every run of whitespace in a job condition to one space, so a condition
+// compares the same however its YAML scalar is folded.
+func normaliseIf(cond string) string {
+	return strings.Join(strings.Fields(cond), " ")
+}
+
+func TestStepKeysNameTheLocalActionAndOtherwisePreferTheID(t *testing.T) {
+	job := workflowJob{Steps: []workflowStep{
+		{ID: "a", Uses: "x"}, {Uses: "y"}, {ID: "p", Uses: localAction}, {Run: "true"},
+	}}
+	if got := stepKeys(job); !slices.Equal(got, []string{"a", "y", localAction, ""}) {
+		t.Errorf("stepKeys = %v", got)
+	}
+}
+
+func TestNormaliseIfCollapsesWhitespace(t *testing.T) {
+	if got := normaliseIf("a &&\n  !(b &&\n    c)\n"); got != "a && !(b && c)" {
+		t.Errorf("normaliseIf = %q", got)
+	}
+}
+
 func TestCheckUsesCountsPinsAndReportsTheRest(t *testing.T) {
 	sha := strings.Repeat("b", 40)
 	raw := strings.Join([]string{
@@ -253,14 +288,37 @@ func TestWorkflowRequiresTheAppSecretsAndDeclaresItsOutput(t *testing.T) {
 func TestWorkflowJobsRunOnTheEventsTheyOwn(t *testing.T) {
 	w, _ := loadWorkflow(t, workflowPath)
 
-	for job, parts := range map[string][]string{
-		"check":      {"github.event_name == 'pull_request'", "github.head_ref != inputs.release-branch"},
-		"release-pr": {"github.event_name == 'pull_request'", "github.head_ref == inputs.release-branch"},
-		"publish":    {"github.event_name == 'push'", "inputs.default-branch"},
-	} {
-		for _, part := range parts {
-			if !strings.Contains(w.Jobs[job].If, part) {
-				t.Errorf("job %s is not conditioned on %q: %q", job, part, w.Jobs[job].If)
+	pr := "github.event_name == 'pull_request'"
+	release := "github.head_ref == inputs.release-branch && " +
+		"github.event.pull_request.head.repo.full_name == github.repository"
+	if got, want := normaliseIf(w.Jobs["release-pr"].If), pr+" && "+release; got != want {
+		t.Errorf("release-pr if = %q, want %q", got, want)
+	}
+	if got, want := normaliseIf(w.Jobs["check"].If), pr+" && !("+release+")"; got != want {
+		t.Errorf("check if = %q, want %q", got, want)
+	}
+	for _, part := range []string{"github.event_name == 'push'", "inputs.default-branch"} {
+		if !strings.Contains(w.Jobs["publish"].If, part) {
+			t.Errorf("job publish is not conditioned on %q: %q", part, w.Jobs["publish"].If)
+		}
+	}
+}
+
+func TestWorkflowResolvesTheModyardVersionBeforeRunningIt(t *testing.T) {
+	w, _ := loadWorkflow(t, workflowPath)
+
+	for name, job := range w.Jobs {
+		if err := checkOrder(stepKeys(job), "modyard", localAction); err != nil {
+			t.Errorf("job %s: %v", name, err)
+		}
+		for _, s := range job.Steps {
+			switch {
+			case s.With["repository"] == "vipengele/modyard" && s.With["fetch-tags"] != "true":
+				t.Errorf("job %s checks out modyard without its tags", name)
+			case s.ID == "modyard" && (s.Run == "" || strings.Contains(s.Run, "${{")):
+				t.Errorf("job %s resolve step runs %q", name, s.Run)
+			case s.Uses == localAction && s.With["version"] != "${{ steps.modyard.outputs.version }}":
+				t.Errorf("job %s runs %q with version %q", name, s.With["command"], s.With["version"])
 			}
 		}
 	}
