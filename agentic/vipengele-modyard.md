@@ -163,6 +163,9 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   `verification.error`. Every go run gets a context bound by `--timeout`; the go command, clock,
   sleep and temp dirs are seams on `CommandDeps`.
 - Releases are signed with the minisign key embedded from `internal/app/minisign.pub`.
+- `docs/config.md`, `docs/commands.md`, `docs/json.md` and `docs/versioning.md` are the user
+  reference. A test in `internal/app` (`docs_test.go`) fails when a command or flag of the App is
+  missing from `docs/commands.md`, so a new command or flag is documented there in the same change.
 - `action.yml` at the repository root is modyard as a composite GitHub Action: it installs a release
   binary only after `checksums.txt` verifies against the minisign key and the archive matches its
   listed SHA-256 (or builds from source with `version: source`), optionally mints a GitHub App
