@@ -69,7 +69,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   `EditNotes`, `Confirm`, `SelectModules`). `New` returns the `huh`-based `Interactive` prompter when
   stdin is a terminal and `--yes` is not set, drawing on stderr so stdout carries only the result,
   and `Scripted` otherwise, which answers from `ScriptedAnswers` (flags) and errors naming the flag
-  that would have answered a question it has no answer for.
+  that would have answered a question it has no answer for. `Scripted` also has `ConfirmMigration`, found by a type assertion rather than declared on
+  the interface, which `--migrate` (`ScriptedAnswers.Migrate`) answers for the named modules.
 - `internal/statuscmd` is `modyard status`: a read-only view of what every module would release at
   HEAD (current and next version, bump, level, and whether it changed, cascades or is affected),
   built from `internal/workspace`, `internal/history` and `internal/plan`; `--json` carries
@@ -128,7 +129,11 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   updates the release pull request (`PRBody`, `CommitMessage`), then switches back to the base.
   `--no-pr` stops after `Prepare`, leaving the release in the working tree. `--dry-run` records the
   changes, branch moves, push and GitHub writes without making them; a release whose `go.mod`
-  files the guardrails reject fails with `CodeGuard`.
+  files the guardrails reject fails with `CodeGuard`. A confirmed version whose major is 2 or higher and differs from
+  the module path's major migrates the module: its path gains `/vN`, the module's files and its dependents'
+  imports and requires are rewritten, and the dependents are released too. It is confirmed through
+  `Prompter.Confirm`, or `--migrate`/`--yes` when scripted; the PR body marks it, and the JSON
+  release carries `migrated_from`.
 - `internal/publish` is `modyard publish`: the step after a release pull request merges. `Determine`
   reads `.modyard/release.yaml` and, at the release commit, decides which planned versions have no
   tag yet; it refuses (with a stable `Code`) a plan that does not fit the workspace, a release

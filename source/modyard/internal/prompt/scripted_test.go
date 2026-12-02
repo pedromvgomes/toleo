@@ -81,6 +81,29 @@ func TestScriptedConfirm(t *testing.T) {
 	}
 }
 
+func TestScriptedConfirmMigration(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		answers ScriptedAnswers
+		want    bool
+		errHas  string
+	}{
+		{"yes accepts", ScriptedAnswers{Yes: true}, true, ""},
+		{"migrate names the module", ScriptedAnswers{Migrate: []string{"libs/b", "libs/a"}}, true, ""},
+		{"migrate names another module", ScriptedAnswers{Migrate: []string{"libs/b"}}, false,
+			`no answer for "migrate libs/a?": pass --migrate libs/a or --yes`},
+		{"no answer", ScriptedAnswers{}, false, "pass --migrate libs/a or --yes"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := NewScripted(tc.answers, nil).ConfirmMigration("libs/a", "migrate libs/a?")
+			checkErr(t, err, tc.errHas)
+			if got != tc.want {
+				t.Errorf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestScriptedSelectModules(t *testing.T) {
 	pre := []string{"libs/a", "services/c"}
 	cases := []struct {

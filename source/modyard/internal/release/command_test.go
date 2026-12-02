@@ -753,3 +753,21 @@ func TestReleaseReachesGitHubThroughTheRESTClientByDefault(t *testing.T) {
 		t.Errorf("exit code = %d, stdout %q", code, stdout.String())
 	}
 }
+
+func TestReportOfNamesThePathAMigratedModuleLeft(t *testing.T) {
+	res := Result{Releases: []Release{
+		{Dir: "libs/a", Module: "example.com/a/v2", MigratedFrom: "example.com/a", Version: "v2.0.0"},
+		{Dir: "libs/b", Module: "example.com/b", Version: "v1.0.1"},
+	}}
+	rep := reportOf(res, nil, false)
+	if got := rep.Releases[0]; got.Module != "example.com/a/v2" || got.MigratedFrom != "example.com/a" {
+		t.Errorf("migrated release = %+v", got)
+	}
+	if got := rep.Releases[1]; got.MigratedFrom != "" {
+		t.Errorf("ordinary release = %+v", got)
+	}
+	data, err := json.Marshal(rep.Releases[1])
+	if err != nil || strings.Contains(string(data), "migrated_from") {
+		t.Errorf("ordinary release JSON = %s, %v", data, err)
+	}
+}

@@ -9,7 +9,9 @@ import (
 
 // PRBody returns the body of the release pull request of res: a table of the releasing
 // modules, the skipped modules, each module's notes under a heading of its own, and what
-// merging does.
+// merging does. A module that migrates to a new major version is marked under its heading
+// with its new import path, since consumers outside the repository must change their
+// imports to reach the release.
 //
 // The notes are each module's CHANGELOG.md section, whose headings start at level two, so
 // they are demoted one level to sit under the module's heading. Lines inside a fenced code
@@ -28,7 +30,12 @@ func PRBody(res Result) string {
 		}
 	}
 	for _, r := range res.Releases {
-		fmt.Fprintf(&b, "\n## %s %s\n\n%s", r.Dir, r.Version, demote(r.Notes))
+		fmt.Fprintf(&b, "\n## %s %s\n\n", r.Dir, r.Version)
+		if r.MigratedFrom != "" {
+			fmt.Fprintf(&b, "> major migration: import path changed to `%s`. Consumers outside this repository "+
+				"must change their imports from `%s` to `%s`.\n\n", r.Module, r.MigratedFrom, r.Module)
+		}
+		b.WriteString(demote(r.Notes))
 	}
 	b.WriteString("\n---\n\nMerging this pull request releases the versions above. The notes can be edited " +
 		"in the CHANGELOG.md files on this branch before merging; running modyard release again " +

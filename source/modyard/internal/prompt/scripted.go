@@ -18,6 +18,8 @@ type ScriptedAnswers struct {
 	Skip []string
 	// Notes maps a module to a file whose content replaces its release notes.
 	Notes map[string]string
+	// Migrate lists modules whose major-version migration is accepted.
+	Migrate []string
 }
 
 // Scripted is a Prompter that answers from ScriptedAnswers. A question with no answer and no
@@ -78,6 +80,15 @@ func (s *Scripted) Confirm(question string) (bool, error) {
 		return true, nil
 	}
 	return false, fmt.Errorf("no answer for %q: pass --yes", question)
+}
+
+// ConfirmMigration accepts the major-version migration of module when --migrate names it or
+// under Yes, and is otherwise an error naming --migrate.
+func (s *Scripted) ConfirmMigration(module, question string) (bool, error) {
+	if s.answers.Yes || slices.Contains(s.answers.Migrate, module) {
+		return true, nil
+	}
+	return false, fmt.Errorf("no answer for %q: pass --migrate %s or --yes", question, module)
 }
 
 // SelectModules returns preselected without the skipped modules. It needs Yes or at least one

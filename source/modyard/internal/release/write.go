@@ -84,8 +84,9 @@ func (osFiles) RemoveAll(path string) error                   { return os.Remove
 // Writer applies a [Prepared] release to a repository's working tree. Its Write method is
 // a [Deps.Write].
 //
-// For every release it adds the module's notes to <dir>/CHANGELOG.md, pins the requires of
-// the releasing modules to the planned versions, adds the go.sum lines of every planned
+// For every release it adds the module's notes to <dir>/CHANGELOG.md, applies the
+// major-version migrations, pins the requires of the releasing modules to the planned
+// versions, adds the go.sum lines of every planned
 // version a releasing module reaches through releasing modules, and writes
 // [planfile.FileName] with the git tree hash of each released directory. The go.sum hashes
 // are those of the module zips the go command will build from the release commit, and the
@@ -130,8 +131,8 @@ func (w *Writer) Write(p Prepared) error {
 	return w.apply(changes)
 }
 
-// compute returns every change p makes, in the order: changelogs, go.mod files, go.sum
-// files, the plan file.
+// compute returns every change p makes, in the order: changelogs, migrated files, go.mod
+// files, go.sum files, the plan file. A go.mod both migrated and pinned is one change.
 func (w *Writer) compute(p Prepared) (_ []Change, err error) {
 	s := &staging{base: w.fsys, at: map[string]int{}}
 	planned := map[string]string{}
@@ -148,7 +149,12 @@ func (w *Writer) compute(p Prepared) (_ []Change, err error) {
 		}
 		s.add(Change{File: name, Before: before, After: prependNotes(before, rel)})
 	}
-	rewrites, err := modrewrite.Rewrite(w.fsys, p.Workspace, planned)
+	for _, c := range p.Migrations {
+		s.add(Change(c))
+	}
+	// The requires are pinned in the migrated go.mod files, against the migrated workspace,
+	// so a migrated module and the requires of its new path are found.
+	rewrites, err := modrewrite.Rewrite(s, p.Workspace, planned)
 	if err != nil {
 		return nil, err
 	}
@@ -315,8 +321,10 @@ func updateSums(s *staging, ws *workspace.Workspace, rel Release, entries map[st
 	return nil
 }
 
-// staging is the working tree with the changes computed so far applied. Each file is
-// staged once.
+// staging is the working tree with the changes computed so far applied. Each file has one
+// change. A file staged again changes in place, which the scratch repository only sees
+// when it happens before the scratch's first commit: migrations and pinned requires are
+// staged before it, and each go.sum once.
 type staging struct {
 	base    fs.FS
 	changes []Change
@@ -344,8 +352,13 @@ func (s *staging) before(name string) ([]byte, error) {
 	return data, err
 }
 
-// add stages c, unless it leaves the file as it is.
+// add stages c, unless it leaves the file as it is. A file already staged keeps its
+// working-tree content as Before and takes c's content as After.
 func (s *staging) add(c Change) {
+	if i, ok := s.at[c.File]; ok {
+		s.changes[i].After = c.After
+		return
+	}
 	if bytes.Equal(c.Before, c.After) {
 		return
 	}

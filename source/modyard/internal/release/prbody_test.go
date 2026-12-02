@@ -52,6 +52,25 @@ func TestPRBodyTablesTheReleasesThenListsSkippedThenNotes(t *testing.T) {
 	}
 }
 
+func TestPRBodyMarksAMigratedModuleWithItsNewImportPath(t *testing.T) {
+	got := PRBody(Result{Releases: []Release{
+		{Dir: "libs/a", Module: "example.com/a/v2", MigratedFrom: "example.com/a", Previous: "v1.4.0", Version: "v2.0.0",
+			Reason: planfile.ReasonChanged, Notes: "## v2.0.0 - 2026-12-01\n"},
+		{Dir: "libs/b", Module: "example.com/b", Previous: "v0.1.0", Version: "v0.1.1", Level: 1,
+			Reason: planfile.ReasonCascade, Notes: "## v0.1.1 - 2026-12-01\n"},
+	}})
+	want := "## libs/a v2.0.0\n\n" +
+		"> major migration: import path changed to `example.com/a/v2`. Consumers outside this repository " +
+		"must change their imports from `example.com/a` to `example.com/a/v2`.\n\n" +
+		"### v2.0.0 - 2026-12-01\n\n## libs/b v0.1.1\n\n### v0.1.1 - 2026-12-01\n"
+	if !strings.Contains(got, want) {
+		t.Errorf("PRBody =\n%s\nwant it to contain\n%s", got, want)
+	}
+	if strings.Count(got, "major migration") != 1 {
+		t.Errorf("PRBody marks more than the migrated module:\n%s", got)
+	}
+}
+
 func TestPRBodyWithoutSkippedModulesHasNoSkippedList(t *testing.T) {
 	got := PRBody(Result{Releases: []Release{{Dir: "a", Version: "v0.1.0", Reason: planfile.ReasonChanged, Notes: "n\n"}}})
 	if strings.Contains(got, "Skipped") || !strings.Contains(got, "| a | none | v0.1.0 | 0 | changed |\n") {
