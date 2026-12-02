@@ -337,6 +337,29 @@ func TestRepoInstallationsError(t *testing.T) {
 	}
 }
 
+func TestRepoInstallation(t *testing.T) {
+	c, reqs := serve(t, reply(200, `{"id":7,"app_id":70,"app_slug":"modyard-rep"}`))
+	got, err := c.RepoInstallation()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (Installation{ID: 7, AppID: 70, AppSlug: "modyard-rep"}); got == nil || *got != want {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	s := (*reqs)[0]
+	if s.method != "GET" || s.path != "/repos/own/rep/installation" || s.rawQuery != "" {
+		t.Errorf("request = %s %s ?%s", s.method, s.path, s.rawQuery)
+	}
+	checkHeaders(t, s, false)
+}
+
+func TestRepoInstallationNotFound(t *testing.T) {
+	c, _ := serve(t, reply(404, `{"message":"Not Found"}`))
+	if got, err := c.RepoInstallation(); got != nil || !errors.Is(err, ErrNotFound) {
+		t.Errorf("got %+v, %v", got, err)
+	}
+}
+
 func TestStatusMapping(t *testing.T) {
 	tests := []struct {
 		name   string
