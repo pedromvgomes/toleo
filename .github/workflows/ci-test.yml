@@ -1,16 +1,11 @@
 # ci-test — this file is yours.
 #
-# gt created it once and will never modify or delete it again. Put this
-# repository's test suite here; the orchestration around it stays gt's.
+# gt created it once and will never modify or delete it again. It runs the Go test suite with the
+# race detector and lints the workflows and the composite action; the orchestration around it
+# stays gt's.
 #
-# Upload coverage as an artifact named `gt-coverage` and the lydite
-# stage will consume it instead of running the suite a second time. Without it
-# lydite falls back to running the tests itself, which is correct but slower.
-#
-#   - uses: actions/upload-artifact@<sha>
-#     with:
-#       name: gt-coverage
-#       path: coverage.out
+# The suite's coverage profile is uploaded as an artifact named `gt-coverage`, which the lydite
+# stage consumes instead of running the suite a second time.
 name: ci-test
 
 on:
@@ -24,6 +19,64 @@ jobs:
     name: test
     runs-on: ubuntu-latest
     steps:
-      # A no-op so the stage is green from the first run. Replace it.
-      - name: Nothing to do yet
-        run: echo "No test steps defined. Add them in .github/workflows/ci-test.yml"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The toolchain is the `go` directive of the module's go.mod.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: source/modyard/go.mod
+          cache-dependency-path: source/modyard/go.sum
+      - name: go test
+        run: go -C source/modyard test -race -coverprofile="${GITHUB_WORKSPACE}/coverage.out" ./...
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gt-coverage
+          path: coverage.out
+          if-no-files-found: error
+
+  actionlint:
+    name: actionlint
+    runs-on: ubuntu-latest
+    env:
+      ACTIONLINT_VERSION: 1.7.12
+      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install actionlint
+        run: |
+          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          dir="$(mktemp -d "${RUNNER_TEMP}/actionlint.XXXXXX")"
+          curl --fail --silent --show-error --location --proto '=https' --output "${dir}/${archive}" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${archive}"
+          echo "${ACTIONLINT_SHA256}  ${dir}/${archive}" | sha256sum --check --strict
+          tar -xzf "${dir}/${archive}" -C "$dir" actionlint
+          echo "$dir" >> "$GITHUB_PATH"
+      - name: Lint the workflows
+        run: actionlint
+      # actionlint lints workflows, not action metadata. A throwaway workflow that uses the action
+      # from a copy of the repository layout makes it check the action's inputs against the
+      # workflow's `with:`; it finds the project only under a git root.
+      - name: Lint action.yml
+        run: |
+          root="$(mktemp -d "${RUNNER_TEMP}/action-lint.XXXXXX")"
+          git -C "$root" init --quiet
+          mkdir -p "${root}/.github/workflows"
+          cp action.yml "${root}/action.yml"
+          cat > "${root}/.github/workflows/use-action.yml" <<'WORKFLOW'
+          name: use-action
+          on: workflow_dispatch
+          permissions:
+            contents: read
+          jobs:
+            use:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: ./
+                  with:
+                    command: check
+          WORKFLOW
+          cd "$root"
+          actionlint
