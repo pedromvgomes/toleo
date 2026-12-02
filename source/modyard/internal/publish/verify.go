@@ -94,15 +94,14 @@ func RunGo(ctx context.Context, c GoCmd) ([]byte, error) {
 		return nil, err
 	}
 	var stdout, stderr bytes.Buffer
-	cmd := &exec.Cmd{
-		Path:      bin,
-		Args:      append([]string{"go"}, c.Args...),
-		Dir:       c.Dir,
-		Env:       append(os.Environ(), c.Env...),
-		Stdout:    &stdout,
-		Stderr:    &stderr,
-		WaitDelay: goWaitDelay,
-	}
+	cmd := new(exec.Cmd)
+	cmd.Path = bin
+	cmd.Args = append([]string{"go"}, c.Args...)
+	cmd.Dir = c.Dir
+	cmd.Env = append(os.Environ(), c.Env...)
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	cmd.WaitDelay = goWaitDelay
 	// A run is not started once ctx is done, and is killed when ctx is done
 	// while it runs.
 	err = ctx.Err()

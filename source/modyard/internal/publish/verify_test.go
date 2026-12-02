@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -489,8 +490,16 @@ func TestRunGoStopsWhenItsContextIsDone(t *testing.T) {
 		t.Errorf("err = %v, want the run stopped by the cancelled context", err)
 	}
 
+	// PATH holds the fake go alone, so the script names sleep by its absolute
+	// path. A script that cannot run sleep exits before the deadline, and one
+	// left running exits 0 after 60s: either way the run does not end in
+	// DeadlineExceeded within 30s.
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Fatal(err)
+	}
 	script := filepath.Join(t.TempDir(), "go")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\nexec sleep 60\n"), 0o700); err != nil {
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nexec '"+sleep+"' 60\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", filepath.Dir(script))
