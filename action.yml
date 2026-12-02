@@ -1,0 +1,380 @@
+# modyard as a composite action: installs a verified modyard release binary, or builds modyard
+# from a checkout of this repository, and runs one modyard command.
+#
+# A downloaded binary is trusted in two links, each checked before the next is relied on:
+# checksums.txt is accepted only once its minisign signature verifies with modyard's release key,
+# and the archive is extracted and executed only once its SHA-256 matches the one checksums.txt
+# lists for it. The asset names are the ones `modyard update` selects: "modyard_<os>_<arch>.tar.gz",
+# "checksums.txt" and "checksums.txt.minisig".
+#
+# Every input reaches a script through `env:`, never through an expression inside `run:`, so no
+# input value is ever parsed as shell.
+name: modyard
+description: >-
+  Install modyard, a release tool for multi-module Go monorepos, and run one of its commands,
+  optionally authenticated as the repository's GitHub App.
+author: vipengele
+
+inputs:
+  command:
+    description: >-
+      The modyard command to run, with its flags, such as `check` or `publish --verify --json`.
+      It is split into words on whitespace; quotes are not interpreted.
+    required: true
+  args:
+    description: >-
+      Further arguments appended to the command, split into words on whitespace like `command`.
+    required: false
+    default: ""
+  version:
+    description: >-
+      The modyard release to install: a version such as `1.4.2` or `v1.4.2`, or `latest`. Empty
+      means the release matching the ref the action is used at when that ref is a version tag
+      (`v1.4.2`) or a major tag (`v1`, the highest `v1.x.y` release), and the latest release
+      otherwise. `source` builds modyard from `source/modyard` of the checkout at `source-path`
+      instead of downloading it.
+    required: false
+    default: ""
+  source-path:
+    description: >-
+      With `version: source`, the directory, relative to the workspace, holding a checkout of
+      vipengele/modyard. Checking it out is the caller's step; the action only builds from it.
+    required: false
+    default: "."
+  app-id:
+    description: >-
+      The id of the repository's GitHub App. With `private-key`, the action mints an installation
+      token, exports it as GH_TOKEN to every later step of the job and exposes it as `token`.
+    required: false
+    default: ""
+  private-key:
+    description: The private key of the GitHub App named by `app-id`.
+    required: false
+    default: ""
+  go-version:
+    description: >-
+      The Go version to set up for the command. Empty means the highest `go` directive among the
+      workspace modules `modyard graph` reports.
+    required: false
+    default: ""
+  working-directory:
+    description: The directory, relative to the workspace, the command runs in.
+    required: false
+    default: "."
+
+outputs:
+  json:
+    description: The standard output of the command when it runs with `--json`, and empty otherwise.
+    value: ${{ steps.run.outputs.json }}
+  token:
+    description: The GitHub App installation token, when `app-id` and `private-key` are set. Masked.
+    value: ${{ steps.app-token.outputs.token }}
+
+runs:
+  using: composite
+  steps:
+    - id: app-token
+      if: inputs.app-id != '' && inputs.private-key != ''
+      uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      with:
+        app-id: ${{ inputs.app-id }}
+        private-key: ${{ inputs.private-key }}
+
+    - name: Export the App token
+      if: steps.app-token.outputs.token != ''
+      shell: bash
+      env:
+        APP_TOKEN: ${{ steps.app-token.outputs.token }}
+      run: |
+        echo "::add-mask::${APP_TOKEN}"
+        echo "GH_TOKEN=${APP_TOKEN}" >> "$GITHUB_ENV"
+
+    # minisign 0.12 from its upstream release, pinned by the SHA-256 of each archive.
+    - id: install-minisign
+      if: inputs.version != 'source'
+      shell: bash
+      env:
+        MINISIGN_LINUX_URL: https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-linux.tar.gz
+        MINISIGN_LINUX_SHA256: 9a599b48ba6eb7b1e80f12f36b94ceca7c00b7a5173c95c3efc88d9822957e73
+        MINISIGN_MACOS_URL: https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-macos.zip
+        MINISIGN_MACOS_SHA256: 89000b19535765f9cffc65a65d64a820f433ef6db8020667f7570e06bf6aac63
+      run: |
+        sha256() {
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "$1" | cut -d' ' -f1
+          else
+            shasum -a 256 "$1" | cut -d' ' -f1
+          fi
+        }
+
+        dir="$(mktemp -d "${RUNNER_TEMP}/modyard-minisign.XXXXXX")"
+        case "${RUNNER_OS}/${RUNNER_ARCH}" in
+          Linux/X64)   url="$MINISIGN_LINUX_URL"; want="$MINISIGN_LINUX_SHA256"; member="minisign-linux/x86_64/minisign" ;;
+          Linux/ARM64) url="$MINISIGN_LINUX_URL"; want="$MINISIGN_LINUX_SHA256"; member="minisign-linux/aarch64/minisign" ;;
+          macOS/ARM64) url="$MINISIGN_MACOS_URL"; want="$MINISIGN_MACOS_SHA256"; member="minisign" ;;
+          *)
+            echo "::error::modyard's action installs release binaries on Linux (X64, ARM64) and macOS (ARM64), not ${RUNNER_OS}/${RUNNER_ARCH}; use version: source"
+            exit 1
+            ;;
+        esac
+
+        archive="${dir}/${url##*/}"
+        curl --fail --silent --show-error --location --proto '=https' --output "$archive" "$url"
+        got="$(sha256 "$archive")"
+        if [[ "$got" != "$want" ]]; then
+          echo "::error::${url##*/} has SHA-256 ${got}, not the pinned ${want}"
+          exit 1
+        fi
+
+        case "$archive" in
+          *.tar.gz) tar -xzf "$archive" -C "$dir" "$member" ;;
+          *.zip)    unzip -q "$archive" "$member" -d "$dir" ;;
+        esac
+        chmod +x "${dir}/${member}"
+        echo "path=${dir}/${member}" >> "$GITHUB_OUTPUT"
+
+    - id: download
+      if: inputs.version != 'source'
+      shell: bash
+      env:
+        MODYARD_REPO: vipengele/modyard
+        VERSION: ${{ inputs.version }}
+        ACTION_REF: ${{ github.action_ref }}
+        DOWNLOAD_TOKEN: ${{ github.token }}
+      run: |
+        export GH_TOKEN="$DOWNLOAD_TOKEN"
+
+        latest() {
+          gh release view --repo "$MODYARD_REPO" --json tagName --jq .tagName
+        }
+
+        # The highest vMAJOR.x.y release that is neither a draft nor a pre-release.
+        latest_of_major() {
+          gh release list --repo "$MODYARD_REPO" --exclude-drafts --exclude-pre-releases \
+              --limit 1000 --json tagName |
+            jq -r --arg major "$1" '
+              [.[].tagName
+                | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))
+                | select(ltrimstr("v") | split(".")[0] == $major)]
+              | sort_by(ltrimstr("v") | split(".") | map(tonumber))
+              | last // empty'
+        }
+
+        case "$VERSION" in
+          "")
+            if [[ "$ACTION_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+].*)?$ ]]; then
+              tag="$ACTION_REF"
+            elif [[ "$ACTION_REF" =~ ^v([0-9]+)$ ]]; then
+              tag="$(latest_of_major "${BASH_REMATCH[1]}")"
+              if [[ -z "$tag" ]]; then
+                echo "::error::no ${ACTION_REF}.x.y release of ${MODYARD_REPO}"
+                exit 1
+              fi
+            else
+              tag="$(latest)"
+            fi
+            ;;
+          latest)
+            tag="$(latest)"
+            ;;
+          *)
+            if [[ ! "$VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]*)?$ ]]; then
+              echo "::error::version ${VERSION} is not a version, latest or source"
+              exit 1
+            fi
+            tag="v${VERSION#v}"
+            ;;
+        esac
+
+        case "$RUNNER_OS" in
+          Linux) goos=linux ;;
+          macOS) goos=darwin ;;
+          *) echo "::error::no modyard release asset for ${RUNNER_OS}"; exit 1 ;;
+        esac
+        case "$RUNNER_ARCH" in
+          X64)   goarch=amd64 ;;
+          ARM64) goarch=arm64 ;;
+          *) echo "::error::no modyard release asset for ${RUNNER_ARCH}"; exit 1 ;;
+        esac
+        asset="modyard_${goos}_${goarch}.tar.gz"
+
+        dir="$(mktemp -d "${RUNNER_TEMP}/modyard-release.XXXXXX")"
+        gh release download "$tag" --repo "$MODYARD_REPO" --dir "$dir" \
+          --pattern "$asset" --pattern checksums.txt --pattern checksums.txt.minisig
+        echo "Downloaded ${asset} of modyard ${tag}"
+        {
+          echo "tag=${tag}"
+          echo "dir=${dir}"
+          echo "asset=${asset}"
+        } >> "$GITHUB_OUTPUT"
+
+    # The public key is the base64 key line of source/modyard/internal/app/minisign.pub, the key
+    # `modyard update` trusts.
+    - id: verify-signature
+      if: inputs.version != 'source'
+      shell: bash
+      env:
+        MINISIGN: ${{ steps.install-minisign.outputs.path }}
+        RELEASE_DIR: ${{ steps.download.outputs.dir }}
+        MODYARD_PUBLIC_KEY: RWRMQyTJ3+9FEWzwCqoO1GAdxkPkGhapxVK3Q5C+2b336T0k7lnFrysy
+      run: |
+        "$MINISIGN" -V -P "$MODYARD_PUBLIC_KEY" \
+          -m "${RELEASE_DIR}/checksums.txt" -x "${RELEASE_DIR}/checksums.txt.minisig"
+
+    - id: verify-checksum
+      if: inputs.version != 'source'
+      shell: bash
+      env:
+        RELEASE_DIR: ${{ steps.download.outputs.dir }}
+        ASSET: ${{ steps.download.outputs.asset }}
+      run: |
+        sha256() {
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "$1" | cut -d' ' -f1
+          else
+            shasum -a 256 "$1" | cut -d' ' -f1
+          fi
+        }
+
+        # A checksums line is "<hex digest> <name>", the name optionally marked binary with "*".
+        count="$(awk -v name="$ASSET" \
+          '$2 == name || $2 == "*" name || $2 == "./" name { n++ } END { print n + 0 }' \
+          "${RELEASE_DIR}/checksums.txt")"
+        if [[ "$count" -ne 1 ]]; then
+          echo "::error::checksums.txt lists ${ASSET} ${count} times, not once"
+          exit 1
+        fi
+        want="$(awk -v name="$ASSET" \
+          '$2 == name || $2 == "*" name || $2 == "./" name { print tolower($1) }' \
+          "${RELEASE_DIR}/checksums.txt")"
+        got="$(sha256 "${RELEASE_DIR}/${ASSET}")"
+        if [[ "$got" != "$want" ]]; then
+          echo "::error::${ASSET} has SHA-256 ${got}, not the ${want} checksums.txt lists"
+          exit 1
+        fi
+        echo "${ASSET}: SHA-256 matches checksums.txt"
+
+    - id: install
+      if: inputs.version != 'source'
+      shell: bash
+      env:
+        RELEASE_DIR: ${{ steps.download.outputs.dir }}
+        ASSET: ${{ steps.download.outputs.asset }}
+      run: |
+        extract="$(mktemp -d "${RUNNER_TEMP}/modyard-extract.XXXXXX")"
+        tar -xzf "${RELEASE_DIR}/${ASSET}" -C "$extract"
+        count="$(find "$extract" -type f -name modyard | wc -l | tr -d ' ')"
+        if [[ "$count" -ne 1 ]]; then
+          echo "::error::${ASSET} holds ${count} files named modyard, not one"
+          exit 1
+        fi
+        found="$(find "$extract" -type f -name modyard)"
+
+        bin="$(mktemp -d "${RUNNER_TEMP}/modyard-bin.XXXXXX")"
+        install -m 0755 "$found" "${bin}/modyard"
+        echo "$bin" >> "$GITHUB_PATH"
+        echo "path=${bin}/modyard" >> "$GITHUB_OUTPUT"
+        "${bin}/modyard" version
+
+    # The toolchain that builds modyard is the one its own go.mod names.
+    - name: Set up Go to build modyard
+      if: inputs.version == 'source'
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: ${{ inputs.source-path }}/source/modyard/go.mod
+        cache: false
+
+    - id: build-source
+      if: inputs.version == 'source'
+      shell: bash
+      env:
+        SOURCE_PATH: ${{ inputs.source-path }}
+      run: |
+        module="${SOURCE_PATH}/source/modyard"
+        if [[ ! -f "${module}/go.mod" ]]; then
+          echo "::error::${module}/go.mod does not exist; check out vipengele/modyard at source-path before this step"
+          exit 1
+        fi
+
+        bin="$(mktemp -d "${RUNNER_TEMP}/modyard-bin.XXXXXX")"
+        CGO_ENABLED=0 go -C "$module" build -trimpath -o "${bin}/modyard" ./cmd/modyard
+        echo "$bin" >> "$GITHUB_PATH"
+        echo "path=${bin}/modyard" >> "$GITHUB_OUTPUT"
+        "${bin}/modyard" version
+
+    # The Go version the command runs with: the go-version input, or else the highest `go`
+    # directive among the workspace modules, compared component by component. A workspace modyard
+    # cannot read yet, such as one `init` is about to configure, sets up no Go. GOTOOLCHAIN keeps
+    # its default, so a module that asks for a newer toolchain fetches it.
+    - name: Resolve the Go version
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        MODYARD: ${{ steps.install.outputs.path || steps.build-source.outputs.path }}
+        GO_VERSION: ${{ inputs.go-version }}
+      run: |
+        version="$GO_VERSION"
+        if [[ -z "$version" ]]; then
+          if graph="$("$MODYARD" graph --json)"; then
+            version="$(jq -r '
+              [.data.modules[].go | select(. != null and . != "")]
+              | max_by(split(".") | map((capture("^(?<n>[0-9]+)") // {n: "0"}).n | tonumber))
+              // empty' <<<"$graph")"
+          else
+            echo "::warning::modyard graph failed, so no Go is set up; set go-version to choose one"
+          fi
+        fi
+        echo "MODYARD_ACTION_GO_VERSION=${version}" >> "$GITHUB_ENV"
+
+    - id: setup-go
+      if: env.MODYARD_ACTION_GO_VERSION != ''
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version: ${{ env.MODYARD_ACTION_GO_VERSION }}
+        cache: false
+
+    - id: run
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        MODYARD: ${{ steps.install.outputs.path || steps.build-source.outputs.path }}
+        COMMAND: ${{ inputs.command }}
+        ARGS: ${{ inputs.args }}
+      run: |
+        # Words split on whitespace and are never glob-expanded.
+        set -f
+        read -r -d '' -a words <<<"${COMMAND} ${ARGS}" || true
+        if [[ "${#words[@]}" -eq 0 ]]; then
+          echo "::error::command is empty"
+          exit 1
+        fi
+
+        json=false
+        for word in "${words[@]}"; do
+          if [[ "$word" == "--json" || "$word" == "--json=true" ]]; then
+            json=true
+          fi
+        done
+
+        if [[ "$json" != true ]]; then
+          exec "$MODYARD" "${words[@]}"
+        fi
+
+        # The command's stdout is shown in the log and captured; the json output is written even
+        # when the command fails, since its error envelope is JSON too.
+        out="$(mktemp "${RUNNER_TEMP}/modyard-stdout.XXXXXX")"
+        set +e
+        "$MODYARD" "${words[@]}" | tee "$out"
+        status="${PIPESTATUS[0]}"
+        set -e
+
+        delimiter="MODYARD_JSON_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+        {
+          echo "json<<${delimiter}"
+          cat "$out"
+          if [[ -s "$out" && -n "$(tail -c 1 "$out")" ]]; then
+            echo
+          fi
+          echo "${delimiter}"
+        } >> "$GITHUB_OUTPUT"
+        exit "$status"
