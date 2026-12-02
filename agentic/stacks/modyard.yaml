@@ -1,4 +1,5 @@
 description: modyard stack — teaches agents to version, release and tag the modules of a multi-module Go repository with modyard.
+root: agentic
 skills:
   - modyard
 instructions:

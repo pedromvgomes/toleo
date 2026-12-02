@@ -20,6 +20,7 @@ const stackRoot = "../../../.."
 
 type stack struct {
 	Description  string   `yaml:"description"`
+	Root         string   `yaml:"root"`
 	Skills       []string `yaml:"skills"`
 	Instructions []string `yaml:"instructions"`
 }
@@ -29,12 +30,16 @@ type skillMeta struct {
 	Description string `yaml:"description"`
 }
 
+func stackPath(root string) string {
+	return filepath.Join(root, "agentic", "stacks", "modyard.yaml")
+}
+
 func skillPath(root, name string) string {
-	return filepath.Join(root, "definitions", "skills", name, "SKILL.md")
+	return filepath.Join(root, "agentic", "skills", name, "SKILL.md")
 }
 
 func instructionPath(root, name string) string {
-	return filepath.Join(root, "definitions", "instructions", name+".md")
+	return filepath.Join(root, "agentic", "instructions", name+".md")
 }
 
 // parseFrontmatter returns the YAML metadata between the leading `---` lines of a skill, and an
@@ -62,7 +67,7 @@ func parseFrontmatter(text string) (skillMeta, error) {
 // no description, or lists a skill or instruction whose definition is missing or whose
 // frontmatter is not the skill's own.
 func validateStack(root string) error {
-	raw, err := os.ReadFile(filepath.Join(root, "stacks", "modyard.yaml"))
+	raw, err := os.ReadFile(stackPath(root))
 	if err != nil {
 		return err
 	}
@@ -72,6 +77,9 @@ func validateStack(root string) error {
 	}
 	if s.Description == "" {
 		return errors.New("stack has no description")
+	}
+	if s.Root != "agentic" {
+		return errors.New("stack root must be agentic, where its definitions live")
 	}
 	for _, name := range s.Skills {
 		text, err := os.ReadFile(skillPath(root, name))
@@ -147,7 +155,7 @@ func TestStackIsPublishable(t *testing.T) {
 
 func TestStackListsSkillAndInstruction(t *testing.T) {
 	var s stack
-	if err := yaml.Unmarshal([]byte(readFile(t, filepath.Join(stackRoot, "stacks", "modyard.yaml"))), &s); err != nil {
+	if err := yaml.Unmarshal([]byte(readFile(t, stackPath(stackRoot))), &s); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(s.Skills, []string{"modyard"}) || !slices.Equal(s.Instructions, []string{"modyard-workspace"}) {
@@ -163,22 +171,23 @@ func TestStackFailures(t *testing.T) {
 	}{
 		"missing stack file":           {},
 		"malformed stack":              {stack: "skills: [", skill: good},
-		"no description":               {stack: "skills: [modyard]\n", skill: good},
-		"missing skill":                {stack: "description: d\nskills: [modyard]\n"},
-		"skill without frontmatter":    {stack: "description: d\nskills: [modyard]\n", skill: "body\n"},
-		"skill named for another":      {stack: "description: d\nskills: [modyard]\n", skill: "---\nname: other\ndescription: d\n---\n"},
-		"missing instruction":          {stack: "description: d\nskills: [modyard]\ninstructions: [x]\n", skill: good},
+		"no description":               {stack: "root: agentic\nskills: [modyard]\n", skill: good},
+		"wrong root":                   {stack: "description: d\nskills: [modyard]\n", skill: good},
+		"missing skill":                {stack: "description: d\nroot: agentic\nskills: [modyard]\n"},
+		"skill without frontmatter":    {stack: "description: d\nroot: agentic\nskills: [modyard]\n", skill: "body\n"},
+		"skill named for another":      {stack: "description: d\nroot: agentic\nskills: [modyard]\n", skill: "---\nname: other\ndescription: d\n---\n"},
+		"missing instruction":          {stack: "description: d\nroot: agentic\nskills: [modyard]\ninstructions: [x]\n", skill: good},
 		"unreadable stack path is dir": {stack: "\x00dir"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
 			if c.stack == "\x00dir" {
-				if err := os.MkdirAll(filepath.Join(root, "stacks", "modyard.yaml"), 0o755); err != nil {
+				if err := os.MkdirAll(stackPath(root), 0o755); err != nil {
 					t.Fatal(err)
 				}
 			} else if c.stack != "" {
-				write(t, filepath.Join(root, "stacks", "modyard.yaml"), c.stack)
+				write(t, stackPath(root), c.stack)
 			}
 			if c.skill != "" {
 				write(t, skillPath(root, "modyard"), c.skill)

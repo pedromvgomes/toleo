@@ -184,6 +184,11 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   `float_major` and `fetchable: false`: the module path is the repository, so the go command cannot
   fetch it, and the go.sum, seeded-proxy and network-verification steps skip it and its dependents'
   requires of it are left unbumped.
+- `agentic/` holds the agent tooling, both what this repository uses and what it publishes.
+  `agentic/stacks/modyard.yaml` (with `root: agentic`) is the stack other repositories adopt as
+  `github.com/vipengele/modyard.git/agentic/stacks/modyard.yaml`; its skill and instruction live in
+  `agentic/skills/modyard` and `agentic/instructions/modyard-workspace.md`, and this repository's own
+  `.agentic-toolkit.yaml` lists the same stack. `internal/distribution` tests that it is publishable.
 
 ## Coverage
 
