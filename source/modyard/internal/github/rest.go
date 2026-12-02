@@ -194,6 +194,18 @@ func (r *REST) RepoInstallations() ([]Installation, error) {
 	return all, nil
 }
 
+// RepoInstallation returns the installation of the GitHub App that authenticates the REST
+// value on the repository, as GET /repos/{owner}/{repo}/installation reports it. The token
+// must be the App's JWT, not an installation or user token. It returns ErrNotFound while
+// the App is not installed on the repository.
+func (r *REST) RepoInstallation() (*Installation, error) {
+	var out Installation
+	if _, err := r.send(http.MethodGet, r.repoPath("/installation"), nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // getAll fetches target and every page its Link headers announce, decoding each page into
 // a P and handing it to add.
 func getAll[P any](r *REST, target string, add func(P)) error {
