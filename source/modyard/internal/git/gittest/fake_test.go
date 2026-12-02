@@ -337,6 +337,44 @@ func TestFakePushTagsRecordsAndRejectsEmptyOrUnknown(t *testing.T) {
 	}
 }
 
+func TestFakeMoveAnnotatedTagRepointsAndRecords(t *testing.T) {
+	f, c1, c2, _ := history()
+	f.AddTag("a/v1", c1)
+	if err := f.MoveAnnotatedTag("a/v1", c2, "move"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.MoveAnnotatedTag("a/v2", c1, "new"); err != nil {
+		t.Fatal(err)
+	}
+	if tags, _ := f.Tags("a/"); len(tags) != 2 || tags[0].Commit != c2 || tags[1].Commit != c1 {
+		t.Errorf("tags = %v", tags)
+	}
+	want := []CreatedTag{{Name: "a/v1", Commit: c2, Message: "move"}, {Name: "a/v2", Commit: c1, Message: "new"}}
+	if !reflect.DeepEqual(f.MovedTags, want) {
+		t.Errorf("MovedTags %v", f.MovedTags)
+	}
+	if err := f.MoveAnnotatedTag("a/v3", "missing", "m"); err == nil {
+		t.Error("unknown rev succeeded")
+	}
+	if len(f.MovedTags) != 2 {
+		t.Errorf("failed call was recorded: %v", f.MovedTags)
+	}
+}
+
+func TestFakeForcePushTagRecordsAndRejectsUnknown(t *testing.T) {
+	f, c1, _, _ := history()
+	f.AddTag("v1", c1)
+	if err := f.ForcePushTag("origin", "v9"); err == nil {
+		t.Error("unknown tag succeeded")
+	}
+	if err := f.ForcePushTag("origin", "v1"); err != nil {
+		t.Fatal(err)
+	}
+	if want := []PushedTags{{Remote: "origin", Tags: []string{"v1"}}}; !reflect.DeepEqual(f.ForcePushedTags, want) {
+		t.Errorf("ForcePushedTags %v", f.ForcePushedTags)
+	}
+}
+
 func TestFakeBranchesAndPush(t *testing.T) {
 	f, c1, _, _ := history()
 	if b, _ := f.CurrentBranch(); b != "main" {
@@ -471,6 +509,8 @@ func TestFakeFailNextFailsOnlyTheNextCallOfThatMethod(t *testing.T) {
 		"CreateAnnotatedTag": func(f *Fake) error { return f.CreateAnnotatedTag("v1", "HEAD", "m") },
 		"PushTags":           func(f *Fake) error { return f.PushTags("origin", []string{"v1"}) },
 		"DeleteTag":          func(f *Fake) error { return f.DeleteTag("v1") },
+		"MoveAnnotatedTag":   func(f *Fake) error { return f.MoveAnnotatedTag("v1", "HEAD", "m") },
+		"ForcePushTag":       func(f *Fake) error { return f.ForcePushTag("origin", "v1") },
 		"CurrentBranch":      func(f *Fake) error { _, err := f.CurrentBranch(); return err },
 		"CreateBranch":       func(f *Fake) error { return f.CreateBranch("b", "HEAD") },
 		"Commit":             func(f *Fake) error { _, err := f.Commit("m", []string{"p"}); return err },

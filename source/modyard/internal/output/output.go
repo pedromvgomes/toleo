@@ -13,7 +13,7 @@ import (
 // SchemaVersion is the version of the JSON interface. Each command's data is
 // part of that interface, so it changes whenever the envelope or the shape of
 // any command's data changes.
-const SchemaVersion = 2
+const SchemaVersion = 3
 
 // CodeInternal is the code of an error that is not an [Error].
 const CodeInternal = "internal"

@@ -68,6 +68,14 @@ type Git interface {
 	// none does.
 	PushTags(remote string, tags []string) error
 
+	// MoveAnnotatedTag points the annotated tag called name at rev with message, replacing
+	// the local tag when it exists.
+	MoveAnnotatedTag(name, rev, message string) error
+
+	// ForcePushTag pushes the one tag called name to remote, overwriting the remote's tag of
+	// that name. No other ref is forced.
+	ForcePushTag(remote, name string) error
+
 	// CurrentBranch returns the name of the checked-out branch.
 	CurrentBranch() (string, error)
 

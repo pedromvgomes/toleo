@@ -346,6 +346,20 @@ func (g *Exec) PushTags(remote string, tags []string) error {
 	return err
 }
 
+// MoveAnnotatedTag replaces the tag with `git tag -a -f`, signing it only when the
+// repository's configuration asks for it.
+func (g *Exec) MoveAnnotatedTag(name, rev, message string) error {
+	_, err := g.git("tag", "-a", "-f", "-m", message, name, rev)
+	return err
+}
+
+// ForcePushTag runs `git push --force` with the single refspec of the tag, so no ref but
+// that tag is overwritten.
+func (g *Exec) ForcePushTag(remote, name string) error {
+	_, err := g.git("push", "--force", remote, "refs/tags/"+name)
+	return err
+}
+
 // CurrentBranch fails on a detached HEAD, where no branch is checked out.
 func (g *Exec) CurrentBranch() (string, error) {
 	out, err := g.git("symbolic-ref", "--short", "HEAD")

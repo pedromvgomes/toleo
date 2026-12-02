@@ -32,7 +32,8 @@ type PublishDeps struct {
 	// GitHub returns the client the GitHub Releases are read and created
 	// through. It is called only when the plan releases something.
 	GitHub func() (github.Client, error)
-	// Effects runs every change: the tags, the push and the GitHub Releases.
+	// Effects runs every change: the tags, the push, the GitHub Releases and
+	// the floating tags.
 	// Under [output.DryRun] none of them happens.
 	Effects output.Effects
 }
@@ -61,13 +62,17 @@ type Outcome struct {
 	// got one this run, in level order. It is empty, never null, when none
 	// did.
 	Swept []Published
+	// Floated are the floating major tags this run moved to the release
+	// commit, in level order. It is empty, never null, when none moved.
+	Floated []Floated
 }
 
 // Publish makes the repository agree with res, as [Determine] returned it.
 // It creates an annotated tag for every pending release on the release
 // commit, in level order, and pushes them all to [Remote] in one atomic push.
 // It then creates the GitHub Release of every release of the plan whose tag
-// has none, the new tags' and the existing ones' alike.
+// has none, the new tags' and the existing ones' alike, and finally moves the
+// floating major tag of every new release that has one.
 //
 // Every changelog section and every existing Release is looked up before the
 // first change, so a missing section or an unreachable GitHub changes
@@ -76,9 +81,10 @@ type Outcome struct {
 // treating tags origin lacks as released. A failure after the push leaves
 // tags without Releases, which the next run finds and sweeps. Every Release
 // names the release commit as its target, so GitHub can never create its tag
-// anywhere else.
+// anywhere else. A floating tag that fails to move leaves the version tags
+// and Releases in place.
 func Publish(d PublishDeps, res Result, o PublishOptions) (Outcome, error) {
-	out := Outcome{Released: []Published{}, Swept: []Published{}}
+	out := Outcome{Released: []Published{}, Swept: []Published{}, Floated: []Floated{}}
 	if len(res.Releases) == 0 {
 		return out, nil
 	}
@@ -135,6 +141,11 @@ func Publish(d PublishDeps, res Result, o PublishOptions) (Outcome, error) {
 		} else {
 			out.Released = append(out.Released, p)
 		}
+	}
+
+	out.Floated, err = floatTags(d, res, o)
+	if err != nil {
+		return Outcome{}, err
 	}
 	return out, nil
 }
