@@ -403,6 +403,31 @@ func TestReleaseDryRunReportsTemporaryDirectoryPattern(t *testing.T) {
 	}
 }
 
+func TestReleaseDryRunWithProxyDirReportsGOPROXYWithoutRunnerTemp(t *testing.T) {
+	r := releaseRepo(t, true)
+	proxy := filepath.Join(t.TempDir(), "proxy")
+	goproxy := "file://" + filepath.ToSlash(proxy) + "," + DefaultGOPROXY
+
+	got := executeRelease(t, r.Path(), nil, testDeps(t, r.Runner()), "--dry-run", "--json", "--proxy-dir", proxy)
+	if got.code != 0 {
+		t.Fatalf("exit %d: %s", got.code, got.stderr)
+	}
+	if data := releaseData(t, got.stdout); data.ProxyDir != proxy || data.Env["GOPROXY"] != goproxy {
+		t.Errorf("data = %+v, want GOPROXY %q", data, goproxy)
+	}
+
+	got = executeRelease(t, r.Path(), nil, testDeps(t, r.Runner()), "--dry-run", "--proxy-dir", proxy)
+	if got.code != 0 {
+		t.Fatalf("exit %d: %s", got.code, got.stderr)
+	}
+	if want := "export GOPROXY='" + goproxy + "'\n"; !strings.Contains(got.stdout, want) {
+		t.Errorf("stdout lacks %q:\n%s", want, got.stdout)
+	}
+	if _, err := os.Stat(proxy); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("%s exists: %v", proxy, err)
+	}
+}
+
 func TestReleaseCommandUsesTheOperatingSystem(t *testing.T) {
 	r := releaseRepo(t, false)
 	got := execute(t, &spec.Env{WorkDir: r.Path()}, "--release")
