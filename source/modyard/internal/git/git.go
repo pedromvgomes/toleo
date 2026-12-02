@@ -70,6 +70,24 @@ type Git interface {
 	// CreateBranch creates a branch called name at rev and checks it out.
 	CreateBranch(name, rev string) error
 
+	// ResetBranch points the branch called name at rev, creating it when it does not exist,
+	// and checks it out.
+	ResetBranch(name, rev string) error
+
+	// Switch checks out the existing branch called name.
+	Switch(name string) error
+
+	// DefaultBranch returns the branch the HEAD of remote names, as a clone or
+	// `git remote set-head` records it.
+	DefaultBranch(remote string) (string, error)
+
+	// Fetch updates the remote-tracking branches of remote, dropping those whose branch the
+	// remote no longer has.
+	Fetch(remote string) error
+
+	// IsAncestor reports whether ancestor is reachable from rev. A commit is its own ancestor.
+	IsAncestor(ancestor, rev string) (bool, error)
+
 	// Commit commits the changes to paths with message and returns the new commit's SHA.
 	Commit(message string, paths []string) (string, error)
 

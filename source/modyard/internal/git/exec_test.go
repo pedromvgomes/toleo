@@ -431,6 +431,11 @@ func TestFailuresNameTheGitCommand(t *testing.T) {
 		"add --all":               func() error { _, err := g.Commit("m", []string{"p"}); return err },
 		"push origin":             func() error { return g.Push("origin", "b", false) },
 		"status":                  func() error { _, err := g.StatusClean(); return err },
+		"switch -C":               func() error { return g.ResetBranch("b", "HEAD") },
+		"switch --no-guess":       func() error { return g.Switch("b") },
+		"symbolic-ref --quiet":    func() error { _, err := g.DefaultBranch("origin"); return err },
+		"fetch":                   func() error { return g.Fetch("origin") },
+		"rev-list --count":        func() error { _, err := g.IsAncestor("a", "b"); return err },
 	}
 	for want, call := range calls {
 		err := call()
@@ -564,6 +569,75 @@ func TestBranchCommitAndPush(t *testing.T) {
 	}
 }
 
+func TestBranchesFollowTheRemote(t *testing.T) {
+	remote := t.TempDir()
+	mustGit(t, remote, "init", "-q", "--bare", "-b", "main")
+	seed := newRepo(t)
+	first := commitFiles(t, seed, "chore: seed", map[string]string{"f": "1"})
+	mustGit(t, seed, "push", "-q", remote, "main", "main:gone")
+	dir := filepath.Join(t.TempDir(), "clone")
+	mustGit(t, seed, "clone", "-q", remote, dir)
+	g := New(dir)
+
+	if b, err := g.DefaultBranch("origin"); err != nil || b != "main" {
+		t.Fatalf("DefaultBranch = %q, %v", b, err)
+	}
+	if b, err := New(seed).DefaultBranch("origin"); err == nil {
+		t.Fatalf("DefaultBranch without a remote HEAD = %q", b)
+	}
+
+	second := commitFiles(t, seed, "feat: second", map[string]string{"f": "2"})
+	mustGit(t, seed, "push", "-q", remote, "main")
+	mustGit(t, seed, "push", "-q", remote, ":gone")
+	if err := g.Fetch("origin"); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustGit(t, dir, "rev-parse", "origin/main"); got != second {
+		t.Fatalf("origin/main = %q, want %q", got, second)
+	}
+	if refs := mustGit(t, dir, "branch", "-r", "--list", "origin/gone"); refs != "" {
+		t.Fatalf("pruned branch remains: %q", refs)
+	}
+	if err := g.Fetch("nowhere"); err == nil {
+		t.Fatal("Fetch of an unknown remote succeeded")
+	}
+
+	for _, tc := range []struct {
+		ancestor, rev string
+		want          bool
+	}{
+		{"HEAD", "origin/main", true},
+		{"origin/main", "HEAD", false},
+		{"HEAD", "HEAD", true},
+	} {
+		if got, err := g.IsAncestor(tc.ancestor, tc.rev); err != nil || got != tc.want {
+			t.Errorf("IsAncestor(%s, %s) = %v, %v; want %v", tc.ancestor, tc.rev, got, err, tc.want)
+		}
+	}
+	if _, err := g.IsAncestor("nope", "HEAD"); err == nil {
+		t.Error("IsAncestor of an unknown revision succeeded")
+	}
+
+	if err := g.ResetBranch("release", "origin/main"); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.ResetBranch("release", first); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := g.CurrentBranch(); b != "release" || mustGit(t, dir, "rev-parse", "HEAD") != first {
+		t.Fatalf("after ResetBranch: branch %q at %s", b, mustGit(t, dir, "rev-parse", "HEAD"))
+	}
+	if err := g.Switch("main"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := g.CurrentBranch(); b != "main" {
+		t.Fatalf("after Switch: branch %q", b)
+	}
+	if err := g.Switch("gone"); err == nil {
+		t.Fatal("Switch to a branch only the remote had succeeded")
+	}
+}
+
 func TestRunGitReportsStderr(t *testing.T) {
 	_, err := RunGit(filepath.Join(t.TempDir(), "missing"), "status")
 	if err == nil || !strings.Contains(err.Error(), "exit status") || !strings.Contains(err.Error(), "missing") {
@@ -588,6 +662,7 @@ func TestFailuresReturnZeroValues(t *testing.T) {
 		"CurrentBranch":      g.CurrentBranch,
 		"Commit":             func() (string, error) { return g.Commit("m", []string{"p"}) },
 		"Commit no paths":    func() (string, error) { return g.Commit("m", nil) },
+		"DefaultBranch":      func() (string, error) { return g.DefaultBranch("origin") },
 	}
 	for name, call := range strs {
 		if got, err := call(); err == nil || got != "" {
@@ -597,6 +672,7 @@ func TestFailuresReturnZeroValues(t *testing.T) {
 	bools := map[string]func() (bool, error){
 		"IsShallow":   g.IsShallow,
 		"StatusClean": g.StatusClean,
+		"IsAncestor":  func() (bool, error) { return g.IsAncestor("a", "b") },
 	}
 	for name, call := range bools {
 		if got, err := call(); err == nil || got {
