@@ -131,6 +131,12 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   on the release commit in `workspace.Levels` order, pushes them in one atomic push, then creates
   the GitHub Release of every planned tag that has none (a sweep, so a run that failed part way is
   finished by the next one). `--dry-run` records the tags and releases instead of creating them.
+  `--verify` (verify.go) then proves each released version is what consumers get: it resolves with
+  `GOPROXY=direct`, polled with backoff until `--timeout`, and its hashes must equal the go.sum
+  lines its release commit records in the workspace dependents. `--build` also builds the released
+  dependents with a clean module cache and needs HEAD at the release commit. `--verify-only --tags`
+  publishes nothing. The result is the `verification` field of the JSON data, absent in a dry run;
+  the go command, clock, sleep and temp dirs are seams on `CommandDeps`.
 - Releases are signed with the minisign key embedded from `internal/app/minisign.pub`.
 
 ## Coverage
