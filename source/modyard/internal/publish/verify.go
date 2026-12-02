@@ -3,7 +3,9 @@ package publish
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -50,6 +52,10 @@ const (
 	// InitialBackoff is the wait after the first failed resolution. Each
 	// further wait doubles, bounded by the time left before the timeout.
 	InitialBackoff = 2 * time.Second
+	// MinDownload is the least time one download is given. A download is
+	// otherwise stopped when the timeout passes, and the last attempt, made as
+	// it passes, would have no time to answer.
+	MinDownload = 10 * time.Second
 )
 
 // verifyModule is the module path of the temporary module versions are
@@ -69,24 +75,33 @@ type GoCmd struct {
 
 // GoRunner runs the go command and returns its standard output. A run that
 // exits non-zero returns its standard output beside an error that carries
-// its standard error.
-type GoRunner func(c GoCmd) ([]byte, error)
+// its standard error. A run still going when ctx is done is stopped and
+// fails with ctx's error.
+type GoRunner func(ctx context.Context, c GoCmd) ([]byte, error)
+
+// goWaitDelay is how long [RunGo] waits, once ctx is done and the go command
+// is killed, for the processes it started to release its output. Without it
+// a child holding the output open would keep the run waiting.
+const goWaitDelay = 5 * time.Second
 
 // RunGo is the [GoRunner] of the go binary found on PATH.
-func RunGo(c GoCmd) ([]byte, error) {
+func RunGo(ctx context.Context, c GoCmd) ([]byte, error) {
 	bin, err := exec.LookPath("go")
 	if err != nil {
 		return nil, err
 	}
 	var stdout, stderr bytes.Buffer
-	cmd := new(exec.Cmd)
-	cmd.Path = bin
-	cmd.Args = append([]string{"go"}, c.Args...)
+	cmd := exec.CommandContext(ctx, bin, c.Args...)
+	cmd.Args[0] = "go"
 	cmd.Dir = c.Dir
 	cmd.Env = append(os.Environ(), c.Env...)
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	cmd.WaitDelay = goWaitDelay
 	if err := cmd.Run(); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			err = ctxErr
+		}
 		return stdout.Bytes(), fmt.Errorf("go %s: %w: %s", strings.Join(c.Args, " "), err, strings.TrimSpace(stderr.String()))
 	}
 	return stdout.Bytes(), nil
@@ -115,8 +130,8 @@ type VerifyDeps struct {
 
 // VerifyOptions configure [Verify].
 type VerifyOptions struct {
-	// Timeout bounds how long the run waits for the targets to resolve,
-	// [DefaultTimeout] when zero.
+	// Timeout bounds how long the run waits for the targets to resolve, and
+	// how long each build of Build may run; [DefaultTimeout] when zero.
 	Timeout time.Duration
 	// Build builds every released dependent with a clean module cache once
 	// every target matches.
@@ -143,6 +158,23 @@ type Verification struct {
 	Verified []Verified `json:"verified"`
 	// OK is true when every target matches.
 	OK bool `json:"ok"`
+	// Error is why the verification could not finish, such as a version that
+	// never resolved or a dependent that does not build. It is omitted when
+	// the verification finished, matching or not.
+	Error *output.ErrorBody `json:"error,omitempty"`
+	// err is the error Error describes.
+	err error
+}
+
+// failedVerification is the verification that err stopped: nothing verified,
+// not OK, and err recorded for [Verification.Err] and the JSON data.
+func failedVerification(err error) Verification {
+	body := output.ErrorBody{Message: err.Error(), Code: output.CodeInternal}
+	var coded *output.Error
+	if errors.As(err, &coded) {
+		body.Code = coded.Code
+	}
+	return Verification{Verified: []Verified{}, Error: &body, err: err}
 }
 
 // Verified is one released version as its origin serves it.
@@ -176,7 +208,8 @@ type download struct {
 // local stands in for the network. A version that does not resolve is
 // retried after [InitialBackoff], doubling each time, until the timeout,
 // counted from the start of the run, passes; it then fails with
-// [CodeUnresolved].
+// [CodeUnresolved]. Each download is stopped when the timeout passes, or
+// after [MinDownload] when less is left, and counts as a failed attempt.
 //
 // The hashes the download reports are compared with the go.sum lines of the
 // version in every workspace module that depends on the target, read at the
@@ -187,12 +220,15 @@ type download struct {
 // With o.Build, once every target matches, every target that requires
 // another target is built with `go build ./...` in its directory of the
 // working tree, outside any workspace, from its origin alone and with a new
-// empty module cache of its own; a failing build fails with [CodeBuild].
+// empty module cache of its own; a failing build, or one still running once
+// the timeout has passed since it started, fails with [CodeBuild].
 // The working tree is what gets built, so o.Build refuses, with [CodeUsage]
 // and before any download, a target whose commit is not the HEAD of the
 // working tree: building today's code against the dependency graph of an
 // older tag would report on a release that was never made.
-func Verify(d VerifyDeps, targets []Target, o VerifyOptions) (Verification, error) {
+//
+// Every go run stops when ctx is done.
+func Verify(ctx context.Context, d VerifyDeps, targets []Target, o VerifyOptions) (Verification, error) {
 	out := Verification{Verified: []Verified{}, OK: true}
 	if len(targets) == 0 {
 		return out, nil
@@ -214,7 +250,7 @@ func Verify(d VerifyDeps, targets []Target, o VerifyOptions) (Verification, erro
 	timeout := cmp.Or(o.Timeout, DefaultTimeout)
 	deadline := d.Now().Add(timeout)
 	for _, t := range targets {
-		got, err := resolve(d, root, t, deadline, timeout)
+		got, err := resolve(ctx, d, root, t, deadline, timeout)
 		if err != nil {
 			return Verification{}, err
 		}
@@ -230,7 +266,7 @@ func Verify(d VerifyDeps, targets []Target, o VerifyOptions) (Verification, erro
 	if !o.Build || !out.OK {
 		return out, nil
 	}
-	if err := build(d, targets, o.Dir); err != nil {
+	if err := build(ctx, d, targets, o.Dir, timeout); err != nil {
 		return Verification{}, err
 	}
 	return out, nil
@@ -255,8 +291,9 @@ func RequireHead(g git.Git, targets []Target) error {
 }
 
 // resolve downloads t in the temporary module at root until it resolves or
-// deadline passes.
-func resolve(d VerifyDeps, root string, t Target, deadline time.Time, timeout time.Duration) (download, error) {
+// deadline passes. Each download runs until deadline, or for [MinDownload]
+// when less is left.
+func resolve(ctx context.Context, d VerifyDeps, root string, t Target, deadline time.Time, timeout time.Duration) (download, error) {
 	c := GoCmd{
 		Dir:  root,
 		Args: []string{"mod", "download", "-json", t.Module + "@" + t.Version},
@@ -270,7 +307,9 @@ func resolve(d VerifyDeps, root string, t Target, deadline time.Time, timeout ti
 	}
 	wait := InitialBackoff
 	for {
-		stdout, err := d.Go(c)
+		attempt, cancel := context.WithTimeout(ctx, max(deadline.Sub(d.Now()), MinDownload))
+		stdout, err := d.Go(attempt, c)
+		cancel()
 		if err == nil {
 			var got download
 			if err := json.Unmarshal(stdout, &got); err != nil || got.Sum == "" || got.GoModSum == "" {
@@ -332,8 +371,8 @@ func compare(g git.Git, t Target, got download) ([]string, error) {
 }
 
 // build builds every target that requires another target, each with a new
-// empty module cache.
-func build(d VerifyDeps, targets []Target, dir string) error {
+// empty module cache and stopped once timeout has passed since it started.
+func build(ctx context.Context, d VerifyDeps, targets []Target, dir string, timeout time.Duration) error {
 	released := map[string]bool{}
 	var modules []string
 	for _, t := range targets {
@@ -347,7 +386,7 @@ func build(d VerifyDeps, targets []Target, dir string) error {
 		if !slices.ContainsFunc(t.Workspace.Dependencies(t.Workspace.Module(t.Path)), isReleased) {
 			continue
 		}
-		if err := buildOne(d, filepath.Join(dir, filepath.FromSlash(t.Path)), t.Path, modules); err != nil {
+		if err := buildOne(ctx, d, filepath.Join(dir, filepath.FromSlash(t.Path)), t.Path, modules, timeout); err != nil {
 			return err
 		}
 	}
@@ -356,14 +395,16 @@ func build(d VerifyDeps, targets []Target, dir string) error {
 
 // buildOne builds the module in moduleDir, the directory of the module at
 // rel, from origins alone with a new empty module cache, skipping the
-// checksum database for modules.
-func buildOne(d VerifyDeps, moduleDir, rel string, modules []string) error {
+// checksum database for modules, and stops it once timeout has passed.
+func buildOne(ctx context.Context, d VerifyDeps, moduleDir, rel string, modules []string, timeout time.Duration) error {
 	cache, err := d.TempDir()
 	if err != nil {
 		return &output.Error{Code: CodeVerify, Message: fmt.Sprintf("create a module cache: %v", err)}
 	}
 	defer func() { _ = os.RemoveAll(cache) }()
-	_, err = d.Go(GoCmd{
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	_, err = d.Go(ctx, GoCmd{
 		Dir:  moduleDir,
 		Args: []string{"build", "./..."},
 		Env: []string{
@@ -380,11 +421,14 @@ func buildOne(d VerifyDeps, moduleDir, rel string, modules []string) error {
 	return nil
 }
 
-// Err is a [CodeMismatch] error naming every differing go.sum line, or nil
-// when every target matches or v is nil.
+// Err is the error that stopped v, else a [CodeMismatch] error naming every
+// differing go.sum line, or nil when every target matches or v is nil.
 func (v *Verification) Err() error {
 	if v == nil {
 		return nil
+	}
+	if v.err != nil {
+		return v.err
 	}
 	var problems []string
 	for _, r := range v.Verified {

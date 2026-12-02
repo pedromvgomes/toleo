@@ -538,12 +538,71 @@ func TestPublishVerifyInADryRunVerifiesNothing(t *testing.T) {
 	}
 }
 
-func TestPublishVerifyFailsWhenAReleaseNeverResolves(t *testing.T) {
-	f := newFixture(t, nil)
-	run := &fakeGo{respond: func(GoCmd) ([]byte, error) { return nil, errors.New("unknown revision") }}
-	got := execute(t, f.verifyDeps(t, run, newClock()), f.repo.Path(), nil, "--verify", "--timeout", "10s", "--json")
-	if got.code == 0 || !strings.Contains(got.stdout, `"code": "unresolved"`) || !strings.Contains(got.stdout, "within 10s") {
-		t.Errorf("run = %+v, want an unresolved error after 10s", got)
+func TestPublishVerifyFailurePrintsWhatTheRunReleased(t *testing.T) {
+	never := func(GoCmd) ([]byte, error) { return nil, errors.New("unknown revision") }
+	unbuildable := func(c GoCmd) ([]byte, error) {
+		if c.Args[0] == "build" {
+			return nil, errors.New("missing go.sum entry")
+		}
+		return releasedServed(c)
+	}
+	tests := map[string]struct {
+		respond func(GoCmd) ([]byte, error)
+		// noTempDir makes every temporary directory fail.
+		noTempDir bool
+		args      []string
+		code      string
+		message   string
+	}{
+		"unresolved":        {respond: never, args: []string{"--timeout", "10s"}, code: CodeUnresolved, message: "within 10s"},
+		"build failure":     {respond: unbuildable, args: []string{"--build"}, code: CodeBuild, message: "missing go.sum entry"},
+		"no temporary root": {respond: releasedServed, noTempDir: true, code: CodeVerify, message: "no space left"},
+	}
+	released := []string{
+		"released libs/a v0.2.0 as libs/a/v0.2.0: https://github.com/fake/repo/releases/tag/libs/a/v0.2.0\n",
+		"released services/b v0.1.1 as services/b/v0.1.1: https://github.com/fake/repo/releases/tag/services/b/v0.1.1\n",
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			for _, mode := range []string{"json", "human"} {
+				t.Run(mode, func(t *testing.T) {
+					f := newFixture(t, nil)
+					f.repo.Run("reset", "-q", "--hard", f.merged)
+					d := f.verifyDeps(t, &fakeGo{respond: tt.respond}, newClock())
+					if tt.noTempDir {
+						d.TempDir = func() (string, error) { return "", errors.New("no space left") }
+					}
+					args := append([]string{"--verify"}, tt.args...)
+					if mode == "json" {
+						args = append(args, "--json")
+					}
+					got := execute(t, d, f.repo.Path(), nil, args...)
+					if got.code == 0 || !strings.Contains(got.stderr, tt.message) {
+						t.Fatalf("run = %+v, want a non-zero exit with %q on stderr", got, tt.message)
+					}
+					if f.remoteTag("libs/a/v0.2.0") != f.merged || f.remoteTag("services/b/v0.1.1") != f.merged {
+						t.Fatal("the tags are not on origin")
+					}
+					if mode == "human" {
+						if want := strings.Join(released, ""); got.stdout != want {
+							t.Errorf("stdout = %q, want the releases %q", got.stdout, want)
+						}
+						return
+					}
+					var env struct {
+						Data Report `json:"data"`
+					}
+					if err := json.Unmarshal([]byte(got.stdout), &env); err != nil {
+						t.Fatalf("stdout %q: %v", got.stdout, err)
+					}
+					v := env.Data.Verification
+					if len(env.Data.Released) != 2 || env.Data.Released[1].Tag != "services/b/v0.1.1" || v == nil || v.OK ||
+						v.Verified == nil || v.Error == nil || v.Error.Code != tt.code || !strings.Contains(v.Error.Message, tt.message) {
+						t.Errorf("data = %+v, verification %+v; want both releases and the %s error", env.Data, v, tt.code)
+					}
+				})
+			}
+		})
 	}
 }
 

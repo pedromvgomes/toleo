@@ -1,6 +1,7 @@
 package publish
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/vipengele/modyard/internal/git/gittest"
+	"github.com/vipengele/modyard/internal/output"
 )
 
 // The hashes the origin serves for example.com/a v0.2.0.
@@ -30,14 +32,25 @@ const goSumB = "example.com/a v0.1.0 h1:old-zip=\n" +
 	"example.com/other v0.2.0 h1:other=\n" +
 	"not a go.sum line at all\n"
 
-// fakeGo is a GoRunner that records every run and answers it with respond.
+// fakeGo is a GoRunner that records every run, and the time left before the
+// deadline of its context, and answers it with respond.
 type fakeGo struct {
 	calls   []GoCmd
+	left    []time.Duration
 	respond func(c GoCmd) ([]byte, error)
 }
 
-func (f *fakeGo) run(c GoCmd) ([]byte, error) {
+// noDeadline is the time left recorded for a run whose context has no
+// deadline.
+const noDeadline = time.Duration(-1)
+
+func (f *fakeGo) run(ctx context.Context, c GoCmd) ([]byte, error) {
 	f.calls = append(f.calls, c)
+	left := noDeadline
+	if deadline, ok := ctx.Deadline(); ok {
+		left = time.Until(deadline)
+	}
+	f.left = append(f.left, left)
 	return f.respond(c)
 }
 
@@ -145,7 +158,7 @@ func TestVerifyMatchesTheGoSumLinesOfTheDependents(t *testing.T) {
 		}
 		return bothServed(c)
 	}}
-	v, err := Verify(r.deps(t, run, newClock()), r.targets(t), VerifyOptions{})
+	v, err := Verify(t.Context(), r.deps(t, run, newClock()), r.targets(t), VerifyOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +193,7 @@ func TestVerifyMatchesTheGoSumLinesOfTheDependents(t *testing.T) {
 func TestVerifyReportsATamperedGoSumLineWithBothHashes(t *testing.T) {
 	r := verifyRepo(strings.Replace(goSumB, "example.com/a v0.2.0/go.mod "+modSumA, "example.com/a v0.2.0/go.mod h1:tampered=", 1))
 	run := &fakeGo{respond: bothServed}
-	v, err := Verify(r.deps(t, run, newClock()), r.headTargets(t), VerifyOptions{Build: true})
+	v, err := Verify(t.Context(), r.deps(t, run, newClock()), r.headTargets(t), VerifyOptions{Build: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +225,7 @@ func TestVerifyRetriesWithExponentialBackoffUntilTheVersionResolves(t *testing.T
 		return bothServed(c)
 	}}
 	clock := newClock()
-	v, err := Verify(r.deps(t, run, clock), r.targets(t), VerifyOptions{})
+	v, err := Verify(t.Context(), r.deps(t, run, clock), r.targets(t), VerifyOptions{})
 	if err != nil || !v.OK {
 		t.Fatalf("verification = %+v, %v", v, err)
 	}
@@ -246,7 +259,7 @@ func TestVerifyFailsWhenTheVersionNeverResolves(t *testing.T) {
 			r := verifyRepo(goSumB)
 			run := &fakeGo{respond: func(GoCmd) ([]byte, error) { return []byte(tt.stdout), errors.New("exit status 1") }}
 			clock := newClock()
-			_, err := Verify(r.deps(t, run, clock), r.targets(t), VerifyOptions{Timeout: tt.timeout})
+			_, err := Verify(t.Context(), r.deps(t, run, clock), r.targets(t), VerifyOptions{Timeout: tt.timeout})
 			wantCode(t, err, CodeUnresolved, "example.com/a@v0.2.0 (libs/a/v0.2.0)", tt.reason)
 			if !reflect.DeepEqual(clock.slept, tt.waits) {
 				t.Errorf("waits = %v, want %v", clock.slept, tt.waits)
@@ -267,7 +280,7 @@ func TestVerifyRefusesADownloadWithoutHashes(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := verifyRepo(goSumB)
 			run := &fakeGo{respond: func(GoCmd) ([]byte, error) { return []byte(stdout), nil }}
-			_, err := Verify(r.deps(t, run, newClock()), r.targets(t), VerifyOptions{})
+			_, err := Verify(t.Context(), r.deps(t, run, newClock()), r.targets(t), VerifyOptions{})
 			wantCode(t, err, CodeVerify, "example.com/a@v0.2.0", stdout)
 		})
 	}
@@ -276,7 +289,7 @@ func TestVerifyRefusesADownloadWithoutHashes(t *testing.T) {
 func TestVerifyWithoutTargetsRunsNothing(t *testing.T) {
 	run := &fakeGo{}
 	d := VerifyDeps{Go: run.run, TempDir: func() (string, error) { return "", errors.New("not called") }}
-	v, err := Verify(d, nil, VerifyOptions{Build: true})
+	v, err := Verify(t.Context(), d, nil, VerifyOptions{Build: true})
 	if err != nil || !v.OK || v.Verified == nil || len(v.Verified) != 0 || len(run.calls) != 0 {
 		t.Errorf("verification = %+v, %v, runs %+v; want an empty success and no run", v, err, run.calls)
 	}
@@ -292,7 +305,7 @@ func TestVerifyFailsWithoutATemporaryModule(t *testing.T) {
 			run := &fakeGo{respond: bothServed}
 			d := r.deps(t, run, newClock())
 			d.TempDir = tempDir
-			_, err := Verify(d, r.targets(t), VerifyOptions{})
+			_, err := Verify(t.Context(), d, r.targets(t), VerifyOptions{})
 			wantCode(t, err, CodeVerify, "temporary module")
 			if len(run.calls) != 0 {
 				t.Errorf("go runs = %+v, want none", run.calls)
@@ -305,7 +318,7 @@ func TestVerifyFailsOnAnUnreadableGoSum(t *testing.T) {
 	r := verifyRepo(goSumB)
 	targets := r.targets(t)
 	r.git.FailNext("ShowFile", errors.New("object missing"))
-	_, err := Verify(r.deps(t, &fakeGo{respond: bothServed}, newClock()), targets, VerifyOptions{})
+	_, err := Verify(t.Context(), r.deps(t, &fakeGo{respond: bothServed}, newClock()), targets, VerifyOptions{})
 	wantCode(t, err, CodeGit, "libs/b/go.sum", r.merged, "object missing")
 }
 
@@ -324,7 +337,7 @@ func TestVerifyBuildsTheReleasedDependentsWithAnEmptyModuleCache(t *testing.T) {
 		return bothServed(c)
 	}}
 	dir := t.TempDir()
-	v, err := Verify(r.deps(t, run, newClock()), r.headTargets(t), VerifyOptions{Build: true, Dir: dir})
+	v, err := Verify(t.Context(), r.deps(t, run, newClock()), r.headTargets(t), VerifyOptions{Build: true, Dir: dir})
 	if err != nil || !v.OK {
 		t.Fatalf("verification = %+v, %v", v, err)
 	}
@@ -357,7 +370,7 @@ func TestVerifyBuildFails(t *testing.T) {
 		}
 		return bothServed(c)
 	}}
-	_, err := Verify(r.deps(t, run, newClock()), r.headTargets(t), VerifyOptions{Build: true})
+	_, err := Verify(t.Context(), r.deps(t, run, newClock()), r.headTargets(t), VerifyOptions{Build: true})
 	wantCode(t, err, CodeBuild, "libs/b", "missing go.sum entry")
 
 	d := r.deps(t, &fakeGo{respond: bothServed}, newClock())
@@ -368,7 +381,7 @@ func TestVerifyBuildFails(t *testing.T) {
 		}
 		return t.TempDir(), nil
 	}
-	_, err = Verify(d, r.headTargets(t), VerifyOptions{Build: true})
+	_, err = Verify(t.Context(), d, r.headTargets(t), VerifyOptions{Build: true})
 	wantCode(t, err, CodeVerify, "module cache", "disk full")
 }
 
@@ -382,13 +395,13 @@ func TestVerifyBuildRefusesATargetNotAtHeadBeforeAnyDownload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = Verify(d, r.targets(t), VerifyOptions{Build: true})
+	_, err = Verify(t.Context(), d, r.targets(t), VerifyOptions{Build: true})
 	wantCode(t, err, CodeUsage, "--build", "libs/a/v0.2.0", r.merged, head)
 	if len(run.calls) != 0 || made {
 		t.Errorf("go runs = %+v, temporary directory made = %v, want neither", run.calls, made)
 	}
 
-	v, err := Verify(d, r.targets(t), VerifyOptions{})
+	v, err := Verify(t.Context(), d, r.targets(t), VerifyOptions{})
 	if err != nil || !v.OK {
 		t.Errorf("without Build: verification = %+v, %v, want one that ignores HEAD", v, err)
 	}
@@ -397,7 +410,7 @@ func TestVerifyBuildRefusesATargetNotAtHeadBeforeAnyDownload(t *testing.T) {
 func TestVerifyBuildFailsWhenHeadDoesNotResolve(t *testing.T) {
 	r := verifyRepo(goSumB)
 	r.git.FailNext("ResolveRev", errors.New("not a repository"))
-	_, err := Verify(r.deps(t, &fakeGo{respond: bothServed}, newClock()), r.targets(t), VerifyOptions{Build: true})
+	_, err := Verify(t.Context(), r.deps(t, &fakeGo{respond: bothServed}, newClock()), r.targets(t), VerifyOptions{Build: true})
 	wantCode(t, err, CodeGit, "resolve HEAD", "not a repository")
 }
 
@@ -458,19 +471,81 @@ func TestTargetsOfRefuses(t *testing.T) {
 }
 
 func TestRunGoRunsTheGoBinaryWithTheEnvironment(t *testing.T) {
-	out, err := RunGo(GoCmd{Dir: t.TempDir(), Args: []string{"env", "GOWORK", "GOPROXY"}, Env: []string{"GOWORK=off", "GOPROXY=direct"}})
+	out, err := RunGo(t.Context(), GoCmd{Dir: t.TempDir(), Args: []string{"env", "GOWORK", "GOPROXY"}, Env: []string{"GOWORK=off", "GOPROXY=direct"}})
 	if err != nil || string(out) != "off\ndirect\n" {
 		t.Errorf("RunGo = %q, %v", out, err)
 	}
-	_, err = RunGo(GoCmd{Dir: t.TempDir(), Args: []string{"no-such-command"}})
+	_, err = RunGo(t.Context(), GoCmd{Dir: t.TempDir(), Args: []string{"no-such-command"}})
 	if err == nil || !strings.Contains(err.Error(), "go no-such-command: exit status") || !strings.Contains(err.Error(), "unknown command") {
 		t.Errorf("err = %v, want the exit status and the standard error", err)
 	}
 }
 
+func TestRunGoStopsWhenItsContextIsDone(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := RunGo(ctx, GoCmd{Dir: t.TempDir(), Args: []string{"version"}})
+	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "go version: ") {
+		t.Errorf("err = %v, want the run stopped by the cancelled context", err)
+	}
+
+	script := filepath.Join(t.TempDir(), "go")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nexec sleep 60\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Dir(script))
+	ctx, cancel = context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err = RunGo(ctx, GoCmd{Args: []string{"mod", "download"}})
+	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 30*time.Second {
+		t.Errorf("err = %v after %s, want the hung run stopped at its deadline", err, time.Since(start))
+	}
+}
+
+func TestVerifyBoundsEveryGoRun(t *testing.T) {
+	r := verifyRepo(goSumB)
+	failures := 2
+	run := &fakeGo{respond: func(c GoCmd) ([]byte, error) {
+		if c.Args[0] == "mod" && failures > 0 {
+			failures--
+			return nil, errors.New("unknown revision")
+		}
+		return bothServed(c)
+	}}
+	// A download runs until the timeout passes: 12s, then 10s after waiting 2s,
+	// then the 6s left after waiting 4s more, raised to MinDownload, as is the
+	// download of b. The build has the whole timeout of its own.
+	_, err := Verify(t.Context(), r.deps(t, run, newClock()), r.headTargets(t), VerifyOptions{Timeout: 12 * time.Second, Build: true, Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []time.Duration{12 * time.Second, 10 * time.Second, MinDownload, MinDownload, 12 * time.Second}
+	if len(run.left) != len(want) {
+		t.Fatalf("go runs = %+v, want %d", run.calls, len(want))
+	}
+	for i, w := range want {
+		if left := run.left[i]; left > w || left < w-time.Second {
+			t.Errorf("run %d (%q) has %s left, want about %s", i, run.calls[i].Args, left, w)
+		}
+	}
+}
+
+func TestVerificationOfAnErrorKeepsItsCode(t *testing.T) {
+	plain := errors.New("boom")
+	v := failedVerification(plain)
+	if v.OK || v.Verified == nil || len(v.Verified) != 0 || *v.Error != (output.ErrorBody{Message: "boom", Code: output.CodeInternal}) || v.Err() != plain {
+		t.Errorf("verification = %+v, want the internal error recorded", v)
+	}
+	coded := &output.Error{Code: CodeUnresolved, Message: "never resolved"}
+	if v := failedVerification(coded); v.Error.Code != CodeUnresolved || v.Err() != coded {
+		t.Errorf("verification = %+v, want the error's code", v)
+	}
+}
+
 func TestRunGoWithoutAGoBinary(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	if _, err := RunGo(GoCmd{Args: []string{"version"}}); err == nil {
+	if _, err := RunGo(t.Context(), GoCmd{Args: []string{"version"}}); err == nil {
 		t.Error("want a failure without go on PATH")
 	}
 }

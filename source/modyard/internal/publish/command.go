@@ -29,8 +29,9 @@ var (
 	VerifyOnlyFlag = spec.BoolFlag("verify-only", "publish nothing and verify the versions of --tags")
 	// TagsFlag names the tags --verify-only verifies.
 	TagsFlag = spec.StringFlag("tags", "the tags --verify-only verifies, separated by commas")
-	// TimeoutFlag bounds how long verifying waits for the versions to resolve.
-	TimeoutFlag = spec.StringFlag("timeout", "how long verifying waits for the versions to resolve", spec.Default(DefaultTimeout.String()))
+	// TimeoutFlag bounds how long verifying waits for the versions to resolve,
+	// and how long each --build build may run.
+	TimeoutFlag = spec.StringFlag("timeout", "how long verifying waits for the versions to resolve, and how long each --build build may run", spec.Default(DefaultTimeout.String()))
 	// BuildFlag builds the released dependents when verifying.
 	BuildFlag = spec.BoolFlag("build", "when verifying, also build every released dependent with a clean module cache; needs HEAD checked out at the release commit of every tag")
 )
@@ -43,8 +44,9 @@ type Report struct {
 	// Swept are the tags that existed without a GitHub Release and got one
 	// this run, in level order. It is empty, never null, when none did.
 	Swept []ReportRelease `json:"swept"`
-	// Verification is what --verify found. It is omitted without --verify
-	// and in a dry run, which releases nothing to verify.
+	// Verification is what --verify found, or the error that stopped it
+	// after the run released. It is omitted without --verify and in a dry
+	// run, which releases nothing to verify.
 	Verification *Verification `json:"verification,omitempty"`
 	// dryRun is true when nothing was changed. The changes a dry run would
 	// make are printed as it reaches them, so the human output adds nothing.
@@ -119,18 +121,19 @@ func Command(d CommandDeps) *spec.Command {
 			"get: it resolves from its origin, retried until --timeout, with go.sum hashes equal\n" +
 			"to those its release commit records in its workspace dependents. --build also\n" +
 			"builds every released dependent with a clean module cache; it builds the working\n" +
-			"tree, so it refuses a tag whose commit is not HEAD. A dry run releases\n" +
-			"nothing, so it verifies nothing. --verify-only publishes nothing and verifies\n" +
-			"the versions --tags names.",
+			"tree, so it refuses a tag whose commit is not HEAD, and stops each build still\n" +
+			"running after --timeout. A verification that fails still prints what the run\n" +
+			"released before the failure. A dry run releases nothing, so it verifies\n" +
+			"nothing. --verify-only publishes nothing and verifies the versions --tags names.",
 		Flags: []spec.Flag{BranchFlag, VerifyFlag, VerifyOnlyFlag, TagsFlag, TimeoutFlag, BuildFlag, output.DryRunFlag, output.JSONFlag},
-		Run: func(_ context.Context, inv *spec.Invocation) error {
+		Run: func(ctx context.Context, inv *spec.Invocation) error {
 			p := output.PrinterFor(inv)
 			vo, err := verifyOptionsOf(inv)
 			if err != nil {
 				return p.PrintError(Name, err)
 			}
 			if vo.only {
-				v, err := verifyOnly(d, inv, vo)
+				v, err := verifyOnly(ctx, d, inv, vo)
 				if err != nil {
 					return p.PrintError(Name, err)
 				}
@@ -139,7 +142,7 @@ func Command(d CommandDeps) *spec.Command {
 				}
 				return v.Err()
 			}
-			rep, err := run(d, inv, vo)
+			rep, err := run(ctx, d, inv, vo)
 			if err != nil {
 				return p.PrintError(Name, err)
 			}
@@ -199,13 +202,13 @@ func verifyDeps(d CommandDeps, g git.Git) VerifyDeps {
 
 // verifyOnly verifies the tags of vo in the repository in the working
 // directory of inv. Verifying changes nothing, so a dry run verifies too.
-func verifyOnly(d CommandDeps, inv *spec.Invocation, vo verifyOptions) (*Verification, error) {
+func verifyOnly(ctx context.Context, d CommandDeps, inv *spec.Invocation, vo verifyOptions) (*Verification, error) {
 	g := git.NewWithRunner(workDir(inv), d.Run)
 	targets, err := targetsOf(g, vo.tags)
 	if err != nil {
 		return nil, err
 	}
-	v, err := Verify(verifyDeps(d, g), targets, vo.opts)
+	v, err := Verify(ctx, verifyDeps(d, g), targets, vo.opts)
 	if err != nil {
 		return nil, err
 	}
@@ -223,8 +226,10 @@ func workDir(inv *spec.Invocation) string {
 
 // run publishes the release plan of the repository in the working directory
 // of inv and, under --verify and outside a dry run, verifies what it
-// released.
-func run(d CommandDeps, inv *spec.Invocation, vo verifyOptions) (Report, error) {
+// released. A verification that fails once tags are pushed leaves the
+// report of what was released, with the failure in its Verification, so the
+// release is printed before the failure is returned.
+func run(ctx context.Context, d CommandDeps, inv *spec.Invocation, vo verifyOptions) (Report, error) {
 	dir := workDir(inv)
 	getenv := func(key string) string {
 		v, _ := inv.Env.LookupEnv(key)
@@ -243,10 +248,8 @@ func run(d CommandDeps, inv *spec.Invocation, vo verifyOptions) (Report, error) 
 		for i, r := range pending {
 			pre[i] = Target{Release: r, Commit: res.Commit}
 		}
-		if len(pre) > 0 {
-			if err := RequireHead(g, pre); err != nil {
-				return Report{}, err
-			}
+		if err := RequireHead(g, pre); err != nil {
+			return Report{}, err
 		}
 	}
 	out, err := Publish(PublishDeps{
@@ -265,9 +268,9 @@ func run(d CommandDeps, inv *spec.Invocation, vo verifyOptions) (Report, error) 
 	for i, p := range out.Released {
 		targets[i] = Target{Release: p.Release, Commit: res.Commit, Workspace: res.Workspace}
 	}
-	v, err := Verify(verifyDeps(d, g), targets, vo.opts)
+	v, err := Verify(ctx, verifyDeps(d, g), targets, vo.opts)
 	if err != nil {
-		return Report{}, err
+		v = failedVerification(err)
 	}
 	rep.Verification = &v
 	return rep, nil

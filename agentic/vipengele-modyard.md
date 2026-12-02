@@ -136,7 +136,9 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   lines its release commit records in the workspace dependents. `--build` also builds the released
   dependents with a clean module cache and needs HEAD at the release commit. `--verify-only --tags`
   publishes nothing. The result is the `verification` field of the JSON data, absent in a dry run;
-  the go command, clock, sleep and temp dirs are seams on `CommandDeps`.
+  a verification that cannot finish after the push still prints the releases, with the failure as
+  `verification.error`. Every go run gets a context bound by `--timeout`; the go command, clock,
+  sleep and temp dirs are seams on `CommandDeps`.
 - Releases are signed with the minisign key embedded from `internal/app/minisign.pub`.
 
 ## Coverage
