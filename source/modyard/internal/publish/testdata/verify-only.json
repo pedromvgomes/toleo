@@ -1,0 +1,21 @@
+{
+  "schema": 2,
+  "command": "publish",
+  "data": {
+    "verified": [
+      {
+        "tag": "libs/a/v0.2.0",
+        "sum": "h1:zip-a=",
+        "gomod_sum": "h1:mod-a=",
+        "matches": true
+      },
+      {
+        "tag": "services/b/v0.1.1",
+        "sum": "h1:zip-b=",
+        "gomod_sum": "h1:mod-b=",
+        "matches": true
+      }
+    ],
+    "ok": true
+  }
+}

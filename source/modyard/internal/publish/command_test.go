@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,10 +41,19 @@ type cmdResult struct {
 // execute runs the command in dir with deps d, the environment env and args.
 func execute(t *testing.T, d CommandDeps, dir string, env map[string]string, args ...string) cmdResult {
 	t.Helper()
-	var stdout, stderr bytes.Buffer
+	var stdout bytes.Buffer
+	res := executeTo(t, &stdout, d, dir, env, args...)
+	res.stdout = stdout.String()
+	return res
+}
+
+// executeTo is execute with the standard output going to stdout.
+func executeTo(t *testing.T, stdout io.Writer, d CommandDeps, dir string, env map[string]string, args ...string) cmdResult {
+	t.Helper()
+	var stderr bytes.Buffer
 	e := &spec.Env{
 		WorkDir: dir,
-		Stdout:  &stdout,
+		Stdout:  stdout,
 		Stderr:  &stderr,
 		LookupEnv: func(key string) (string, bool) {
 			v, ok := env[key]
@@ -54,7 +64,7 @@ func execute(t *testing.T, d CommandDeps, dir string, env map[string]string, arg
 	app := cli.New(spec.Identity{Name: "modyard", Owner: "vipengele", Repo: "modyard", EnvPrefix: "MODYARD", DirName: "modyard"})
 	app.Add(Command(d))
 	code := app.ExecuteArgs(e, append([]string{Name}, args...))
-	return cmdResult{code: code, stdout: stdout.String(), stderr: stderr.String()}
+	return cmdResult{code: code, stderr: stderr.String()}
 }
 
 // fixture is a repository with a merged release plan, its bare origin and the
@@ -108,6 +118,7 @@ func newFixture(t *testing.T, edit func(*planfile.File)) fixture {
 	r.Write("libs/a/CHANGELOG.md", "# Changelog\n\n## v0.2.0 - 2026-12-01\n\n### Features\n\n- add a\n")
 	r.Write("services/b/go.mod", "module example.com/b\n\ngo 1.22\n\nrequire example.com/a v0.2.0\n")
 	r.Write("services/b/CHANGELOG.md", "# Changelog\n\n## v0.1.1 - 2026-12-01\n\n### Dependencies\n\n- example.com/a v0.2.0\n")
+	r.Write("services/b/go.sum", "example.com/a v0.2.0 "+sumA+"\nexample.com/a v0.2.0/go.mod "+modSumA+"\n")
 	r.Commit("feat: add a", ".")
 	f := planfile.File{Version: planfile.SchemaVersion, Releases: []planfile.Release{
 		{Path: "libs/a", Module: "example.com/a", Previous: "v0.1.0", Version: "v0.2.0", Level: 0,
@@ -403,5 +414,317 @@ func TestRunURLNeedsEveryVariable(t *testing.T) {
 func TestHumanReportsAFailingWriter(t *testing.T) {
 	if err := (Report{}).human(failWriter{}); err == nil {
 		t.Error("want the writer's failure")
+	}
+}
+
+// verifyDeps are the fixture's deps with run as the go command and clock
+// pacing the retries.
+func (f fixture) verifyDeps(t *testing.T, run *fakeGo, clock *fakeClock) CommandDeps {
+	d := f.deps()
+	d.Go = run.run
+	d.Now = clock.Now
+	d.Sleep = clock.Sleep
+	d.TempDir = func() (string, error) { return os.MkdirTemp(t.TempDir(), "verify-") }
+	return d
+}
+
+// releasedServed serves the fixture's releases, a with the hashes its
+// dependent's go.sum records.
+var releasedServed = served(map[string][2]string{
+	"example.com/a@v0.2.0": {sumA, modSumA},
+	"example.com/b@v0.1.1": {"h1:zip-b=", "h1:mod-b="},
+})
+
+func TestPublishVerifyVerifiesWhatTheRunReleased(t *testing.T) {
+	f := newFixture(t, nil)
+	f.repo.Run("reset", "-q", "--hard", f.merged)
+	run := &fakeGo{respond: releasedServed}
+	got := execute(t, f.verifyDeps(t, run, newClock()), f.repo.Path(), nil, "--verify", "--build", "--json")
+	if got.code != 0 {
+		t.Fatalf("run = %+v", got)
+	}
+	golden(t, "publish-verify.json", got.stdout)
+	downloads := run.downloads()
+	if len(downloads) != 2 || downloads[0].Args[3] != "example.com/a@v0.2.0" || downloads[1].Args[3] != "example.com/b@v0.1.1" {
+		t.Errorf("downloads = %+v, want the two released versions", downloads)
+	}
+	if b := run.calls[len(run.calls)-1]; b.Args[0] != "build" || b.Dir != filepath.Join(f.repo.Path(), "services", "b") {
+		t.Errorf("last go run = %+v, want the build of services/b", b)
+	}
+}
+
+func TestPublishVerifyBuildChecksHeadOnlyForWhatItTags(t *testing.T) {
+	f := newFixture(t, nil)
+	f.repo.Run("reset", "-q", "--hard", f.merged)
+	run := &fakeGo{respond: releasedServed}
+	if got := execute(t, f.verifyDeps(t, run, newClock()), f.repo.Path(), nil, "--verify", "--build", "--json"); got.code != 0 {
+		t.Fatalf("first run = %+v", got)
+	}
+	f.repo.Run("commit", "-q", "--allow-empty", "-m", "chore: move on")
+	run = &fakeGo{respond: releasedServed}
+	got := execute(t, f.verifyDeps(t, run, newClock()), f.repo.Path(), nil, "--verify", "--build")
+	if got.code != 0 || got.stdout != "nothing to release\n" {
+		t.Errorf("second run = %+v, want exit 0 and nothing to release", got)
+	}
+	if len(run.calls) != 0 {
+		t.Errorf("go runs = %+v, want none", run.calls)
+	}
+}
+
+func TestPublishVerifyBuildRefusesBeforeTaggingWhenHeadIsNotTheReleaseCommit(t *testing.T) {
+	f := newFixture(t, nil)
+	run := &fakeGo{respond: releasedServed}
+	got := execute(t, f.verifyDeps(t, run, newClock()), f.repo.Path(), nil, "--verify", "--build", "--json")
+	if got.code == 0 || !strings.Contains(got.stdout, `"code": "usage"`) || !strings.Contains(got.stdout, f.merged) {
+		t.Errorf("run = %+v, want the usage error naming the release commit", got)
+	}
+	if tags := f.repo.Run("tag", "-l"); tags != "libs/a/v0.1.0\nservices/b/v0.1.0" {
+		t.Errorf("tags = %q, want no new tag", tags)
+	}
+	if tag := f.remoteTag("libs/a/v0.2.0"); tag != "" {
+		t.Errorf("origin tag = %q, want none", tag)
+	}
+	if n := len(f.gh.Calls()); n != 0 {
+		t.Errorf("GitHub calls = %d, want none", n)
+	}
+	if len(run.calls) != 0 {
+		t.Errorf("go runs = %+v, want none", run.calls)
+	}
+}
+
+func TestPublishVerifyPrintsOneLinePerTag(t *testing.T) {
+	f := newFixture(t, nil)
+	got := execute(t, f.verifyDeps(t, &fakeGo{respond: releasedServed}, newClock()), f.repo.Path(), nil, "--verify")
+	want := "released libs/a v0.2.0 as libs/a/v0.2.0: https://github.com/fake/repo/releases/tag/libs/a/v0.2.0\n" +
+		"released services/b v0.1.1 as services/b/v0.1.1: https://github.com/fake/repo/releases/tag/services/b/v0.1.1\n" +
+		"verified libs/a/v0.2.0: " + sumA + " " + modSumA + "\n" +
+		"verified services/b/v0.1.1: h1:zip-b= h1:mod-b=\n"
+	if got.code != 0 || got.stdout != want {
+		t.Errorf("run = %+v, want %q", got, want)
+	}
+}
+
+func TestPublishVerifyMismatchFails(t *testing.T) {
+	f := newFixture(t, nil)
+	run := &fakeGo{respond: served(map[string][2]string{
+		"example.com/a@v0.2.0": {"h1:other-zip=", modSumA},
+		"example.com/b@v0.1.1": {"h1:zip-b=", "h1:mod-b="},
+	})}
+	got := execute(t, f.verifyDeps(t, run, newClock()), f.repo.Path(), nil, "--verify", "--json")
+	if got.code == 0 {
+		t.Fatalf("run = %+v, want a non-zero exit", got)
+	}
+	for _, part := range []string{`"matches": false`, `"ok": false`, `"released": [`} {
+		if !strings.Contains(got.stdout, part) {
+			t.Errorf("stdout %q lacks %q", got.stdout, part)
+		}
+	}
+	for _, part := range []string{"example.com/a v0.2.0", sumA, "h1:other-zip="} {
+		if !strings.Contains(got.stderr, part) {
+			t.Errorf("stderr %q lacks %q", got.stderr, part)
+		}
+	}
+}
+
+func TestPublishVerifyInADryRunVerifiesNothing(t *testing.T) {
+	f := newFixture(t, nil)
+	run := &fakeGo{respond: releasedServed}
+	got := execute(t, f.verifyDeps(t, run, newClock()), f.repo.Path(), nil, "--verify", "--dry-run", "--json")
+	if got.code != 0 || strings.Contains(got.stdout, "verification") {
+		t.Errorf("run = %+v, want a report without a verification", got)
+	}
+	if len(run.calls) != 0 {
+		t.Errorf("go runs = %+v, want none", run.calls)
+	}
+}
+
+func TestPublishVerifyFailurePrintsWhatTheRunReleased(t *testing.T) {
+	never := func(GoCmd) ([]byte, error) { return nil, errors.New("unknown revision") }
+	unbuildable := func(c GoCmd) ([]byte, error) {
+		if c.Args[0] == "build" {
+			return nil, errors.New("missing go.sum entry")
+		}
+		return releasedServed(c)
+	}
+	tests := map[string]struct {
+		respond func(GoCmd) ([]byte, error)
+		// noTempDir makes every temporary directory fail.
+		noTempDir bool
+		args      []string
+		code      string
+		message   string
+	}{
+		"unresolved":        {respond: never, args: []string{"--timeout", "10s"}, code: CodeUnresolved, message: "within 10s"},
+		"build failure":     {respond: unbuildable, args: []string{"--build"}, code: CodeBuild, message: "missing go.sum entry"},
+		"no temporary root": {respond: releasedServed, noTempDir: true, code: CodeVerify, message: "no space left"},
+	}
+	released := []string{
+		"released libs/a v0.2.0 as libs/a/v0.2.0: https://github.com/fake/repo/releases/tag/libs/a/v0.2.0\n",
+		"released services/b v0.1.1 as services/b/v0.1.1: https://github.com/fake/repo/releases/tag/services/b/v0.1.1\n",
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			for _, mode := range []string{"json", "human"} {
+				t.Run(mode, func(t *testing.T) {
+					f := newFixture(t, nil)
+					f.repo.Run("reset", "-q", "--hard", f.merged)
+					d := f.verifyDeps(t, &fakeGo{respond: tt.respond}, newClock())
+					if tt.noTempDir {
+						d.TempDir = func() (string, error) { return "", errors.New("no space left") }
+					}
+					args := append([]string{"--verify"}, tt.args...)
+					if mode == "json" {
+						args = append(args, "--json")
+					}
+					got := execute(t, d, f.repo.Path(), nil, args...)
+					if got.code == 0 || !strings.Contains(got.stderr, tt.message) {
+						t.Fatalf("run = %+v, want a non-zero exit with %q on stderr", got, tt.message)
+					}
+					if f.remoteTag("libs/a/v0.2.0") != f.merged || f.remoteTag("services/b/v0.1.1") != f.merged {
+						t.Fatal("the tags are not on origin")
+					}
+					if mode == "human" {
+						if want := strings.Join(released, ""); got.stdout != want {
+							t.Errorf("stdout = %q, want the releases %q", got.stdout, want)
+						}
+						return
+					}
+					var env struct {
+						Data Report `json:"data"`
+					}
+					if err := json.Unmarshal([]byte(got.stdout), &env); err != nil {
+						t.Fatalf("stdout %q: %v", got.stdout, err)
+					}
+					v := env.Data.Verification
+					if len(env.Data.Released) != 2 || env.Data.Released[1].Tag != "services/b/v0.1.1" || v == nil || v.OK ||
+						v.Verified == nil || v.Error == nil || v.Error.Code != tt.code || !strings.Contains(v.Error.Message, tt.message) {
+						t.Errorf("data = %+v, verification %+v; want both releases and the %s error", env.Data, v, tt.code)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestPublishVerifyOnlyVerifiesTheTagsAndPublishesNothing(t *testing.T) {
+	f := newFixture(t, nil)
+	if got := f.run(t); got.code != 0 {
+		t.Fatalf("publish = %+v", got)
+	}
+	for _, args := range [][]string{
+		{"--verify-only", "--tags", "libs/a/v0.2.0, services/b/v0.1.1", "--json"},
+		{"--verify-only", "--tags", "libs/a/v0.2.0,services/b/v0.1.1", "--dry-run", "--json"},
+	} {
+		run := &fakeGo{respond: releasedServed}
+		got := execute(t, f.verifyDeps(t, run, newClock()), f.repo.Path(), nil, args...)
+		if got.code != 0 {
+			t.Fatalf("%q = %+v", args, got)
+		}
+		golden(t, "verify-only.json", got.stdout)
+		if len(run.calls) != 2 {
+			t.Errorf("%q ran go %d times, want a download per tag", args, len(run.calls))
+		}
+	}
+	if n := len(f.gh.CallsTo("CreateRelease")); n != 2 {
+		t.Errorf("CreateRelease calls = %d, want the publish's 2 alone", n)
+	}
+
+	got := execute(t, f.verifyDeps(t, &fakeGo{respond: releasedServed}, newClock()), f.repo.Path(), nil, "--verify-only", "--tags", "libs/a/v0.2.0")
+	if want := "verified libs/a/v0.2.0: " + sumA + " " + modSumA + "\n"; got.code != 0 || got.stdout != want {
+		t.Errorf("run = %+v, want %q", got, want)
+	}
+}
+
+func TestPublishVerifyOnlyBuildNeedsHeadAtTheTagsCommit(t *testing.T) {
+	f := newFixture(t, nil)
+	if got := f.run(t); got.code != 0 {
+		t.Fatalf("publish = %+v", got)
+	}
+	run := &fakeGo{respond: releasedServed}
+	got := execute(t, f.verifyDeps(t, run, newClock()), f.repo.Path(), nil,
+		"--verify-only", "--tags", "libs/a/v0.2.0,services/b/v0.1.1", "--build", "--json")
+	if got.code == 0 || !strings.Contains(got.stdout, `"code": "usage"`) || !strings.Contains(got.stdout, f.merged) {
+		t.Errorf("run = %+v, want the usage error naming the tag's commit", got)
+	}
+	if len(run.calls) != 0 {
+		t.Errorf("go runs = %+v, want none", run.calls)
+	}
+
+	f.repo.Run("reset", "-q", "--hard", f.merged)
+	run = &fakeGo{respond: releasedServed}
+	got = execute(t, f.verifyDeps(t, run, newClock()), f.repo.Path(), nil,
+		"--verify-only", "--tags", "libs/a/v0.2.0,services/b/v0.1.1", "--build", "--json")
+	if got.code != 0 {
+		t.Fatalf("run = %+v, want the build of the tag at HEAD", got)
+	}
+	if b := run.calls[len(run.calls)-1]; b.Args[0] != "build" {
+		t.Errorf("last go run = %+v, want a build", b)
+	}
+}
+
+func TestPublishVerifyOnlyFails(t *testing.T) {
+	f := newFixture(t, nil)
+	if got := f.run(t); got.code != 0 {
+		t.Fatalf("publish = %+v", got)
+	}
+	never := &fakeGo{respond: func(GoCmd) ([]byte, error) { return nil, errors.New("unknown revision") }}
+	tampered := &fakeGo{respond: served(map[string][2]string{"example.com/a@v0.2.0": {sumA, "h1:other-mod="}})}
+	tests := map[string]struct {
+		run   *fakeGo
+		tags  string
+		parts []string
+	}{
+		"unknown tag": {run: &fakeGo{}, tags: "libs/a/v9.9.9", parts: []string{`"code": "git"`}},
+		"unresolved":  {run: never, tags: "libs/a/v0.2.0", parts: []string{`"code": "unresolved"`}},
+		"mismatch":    {run: tampered, tags: "libs/a/v0.2.0", parts: []string{`"matches": false`, `"ok": false`}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			got := execute(t, f.verifyDeps(t, tt.run, newClock()), f.repo.Path(), nil, "--verify-only", "--tags", tt.tags, "--json")
+			if got.code == 0 {
+				t.Fatalf("run = %+v, want a non-zero exit", got)
+			}
+			for _, p := range tt.parts {
+				if !strings.Contains(got.stdout, p) {
+					t.Errorf("stdout %q lacks %q", got.stdout, p)
+				}
+			}
+		})
+	}
+}
+
+func TestPublishVerificationUsageErrors(t *testing.T) {
+	tests := map[string][]string{
+		"--verify and --verify-only exclude each other":            {"--verify", "--verify-only", "--tags", "v1.0.0"},
+		"--tags needs --verify-only":                               {"--tags", "v1.0.0"},
+		"--verify-only needs --tags":                               {"--verify-only", "--tags", " , "},
+		"--build needs --verify or --verify-only":                  {"--build"},
+		`--timeout \"soon\" is not a positive duration such as 5m`: {"--verify", "--timeout", "soon"},
+		`--timeout \"0s\" is not a positive duration such as 5m`:   {"--verify", "--timeout", "0s"},
+	}
+	for want, args := range tests {
+		t.Run(want, func(t *testing.T) {
+			f := newFixture(t, nil)
+			got := f.run(t, append(args, "--json")...)
+			if got.code == 0 || !strings.Contains(got.stdout, `"code": "usage"`) || !strings.Contains(got.stdout, want) {
+				t.Errorf("run = %+v, want the usage error %q", got, want)
+			}
+			if tags := f.repo.Run("tag", "-l"); tags != "libs/a/v0.1.0\nservices/b/v0.1.0" {
+				t.Errorf("tags = %q, want no new tag", tags)
+			}
+		})
+	}
+}
+
+func TestPublishReportsAFailingStdout(t *testing.T) {
+	f := newFixture(t, nil)
+	got := executeTo(t, failWriter{}, f.verifyDeps(t, &fakeGo{respond: releasedServed}, newClock()), f.repo.Path(), nil, "--json")
+	if got.code == 0 || !strings.Contains(got.stderr, "disk full") {
+		t.Errorf("publish = %+v, want the writer's failure", got)
+	}
+	got = executeTo(t, failWriter{}, f.verifyDeps(t, &fakeGo{respond: releasedServed}, newClock()), f.repo.Path(), nil,
+		"--verify-only", "--tags", "libs/a/v0.2.0", "--json")
+	if got.code == 0 || !strings.Contains(got.stderr, "disk full") {
+		t.Errorf("verify-only = %+v, want the writer's failure", got)
 	}
 }
