@@ -18,6 +18,7 @@ import (
 
 	modzip "golang.org/x/mod/zip"
 
+	"github.com/vipengele/modyard/internal/git"
 	"github.com/vipengele/modyard/internal/git/gittest"
 )
 
@@ -349,6 +350,62 @@ func TestArchiveWithRunnerArchivesTheCommitInABorrowingBareRepository(t *testing
 	}
 	if g.attributes != archiveAttributes {
 		t.Errorf("attributes = %q, want %q", g.attributes, archiveAttributes)
+	}
+}
+
+func TestArchiveWithRunnerNamesEachPathLiterally(t *testing.T) {
+	g := &fakeGit{t: t, archive: archiveOf(t, map[string]string{"libs/a/go.mod": "module a\n"})}
+	if _, err := ArchiveWithRunner(g.run, "/repo", "HEAD", "libs/[a]", "LICENSE"); err != nil {
+		t.Fatal(err)
+	}
+	want := "-c core.autocrlf=input -c core.eol=lf archive --format=zip --end-of-options c0ffee :(literal)libs/[a] :(literal)LICENSE"
+	if got := g.calls[len(g.calls)-1]; got != want {
+		t.Errorf("archive call = %q, want %q", got, want)
+	}
+}
+
+// TestArchiveOfModulePathsBuildsTheSameModuleZip archives only a module's directory and the
+// root LICENSE, and expects the module zip built from it to equal the one built from the
+// whole tree: the root's attributes still apply, a nested module is still left out and the
+// root LICENSE is still added.
+func TestArchiveOfModulePathsBuildsTheSameModuleZip(t *testing.T) {
+	r := gittest.NewRepo(t)
+	r.Write("LICENSE", "root licence\n")
+	r.Write(".gitattributes", "libs/a/crlf.txt text eol=crlf\nlibs/a/ignored.txt export-ignore\n")
+	r.Write("libs/other.txt", "outside every module\n")
+	r.Write("libs/ab/go.mod", "module example.com/ab\n")
+	r.Write("libs/a/go.mod", "module "+modA+"\n")
+	r.Write("libs/a/crlf.txt", "one\ntwo\n")
+	r.Write("libs/a/ignored.txt", "kept\n")
+	r.Write("libs/a/nested/go.mod", "module "+modA+"/nested\n")
+	r.Commit("feat: modules", ".")
+
+	full, err := Archive(r.Path(), "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	part, err := ArchiveWithRunner(git.RunGit, r.Path(), "HEAD", "libs/a", "LICENSE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"libs/other.txt", "libs/ab/go.mod"} {
+		if _, err := fs.Stat(part, name); err == nil {
+			t.Errorf("%s is in the archive of libs/a and LICENSE", name)
+		}
+	}
+	var want, got bytes.Buffer
+	if err := ModuleZip(full, "libs/a", modA, "v0.1.0", &want); err != nil {
+		t.Fatal(err)
+	}
+	if err := ModuleZip(part, "libs/a", modA, "v0.1.0", &got); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got.Bytes(), want.Bytes()) {
+		t.Errorf("module zip = %v, want %v", zipContents(t, got.Bytes()), zipContents(t, want.Bytes()))
+	}
+	if files := zipContents(t, got.Bytes()); files["crlf.txt"] != "one\r\ntwo\r\n" ||
+		files["LICENSE"] != "root licence\n" {
+		t.Errorf("module zip = %v", files)
 	}
 }
 

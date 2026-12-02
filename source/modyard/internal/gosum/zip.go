@@ -46,7 +46,11 @@ func Archive(repoDir, rev string) (fs.FS, error) {
 // archiveAttributes, and git runs with core.autocrlf=input and core.eol=lf, so the output
 // does not depend on the host's line-ending settings. The tree is the commit's: untracked
 // and ignored files are never in it.
-func ArchiveWithRunner(run git.Runner, repoDir, rev string) (fs.FS, error) {
+//
+// Given paths, the archive holds only the files at or under them, each a slash-separated
+// path taken literally, and git fails when one names nothing in the tree. The attributes
+// of the whole tree still apply to the files archived.
+func ArchiveWithRunner(run git.Runner, repoDir, rev string, paths ...string) (fs.FS, error) {
 	out, err := gitIn(run, repoDir, "rev-parse", "--verify", "--end-of-options", rev+"^{commit}")
 	if err != nil {
 		return nil, err
@@ -75,8 +79,11 @@ func ArchiveWithRunner(run git.Runner, repoDir, rev string) (fs.FS, error) {
 	if err := os.WriteFile(filepath.Join(bare, "info", "attributes"), []byte(archiveAttributes), 0o600); err != nil {
 		return nil, err
 	}
-	archive, err := gitIn(run, bare, "-c", "core.autocrlf=input", "-c", "core.eol=lf",
-		"archive", "--format=zip", "--end-of-options", commit)
+	args := []string{"-c", "core.autocrlf=input", "-c", "core.eol=lf", "archive", "--format=zip", "--end-of-options", commit}
+	for _, p := range paths {
+		args = append(args, ":(literal)"+p)
+	}
+	archive, err := gitIn(run, bare, args...)
 	if err != nil {
 		return nil, err
 	}

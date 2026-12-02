@@ -1,0 +1,679 @@
+package release
+
+import (
+	"bytes"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/vipengele/modyard/internal/config"
+	"github.com/vipengele/modyard/internal/git"
+	"github.com/vipengele/modyard/internal/git/gittest"
+	"github.com/vipengele/modyard/internal/gosum"
+	"github.com/vipengele/modyard/internal/guard"
+	"github.com/vipengele/modyard/internal/output"
+	"github.com/vipengele/modyard/internal/planfile"
+	"github.com/vipengele/modyard/internal/workspace"
+)
+
+// The release repository: b requires a, and c requires b alone, so c reaches a only through
+// b. Every module is tagged v0.1.0, and a already has a changelog.
+const writeConfig = `version: 1
+modules:
+  - path: libs/a
+    tag_prefix: libs/a/
+  - path: libs/b
+    tag_prefix: libs/b/
+  - path: libs/c
+    tag_prefix: libs/c/
+`
+
+const (
+	sumA1 = "example.com/a v0.1.0 h1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=\n" +
+		"example.com/a v0.1.0/go.mod h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n"
+	sumB1 = "example.com/b v0.1.0 h1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb=\n" +
+		"example.com/b v0.1.0/go.mod h1:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=\n"
+	sumExt = "example.org/ext v1.0.0/go.mod h1:EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE=\n"
+)
+
+func releaseRepo(t *testing.T) *gittest.Repo {
+	t.Helper()
+	r := gittest.NewRepo(t)
+	r.Write(".modyard.yaml", writeConfig)
+	r.Write("LICENSE", "the licence\n")
+	r.Write("libs/a/go.mod", "module example.com/a\n\ngo 1.22\n")
+	r.Write("libs/a/a.go", "package a\n")
+	r.Write("libs/a/CHANGELOG.md", "# Changelog\n\n## v0.1.0 - 2026-01-01\n\n- first\n")
+	r.Write("libs/b/go.mod", "module example.com/b\n\ngo 1.22\n\nrequire example.com/a v0.1.0\n")
+	r.Write("libs/b/go.sum", sumA1)
+	r.Write("libs/b/b.go", "package b\n")
+	r.Write("libs/c/go.mod", "module example.com/c\n\ngo 1.22\n\nrequire example.com/b v0.1.0\n")
+	r.Write("libs/c/go.sum", "example.com/a v0.1.0/go.mod h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n"+sumB1+sumExt)
+	r.Write("libs/c/c.go", "package c\n")
+	r.Commit("chore: start", ".")
+	for _, m := range []string{"a", "b", "c"} {
+		r.Tag("libs/" + m + "/v0.1.0")
+	}
+	return r
+}
+
+// releases are a release of every module of releaseRepo at v0.2.0.
+func releases() []Release {
+	return []Release{
+		{Dir: "libs/a", Module: "example.com/a", Previous: "v0.1.0", Version: "v0.2.0", Level: 0,
+			Reason: planfile.ReasonChanged, Notes: "## v0.2.0 - 2026-12-01\n\n### Features\n\n- add thing (abc1234)\n"},
+		{Dir: "libs/b", Module: "example.com/b", Previous: "v0.1.0", Version: "v0.2.0", Level: 1,
+			Reason: planfile.ReasonCascade, Notes: "## v0.2.0 - 2026-12-01\n\n### Other changes\n\n- Require example.com/a v0.2.0"},
+		{Dir: "libs/c", Module: "example.com/c", Previous: "v0.1.0", Version: "v0.2.0", Level: 2,
+			Reason: planfile.ReasonCascade, Notes: "## v0.2.0 - 2026-12-01\n\n### Other changes\n\n- Require example.com/b v0.2.0\n"},
+	}
+}
+
+func preparedAt(t *testing.T, r *gittest.Repo, rels []Release) Prepared {
+	t.Helper()
+	fsys := os.DirFS(r.Path())
+	cfg, err := config.Load(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := workspace.Load(fsys, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Prepared{Config: cfg, Workspace: ws, Result: Result{Head: r.Run("rev-parse", "HEAD"), Releases: rels}}
+}
+
+var errInjected = errors.New("injected")
+
+// gitRunner runs the git binary, failing every command fail matches.
+func gitRunner(fail func(cmd string) bool) git.Runner {
+	return func(dir string, args ...string) ([]byte, error) {
+		if fail != nil && fail(strings.Join(args, " ")) {
+			return nil, errInjected
+		}
+		return git.RunGit(dir, args...)
+	}
+}
+
+// faults is the OS file system, except that each operation named in fail fails for every
+// path ending in the suffix it maps to, and WriteFile silently writes nothing to a path
+// ending in drop.
+type faults struct {
+	osFiles
+	fail map[string]string
+	drop string
+}
+
+func (f *faults) hit(op, name string) error {
+	if suffix, ok := f.fail[op]; ok && strings.HasSuffix(filepath.ToSlash(name), suffix) {
+		return errInjected
+	}
+	return nil
+}
+
+func (f *faults) WriteFile(name string, data []byte, perm fs.FileMode) error {
+	if f.drop != "" && strings.HasSuffix(name, f.drop) {
+		return nil
+	}
+	if err := f.hit("WriteFile", name); err != nil {
+		return err
+	}
+	return f.osFiles.WriteFile(name, data, perm)
+}
+
+func (f *faults) Rename(oldpath, newpath string) error {
+	if err := f.hit("Rename", newpath); err != nil {
+		return err
+	}
+	return f.osFiles.Rename(oldpath, newpath)
+}
+
+func (f *faults) Remove(name string) error {
+	if err := f.hit("Remove", name); err != nil {
+		return err
+	}
+	return f.osFiles.Remove(name)
+}
+
+func (f *faults) Mkdir(name string, perm fs.FileMode) error {
+	if err := f.hit("Mkdir", name); err != nil {
+		return err
+	}
+	return f.osFiles.Mkdir(name, perm)
+}
+
+func (f *faults) MkdirTemp(dir, pattern string) (string, error) {
+	if err := f.hit("MkdirTemp", pattern); err != nil {
+		return "", err
+	}
+	return f.osFiles.MkdirTemp(dir, pattern)
+}
+
+func (f *faults) RemoveAll(path string) error {
+	if err := f.hit("RemoveAll", path); err != nil {
+		return errors.Join(err, f.osFiles.RemoveAll(path))
+	}
+	return f.osFiles.RemoveAll(path)
+}
+
+func newTestWriter(r *gittest.Repo, fail func(string) bool, f files, fx output.Effects) *Writer {
+	w := NewWriter(r.Path(), gitRunner(fail), fx)
+	if f != nil {
+		w.files = f
+	}
+	return w
+}
+
+func readFile(t *testing.T, r *gittest.Repo, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(r.Path(), filepath.FromSlash(name)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// assertUntouched fails unless the working tree is HEAD's, with no file added or left over.
+func assertUntouched(t *testing.T, r *gittest.Repo) {
+	t.Helper()
+	if status := r.Run("status", "--porcelain", "--untracked-files=all", "--ignored"); status != "" {
+		t.Errorf("working tree changed:\n%s", status)
+	}
+}
+
+// goSumLines returns the two go.sum lines the go command records for dir's module at
+// version, read off the archive of HEAD.
+func goSumLines(t *testing.T, r *gittest.Repo, dir, modulePath, version string) string {
+	t.Helper()
+	tree, err := gosum.Archive(r.Path(), "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	zipPath := filepath.Join(t.TempDir(), "m.zip")
+	f, err := os.Create(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gosum.ModuleZip(tree, dir, modulePath, version, f); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	zipHash, modHash, err := gosum.Hashes(zipPath, []byte(r.Run("cat-file", "blob", "HEAD:"+dir+"/go.mod")+"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return modulePath + " " + version + " " + zipHash + "\n" + modulePath + " " + version + "/go.mod " + modHash + "\n"
+}
+
+func TestWriteProducesTheReleaseCommitsTreesAndGoSums(t *testing.T) {
+	r := releaseRepo(t)
+	w := newTestWriter(r, nil, nil, output.Real{})
+	if err := w.Write(preparedAt(t, r, releases())); err != nil {
+		t.Fatal(err)
+	}
+	r.Commit("chore: release", ".")
+
+	plan, err := planfile.Read(os.DirFS(r.Path()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Releases) != 3 {
+		t.Fatalf("plan releases = %+v", plan.Releases)
+	}
+	for _, rel := range plan.Releases {
+		if want := r.Run("rev-parse", "HEAD:"+rel.Path); rel.Tree != want {
+			t.Errorf("tree of %s = %q, want %q as committed", rel.Path, rel.Tree, want)
+		}
+	}
+
+	lineA, lineB := goSumLines(t, r, "libs/a", "example.com/a", "v0.2.0"), goSumLines(t, r, "libs/b", "example.com/b", "v0.2.0")
+	if got := readFile(t, r, "libs/b/go.sum"); got != lineA {
+		t.Errorf("libs/b/go.sum =\n%s\nwant the replaced a v0.1.0 lines gone and\n%s", got, lineA)
+	}
+	if got, want := readFile(t, r, "libs/c/go.sum"), lineA+lineB+sumExt; got != want {
+		t.Errorf("libs/c/go.sum =\n%s\nwant\n%s", got, want)
+	}
+	if got, want := readFile(t, r, "libs/b/go.mod"), "module example.com/b\n\ngo 1.22\n\nrequire example.com/a v0.2.0\n"; got != want {
+		t.Errorf("libs/b/go.mod =\n%s\nwant\n%s", got, want)
+	}
+	wantA := "# Changelog\n\n## v0.2.0 - 2026-12-01\n\n### Features\n\n- add thing (abc1234)\n\n## v0.1.0 - 2026-01-01\n\n- first\n"
+	if got := readFile(t, r, "libs/a/CHANGELOG.md"); got != wantA {
+		t.Errorf("libs/a/CHANGELOG.md =\n%s\nwant\n%s", got, wantA)
+	}
+	wantB := "# Changelog\n\n## v0.2.0 - 2026-12-01\n\n### Other changes\n\n- Require example.com/a v0.2.0\n"
+	if got := readFile(t, r, "libs/b/CHANGELOG.md"); got != wantB {
+		t.Errorf("libs/b/CHANGELOG.md =\n%s\nwant\n%s", got, wantB)
+	}
+	var files []string
+	for _, c := range w.Changes() {
+		files = append(files, c.File)
+	}
+	want := "libs/a/CHANGELOG.md libs/b/CHANGELOG.md libs/c/CHANGELOG.md libs/b/go.mod libs/c/go.mod libs/b/go.sum libs/c/go.sum .modyard/release.yaml"
+	if got := strings.Join(files, " "); got != want {
+		t.Errorf("changes = %s, want %s", got, want)
+	}
+}
+
+func TestWriteHashesEveryModuleOfALevelAndEachPlannedVersionOnce(t *testing.T) {
+	r := releaseRepo(t)
+	r.Write(".modyard.yaml", writeConfig+"  - path: libs/d\n    tag_prefix: libs/d/\n")
+	r.Write("libs/d/go.mod", "module example.com/d\n\ngo 1.22\n")
+	r.Write("libs/c/go.mod", "module example.com/c\n\ngo 1.22\n\nrequire (\n\texample.com/a v0.1.0\n\texample.com/b v0.1.0\n\texample.com/d v0.1.0\n)\n")
+	r.Commit("chore: add d", ".")
+	r.Tag("libs/d/v0.1.0")
+	rels := releases()
+	rels = append(rels[:1], append([]Release{{Dir: "libs/d", Module: "example.com/d", Previous: "v0.1.0", Version: "v0.1.1",
+		Reason: planfile.ReasonChanged, Notes: "## v0.1.1 - 2026-12-01\n"}}, rels[1:]...)...)
+	if err := newTestWriter(r, nil, nil, output.Real{}).Write(preparedAt(t, r, rels)); err != nil {
+		t.Fatal(err)
+	}
+	r.Commit("chore: release", ".")
+	plan, err := planfile.Read(os.DirFS(r.Path()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range plan.Releases {
+		if want := r.Run("rev-parse", "HEAD:"+rel.Path); rel.Tree != want {
+			t.Errorf("tree of %s = %q, want %q as committed", rel.Path, rel.Tree, want)
+		}
+	}
+	want := goSumLines(t, r, "libs/a", "example.com/a", "v0.2.0") + goSumLines(t, r, "libs/b", "example.com/b", "v0.2.0") +
+		goSumLines(t, r, "libs/d", "example.com/d", "v0.1.1") + sumExt
+	if got := readFile(t, r, "libs/c/go.sum"); got != want {
+		t.Errorf("libs/c/go.sum =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestWriteArchivesOnlyTheReleasingModulesAndTheRootLicense(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		licence bool
+		want    []string
+	}{
+		{name: "with a root LICENSE", licence: true, want: []string{
+			"archive --format=zip --end-of-options <commit> :(literal)libs/a :(literal)LICENSE",
+			"archive --format=zip --end-of-options <commit> :(literal)libs/b :(literal)LICENSE",
+			"archive --format=zip --end-of-options <commit> :(literal)libs/c :(literal)LICENSE",
+		}},
+		{name: "without a root LICENSE", want: []string{
+			"archive --format=zip --end-of-options <commit> :(literal)libs/a",
+			"archive --format=zip --end-of-options <commit> :(literal)libs/b",
+			"archive --format=zip --end-of-options <commit> :(literal)libs/c",
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := releaseRepo(t)
+			if !tc.licence {
+				r.Run("rm", "-q", "LICENSE")
+				r.Commit("chore: drop the licence", ".")
+			}
+			var archives []string
+			w := newTestWriter(r, func(cmd string) bool {
+				if _, rest, ok := strings.Cut(cmd, " archive "); ok {
+					f := strings.Fields(rest)
+					f[2] = "<commit>"
+					archives = append(archives, "archive "+strings.Join(f, " "))
+				}
+				return false
+			}, nil, output.Real{})
+			if err := w.Write(preparedAt(t, r, releases())); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(archives, tc.want) {
+				t.Errorf("archives = %q, want %q", archives, tc.want)
+			}
+			r.Commit("chore: release", ".")
+			if got, want := readFile(t, r, "libs/b/go.sum"), goSumLines(t, r, "libs/a", "example.com/a", "v0.2.0"); got != want {
+				t.Errorf("libs/b/go.sum =\n%s\nwant\n%s", got, want)
+			}
+		})
+	}
+}
+
+func TestWriteKeepsTheModeOfAFileTheTreeHolds(t *testing.T) {
+	r := releaseRepo(t)
+	if err := os.Chmod(filepath.Join(r.Path(), "libs", "a", "CHANGELOG.md"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r.Commit("chore: executable changelog", ".")
+	if mode := r.Run("ls-files", "--stage", "libs/a/CHANGELOG.md"); !strings.HasPrefix(mode, "100755 ") {
+		t.Fatalf("changelog staged as %s", mode)
+	}
+	w := newTestWriter(r, nil, nil, output.Real{})
+	if err := w.Write(preparedAt(t, r, releases()[:1])); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := planfile.Read(os.DirFS(r.Path()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Commit("chore: release", ".")
+	if want := r.Run("rev-parse", "HEAD:libs/a"); plan.Releases[0].Tree != want {
+		t.Errorf("tree = %q, want %q", plan.Releases[0].Tree, want)
+	}
+}
+
+func TestWriteOfAWrittenReleaseChangesNothing(t *testing.T) {
+	r := releaseRepo(t)
+	if err := newTestWriter(r, nil, nil, output.Real{}).Write(preparedAt(t, r, releases())); err != nil {
+		t.Fatal(err)
+	}
+	r.Commit("chore: release", ".")
+	w := newTestWriter(r, nil, nil, output.Real{})
+	if err := w.Write(preparedAt(t, r, releases())); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.Changes(); len(got) != 0 {
+		t.Errorf("changes = %+v, want none", got)
+	}
+	assertUntouched(t, r)
+}
+
+func TestWriteInADryRunWritesNothingAndReportsEveryChange(t *testing.T) {
+	r := releaseRepo(t)
+	var out bytes.Buffer
+	w := newTestWriter(r, nil, nil, output.NewDryRun(&out))
+	if err := w.Write(preparedAt(t, r, releases())); err != nil {
+		t.Fatal(err)
+	}
+	assertUntouched(t, r)
+	changes := w.Changes()
+	if len(changes) != 8 {
+		t.Fatalf("changes = %d, want 8", len(changes))
+	}
+	if c := changes[0]; c.File != "libs/a/CHANGELOG.md" || !strings.HasPrefix(string(c.Before), "# Changelog\n\n## v0.1.0") ||
+		!strings.Contains(string(c.After), "## v0.2.0") {
+		t.Errorf("first change = %s\n%s\n%s", c.File, c.Before, c.After)
+	}
+	if c := changes[7]; c.File != planfile.FileName || c.Before != nil {
+		t.Errorf("last change = %s, before %q", c.File, c.Before)
+	}
+	if !strings.HasPrefix(out.String(), "would write libs/a/CHANGELOG.md\n") || !strings.HasSuffix(out.String(), "would write .modyard/release.yaml\n") {
+		t.Errorf("dry run printed:\n%s", out.String())
+	}
+}
+
+func TestWriteRefusesAGoModTheGuardRejectsAndWritesNothing(t *testing.T) {
+	r := releaseRepo(t)
+	r.Write("libs/c/go.mod", "module example.com/c\n\ngo 1.22\n\nrequire example.com/b v0.1.0\n\nreplace example.com/x => ../x\n")
+	r.Commit("chore: replace", ".")
+	w := newTestWriter(r, nil, nil, output.Real{})
+	err := w.Write(preparedAt(t, r, releases()))
+	var ge *GuardError
+	if !errors.As(err, &ge) {
+		t.Fatalf("err = %v, want a GuardError", err)
+	}
+	want := "the release is not fit to be tagged:\n" +
+		"  libs/c: local-path: replace example.com/x => ../x\n" +
+		"  libs/c: replace-directive: replace example.com/x => ../x"
+	if err.Error() != want {
+		t.Errorf("err =\n%s\nwant\n%s", err, want)
+	}
+	if ge.Violations[0].ID != guard.LocalPath {
+		t.Errorf("violations = %+v", ge.Violations)
+	}
+	if len(w.Changes()) != 0 {
+		t.Errorf("changes = %+v, want none", w.Changes())
+	}
+	assertUntouched(t, r)
+}
+
+func TestWriteFailsWhenGitFails(t *testing.T) {
+	for _, step := range []string{
+		`^tag --list libs/b/`,
+		`^rev-parse --path-format=absolute`,
+		`^init -q --bare`,
+		`^read-tree`,
+		`^hash-object`,
+		`^--literal-pathspecs ls-files`,
+		`^update-index`,
+		`^write-tree`,
+		`commit-tree`,
+		`^ls-tree`,
+		`archive`,
+		`^cat-file blob`,
+		`^rev-parse --verify \w+:libs/c$`,
+	} {
+		t.Run(step, func(t *testing.T) {
+			r := releaseRepo(t)
+			w := newTestWriter(r, regexp.MustCompile(step).MatchString, nil, output.Real{})
+			if err := w.Write(preparedAt(t, r, releases())); !errors.Is(err, errInjected) {
+				t.Errorf("err = %v, want the injected failure", err)
+			}
+			if len(w.Changes()) != 0 {
+				t.Errorf("changes = %+v, want none", w.Changes())
+			}
+			assertUntouched(t, r)
+		})
+	}
+}
+
+func TestWriteFailsWhenTheScratchRepositoryFails(t *testing.T) {
+	for name, fail := range map[string]map[string]string{
+		"temporary directory": {"MkdirTemp": "modyard-release-"},
+		"alternates":          {"WriteFile": "alternates"},
+		"blob":                {"WriteFile": "/blob"},
+		"module zip":          {"WriteFile": "module.zip"},
+		"clean up":            {"RemoveAll": ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &faults{fail: fail}
+			r := releaseRepo(t)
+			w := newTestWriter(r, nil, f, output.Real{})
+			if err := w.Write(preparedAt(t, r, releases())); !errors.Is(err, errInjected) {
+				t.Errorf("err = %v, want the injected failure", err)
+			}
+			assertUntouched(t, r)
+		})
+	}
+}
+
+func TestWriteFailsWhenTheModuleHashesCannotBeRead(t *testing.T) {
+	r := releaseRepo(t)
+	w := newTestWriter(r, nil, &faults{drop: "module.zip"}, output.Real{})
+	if err := w.Write(preparedAt(t, r, releases())); err == nil {
+		t.Error("Write succeeded without the module zip")
+	}
+	assertUntouched(t, r)
+}
+
+func TestWriteFailsWhenAModuleZipCannotBeBuilt(t *testing.T) {
+	r := releaseRepo(t)
+	rels := releases()[:1]
+	rels[0].Version = "not-a-version"
+	if err := newTestWriter(r, nil, nil, output.Real{}).Write(preparedAt(t, r, rels)); err == nil {
+		t.Error("Write succeeded with an invalid version")
+	}
+	assertUntouched(t, r)
+}
+
+func TestWriteFailsOnAReleaseOutsideTheWorkspace(t *testing.T) {
+	r := releaseRepo(t)
+	rels := []Release{{Dir: "libs/z", Module: "example.com/z", Version: "v0.1.0", Notes: "## v0.1.0 - 2026-12-01\n"}}
+	err := newTestWriter(r, nil, nil, output.Real{}).Write(preparedAt(t, r, rels))
+	if err == nil || err.Error() != "release libs/z: not a workspace module" {
+		t.Errorf("err = %v", err)
+	}
+	assertUntouched(t, r)
+}
+
+func TestWriteFailsWhenAGoModCannotBeRead(t *testing.T) {
+	r := releaseRepo(t)
+	p := preparedAt(t, r, releases())
+	ws, err := workspace.Load(fstest.MapFS{"libs/x/go.mod": {Data: []byte("module example.com/x\n")}},
+		config.Config{Modules: []config.Module{{Path: "libs/x"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Workspace = ws
+	p.Result.Releases = []Release{{Dir: "libs/x", Module: "example.com/x", Version: "v0.1.0"}}
+	if err := newTestWriter(r, nil, nil, output.Real{}).Write(p); err == nil {
+		t.Error("Write succeeded without the go.mod")
+	}
+}
+
+func TestWriteFailsWhenTheRewrittenWorkspaceCannotBeLoaded(t *testing.T) {
+	r := releaseRepo(t)
+	p := preparedAt(t, r, releases())
+	p.Config.Modules = append(p.Config.Modules, config.Module{Path: "libs/missing"})
+	if err := newTestWriter(r, nil, nil, output.Real{}).Write(p); err == nil {
+		t.Error("Write succeeded with a module without a go.mod")
+	}
+}
+
+func TestWriteFailsWhenAWorkingTreeFileCannotBeRead(t *testing.T) {
+	for _, name := range []string{"libs/a/CHANGELOG.md", "libs/b/go.sum", planfile.FileName} {
+		t.Run(name, func(t *testing.T) {
+			r := releaseRepo(t)
+			full := filepath.Join(r.Path(), filepath.FromSlash(name))
+			if err := os.RemoveAll(full); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(full, 0o750); err != nil {
+				t.Fatal(err)
+			}
+			if err := newTestWriter(r, nil, nil, output.Real{}).Write(preparedAt(t, r, releases())); err == nil {
+				t.Errorf("Write succeeded with %s a directory", name)
+			}
+		})
+	}
+}
+
+func TestWriteLeavesNothingBehindWhenAFileCannotBeWritten(t *testing.T) {
+	for name, fail := range map[string]map[string]string{
+		"go.mod":         {"WriteFile": "libs/c/go.mod" + tempSuffix},
+		"plan":           {"WriteFile": "release.yaml" + tempSuffix},
+		"plan directory": {"Mkdir": ".modyard"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &faults{fail: fail}
+			r := releaseRepo(t)
+			w := newTestWriter(r, nil, f, output.Real{})
+			if err := w.Write(preparedAt(t, r, releases())); !errors.Is(err, errInjected) {
+				t.Errorf("err = %v, want the injected failure", err)
+			}
+			if len(w.Changes()) != 8 {
+				t.Errorf("changes = %d, want the 8 computed", len(w.Changes()))
+			}
+			assertUntouched(t, r)
+			// git status does not list an empty directory.
+			if _, err := os.Stat(filepath.Join(r.Path(), ".modyard")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("plan directory left behind: %v", err)
+			}
+		})
+	}
+}
+
+func TestWritePutsBackTheRenamedFilesWhenARenameFails(t *testing.T) {
+	r := releaseRepo(t)
+	w := newTestWriter(r, nil, &faults{fail: map[string]string{"Rename": "libs/c/go.sum"}}, output.Real{})
+	if err := w.Write(preparedAt(t, r, releases())); !errors.Is(err, errInjected) {
+		t.Errorf("err = %v, want the injected failure", err)
+	}
+	assertUntouched(t, r)
+}
+
+func TestWriteReportsAFailureToPutBackAFile(t *testing.T) {
+	for name, fail := range map[string]map[string]string{
+		"rewrite": {"Rename": "libs/c/go.sum", "WriteFile": "libs/a/CHANGELOG.md"},
+		"remove":  {"Rename": planfile.FileName, "Remove": "libs/b/CHANGELOG.md"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := releaseRepo(t)
+			w := newTestWriter(r, nil, &faults{fail: fail}, output.Real{})
+			err := w.Write(preparedAt(t, r, releases()))
+			if n := strings.Count(err.Error(), errInjected.Error()); n != 2 {
+				t.Errorf("err = %v, want the failed rename and the failed put-back", err)
+			}
+		})
+	}
+}
+
+func TestStagingOpensTheWorkingTree(t *testing.T) {
+	s := &staging{base: fstest.MapFS{"a": {Data: []byte("x")}}, at: map[string]int{}}
+	s.add(Change{File: "a", Before: []byte("x"), After: []byte("y")})
+	if data, err := fs.ReadFile(s, "a"); err != nil || string(data) != "y" {
+		t.Errorf("ReadFile = %q, %v, want the staged content", data, err)
+	}
+	f, err := s.Open("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if info, err := f.Stat(); err != nil || info.Size() != 1 {
+		t.Errorf("Stat = %v, %v", info, err)
+	}
+}
+
+// scriptedGit is a git runner that records each command and answers it from out, keyed by
+// an argument of the command. A command with an argument equal to fail fails.
+type scriptedGit struct {
+	out  map[string]string
+	fail string
+	cmds []string
+}
+
+func (g *scriptedGit) run(_ string, args ...string) ([]byte, error) {
+	cmd := strings.Join(args, " ")
+	g.cmds = append(g.cmds, cmd)
+	if slices.Contains(args, g.fail) {
+		return nil, errInjected
+	}
+	for _, a := range args {
+		if out, ok := g.out[a]; ok {
+			return []byte(out), nil
+		}
+	}
+	return nil, nil
+}
+
+func scratchWith(t *testing.T, g *scriptedGit) *scratch {
+	return &scratch{w: &Writer{root: t.TempDir(), run: g.run, files: osFiles{}}, dir: t.TempDir()}
+}
+
+func TestScratchCommitStagesEachChangeOnce(t *testing.T) {
+	g := &scriptedGit{out: map[string]string{"hash-object": "blob\n", "write-tree": "tree\n", "commit-tree": "commit\n"}}
+	sc := scratchWith(t, g)
+	changes := []Change{{File: "x", After: []byte("x")}, {File: "y", After: []byte("y")}}
+	for n := 1; n <= len(changes); n++ {
+		if got, err := sc.commit(changes[:n]); err != nil || got != "commit" {
+			t.Fatalf("commit = %q, %v", got, err)
+		}
+	}
+	var staged []string
+	for _, cmd := range g.cmds {
+		if strings.HasPrefix(cmd, "update-index") {
+			staged = append(staged, cmd[strings.LastIndex(cmd, ",")+1:])
+		}
+	}
+	if !slices.Equal(staged, []string{"x", "y"}) {
+		t.Errorf("staged %q, want each change once", staged)
+	}
+}
+
+func TestScratchCommitReturnsNoCommitOnAFailure(t *testing.T) {
+	for _, fail := range []string{"hash-object", "write-tree", "commit-tree"} {
+		t.Run(fail, func(t *testing.T) {
+			g := &scriptedGit{fail: fail, out: map[string]string{"hash-object": "blob\n", "write-tree": "tree\n", "commit-tree": "commit\n"}}
+			got, err := scratchWith(t, g).commit([]Change{{File: "x", After: []byte("x")}})
+			if !errors.Is(err, errInjected) || got != "" {
+				t.Errorf("commit = %q, %v, want no commit and the injected failure", got, err)
+			}
+		})
+	}
+}
+
+func TestScratchHasRootLicenseIsFalseOnAFailure(t *testing.T) {
+	g := &scriptedGit{fail: "ls-tree", out: map[string]string{"ls-tree": rootLicense + "\n"}}
+	if ok, err := scratchWith(t, g).hasRootLicense("HEAD"); !errors.Is(err, errInjected) || ok {
+		t.Errorf("hasRootLicense = %v, %v, want false and the injected failure", ok, err)
+	}
+}
