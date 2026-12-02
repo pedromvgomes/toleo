@@ -259,10 +259,35 @@ func TestReleaseSeedsANewTemporaryDirectoryByDefault(t *testing.T) {
 	}
 }
 
+func TestReleaseSortsGONOSUMDBByModulePath(t *testing.T) {
+	r := releaseRepo(t, false)
+	r.Write(planfile.FileName, `version: 1
+releases:
+  - path: libs/b
+    module: example.com/b
+    version: v0.1.0
+    level: 1
+    tree: "2222222222222222222222222222222222222222"
+    reason: changed
+`+strings.TrimPrefix(releasePlan, "version: 1\nreleases:\n"))
+	r.Commit("feat: release b", ".")
+	got := executeRelease(t, r.Path(), nil, testDeps(t, r.Runner()), "--json", "--proxy-dir", "proxy")
+	if got.code != 0 {
+		t.Fatalf("exit %d: %s", got.code, got.stderr)
+	}
+	data := releaseData(t, got.stdout)
+	if want := "example.com/a,example.com/b"; data.Env["GONOSUMDB"] != want {
+		t.Errorf("GONOSUMDB = %q, want %q", data.Env["GONOSUMDB"], want)
+	}
+	if len(data.Proxy) != 2 || data.Proxy[0].Module != "example.com/b" || data.Proxy[1].Module != "example.com/a" {
+		t.Errorf("proxy = %+v, want b then a in plan order", data.Proxy)
+	}
+}
+
 func TestReleaseEnvironmentBuildsConsumerOfUntaggedVersion(t *testing.T) {
 	goBin, err := exec.LookPath("go")
 	if err != nil {
-		t.Skip("no go binary on PATH")
+		t.Fatalf("go binary: %v", err)
 	}
 	r := releaseRepo(t, true)
 	r.Write(WorkFileName, "go 1.22\n\nuse (\n\t./libs/a\n\t./libs/b\n)\n")

@@ -239,7 +239,12 @@ func prepareRelease(inv *spec.Invocation, d releaseDeps, eff output.Effects) (Re
 // seed creates the proxy directory, seeds it with the planned versions of plan
 // and adds GOFLAGS, GOPROXY and GONOSUMDB to the environment.
 func (r *ReleaseResult) seed(root string, inv *spec.Invocation, d releaseDeps, eff output.Effects, plan planfile.File, getenv func(string) string) error {
-	head, planned, err := plannedVersions(root, d.run, plan)
+	g := git.NewWithRunner(root, d.run)
+	head, err := g.ResolveRev("HEAD")
+	if err != nil {
+		return err
+	}
+	planned, err := plannedVersions(g, root, d.run, head, plan)
 	if err != nil {
 		return err
 	}
@@ -254,16 +259,17 @@ func (r *ReleaseResult) seed(root string, inv *spec.Invocation, d releaseDeps, e
 		names = append(names, p.Path+"@"+p.Version)
 	}
 
-	dir, create, err := d.proxyDir(ProxyDirFlag.Get(inv), inv.Env.WorkDir, getenv(RunnerTempVar))
+	target, err := d.proxyDir(ProxyDirFlag.Get(inv), inv.Env.WorkDir, getenv(RunnerTempVar))
 	if err != nil {
 		return err
 	}
+	dir := target.dir
 	if strings.ContainsAny(dir, ",|") {
 		return &output.Error{Code: CodeUsage, Message: fmt.Sprintf("proxy directory %s: a comma or a pipe cannot appear in a GOPROXY entry", dir)}
 	}
 	created := false
 	if err := eff.Do("create "+dir, func() error {
-		dir, err = create()
+		dir, err = target.create()
 		created = err == nil
 		return err
 	}); err != nil {
@@ -290,40 +296,41 @@ func (r *ReleaseResult) seed(root string, inv *spec.Invocation, d releaseDeps, e
 	return nil
 }
 
-// plannedVersions returns the SHA of HEAD and the planned versions of plan as
-// HEAD holds them.
-func plannedVersions(root string, run git.Runner, plan planfile.File) (string, []gosum.Planned, error) {
-	g := git.NewWithRunner(root, run)
-	head, err := g.ResolveRev("HEAD")
-	if err != nil {
-		return "", nil, err
-	}
+// plannedVersions returns the planned versions of plan as the commit head of
+// the repository g at root holds them.
+func plannedVersions(g git.Git, root string, run git.Runner, head string, plan planfile.File) ([]gosum.Planned, error) {
 	out, err := run(root, "show", "-s", "--format=%ct", "--end-of-options", head)
 	if err != nil {
-		return "", nil, fmt.Errorf("commit time of %s: %w", head, err)
+		return nil, fmt.Errorf("commit time of %s: %w", head, err)
 	}
 	secs, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
 	if err != nil {
-		return "", nil, fmt.Errorf("commit time of %s: %w", head, err)
+		return nil, fmt.Errorf("commit time of %s: %w", head, err)
 	}
 	at := time.Unix(secs, 0).UTC()
 	planned := make([]gosum.Planned, len(plan.Releases))
 	for i, rel := range plan.Releases {
 		goMod, err := g.ShowFile(head, path.Join(rel.Path, "go.mod"))
 		if err != nil {
-			return "", nil, err
+			return nil, err
 		}
 		planned[i] = gosum.Planned{Path: rel.Module, Version: rel.Version, Dir: rel.Path, Time: at, GoMod: goMod}
 	}
-	return head, planned, nil
+	return planned, nil
 }
 
-// proxyDir returns the proxy directory and the function that creates it,
-// returning the directory it created. The directory is flag when it is set,
-// resolved against workDir, then <runnerTemp>/modyard-proxy when runnerTemp
-// is set, and otherwise a new temporary directory, reported before its
-// creation by its pattern.
-func (d releaseDeps) proxyDir(flag, workDir, runnerTemp string) (string, func() (string, error), error) {
+// proxyTarget is the proxy directory and the function that creates it,
+// returning the directory it created.
+type proxyTarget struct {
+	dir    string
+	create func() (string, error)
+}
+
+// proxyDir returns the proxy directory. It is flag when that is set, resolved
+// against workDir, then <runnerTemp>/modyard-proxy when runnerTemp is set, and
+// otherwise a new temporary directory, reported before its creation by its
+// pattern.
+func (d releaseDeps) proxyDir(flag, workDir, runnerTemp string) (proxyTarget, error) {
 	var dir string
 	switch {
 	case flag != "":
@@ -331,17 +338,18 @@ func (d releaseDeps) proxyDir(flag, workDir, runnerTemp string) (string, func() 
 		if !filepath.IsAbs(dir) {
 			var err error
 			if dir, err = d.abs(filepath.Join(workDir, dir)); err != nil {
-				return "", nil, fmt.Errorf("proxy directory %s: %w", flag, err)
+				return proxyTarget{}, fmt.Errorf("proxy directory %s: %w", flag, err)
 			}
 		}
 	case runnerTemp != "":
 		dir = filepath.Join(runnerTemp, proxyDirName)
 	default:
-		return filepath.Join(d.tempDir(), proxyDirName+"-*"), func() (string, error) {
-			return d.mkdirTemp("", proxyDirName+"-")
+		return proxyTarget{
+			dir:    filepath.Join(d.tempDir(), proxyDirName+"-*"),
+			create: func() (string, error) { return d.mkdirTemp("", proxyDirName+"-") },
 		}, nil
 	}
-	return dir, func() (string, error) { return dir, d.mkdirAll(dir, 0o750) }, nil
+	return proxyTarget{dir: dir, create: func() (string, error) { return dir, d.mkdirAll(dir, 0o750) }}, nil
 }
 
 // proxyFiles returns the files a file-based module proxy serves the module
@@ -382,8 +390,8 @@ func shellQuote(s string) string {
 func (r ReleaseResult) human(w, errw io.Writer) error {
 	dry := r.Mode == ModeReleaseDryRun
 	var out, info strings.Builder
-	switch {
-	case r.GitHubEnv == "":
+	switch r.GitHubEnv {
+	case "":
 		for _, v := range r.vars {
 			fmt.Fprintf(&out, "export %s=%s\n", v.key, shellQuote(v.value))
 		}
