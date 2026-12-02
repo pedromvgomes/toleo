@@ -245,6 +245,14 @@ func TestActionNeverPinsTheToolchainToLocal(t *testing.T) {
 	}
 }
 
+func TestActionBuildsModyardFromSourceOutsideTheCallersWorkspace(t *testing.T) {
+	a, _ := loadAction(t)
+	run := findStep(t, a, "build-source").Run
+	if !regexp.MustCompile(`(?m)^\s*CGO_ENABLED=0 GOWORK=off go -C "\$module" build `).MatchString(run) {
+		t.Errorf("build-source does not build with GOWORK=off:\n%s", run)
+	}
+}
+
 func TestActionMintsAndMasksTheAppToken(t *testing.T) {
 	a, _ := loadAction(t)
 
