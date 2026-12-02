@@ -170,6 +170,12 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   statically: the key it trusts is the one `internal/app/minisign.pub` embeds, and its steps are
   pinned and ordered so verification precedes execution. `ci-test.yml` lints the workflows and
   `action.yml` with actionlint.
+- `.github/workflows/release.yml` is the reusable workflow a consuming repository calls from one job
+  (`docs/examples/modyard.yml` is the caller to copy). Exactly one of its jobs runs per event:
+  `check` for ordinary pull requests, `release-pr` for the release pull request from the release
+  branch, `publish` for a push to the default branch. Each checks out `vipengele/modyard` at
+  `modyard-ref` into `.modyard-action` and runs modyard through the root action; no expression is
+  expanded into a script. `internal/distribution` guards its triggers, permissions and pins.
 
 ## Coverage
 
