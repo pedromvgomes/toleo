@@ -37,9 +37,12 @@ type WritableFS interface {
 // module to major version toMajor. Its go.mod declares the new module path,
 // and the go.mod of each module that requires it directly requires the new
 // path at the version it already holds; the release flow sets the version.
-// toMajor must be at least 2 and differ from the module's current major.
-// Changes list the module first, then its dependents by directory. Files are
-// read from fsys, whose root is the repository root.
+// The Go files of the module and of those dependents import its packages at
+// the new path; packages of other workspace modules nested under its path keep
+// theirs. toMajor must be at least 2 and differ from the module's current
+// major. Changes list the module first, then its dependents by directory; for
+// each module, go.mod comes first, then its Go files by path. Files are read
+// from fsys, whose root is the repository root.
 func Migrate(fsys fs.FS, ws *workspace.Workspace, module string, toMajor int) ([]Change, error) {
 	m := ws.Module(module)
 	if m == nil {
@@ -56,6 +59,7 @@ func Migrate(fsys fs.FS, ws *workspace.Workspace, module string, toMajor int) ([
 		return nil, err
 	}
 
+	r := newImportRewriter(ws, m, newPath)
 	var changes []Change
 	c, err := rewriteGoMod(fsys, m, func(f *modfile.File) {
 		// AddModuleStmt replaces the path of the existing directive and
@@ -66,6 +70,11 @@ func Migrate(fsys fs.FS, ws *workspace.Workspace, module string, toMajor int) ([
 		return nil, err
 	}
 	changes = append(changes, c)
+	imports, err := rewriteImports(fsys, m, r)
+	if err != nil {
+		return nil, err
+	}
+	changes = append(changes, imports...)
 
 	for _, d := range ws.DirectDependents(m) {
 		c, err := rewriteGoMod(fsys, d, func(f *modfile.File) {
@@ -82,6 +91,11 @@ func Migrate(fsys fs.FS, ws *workspace.Workspace, module string, toMajor int) ([
 			return nil, err
 		}
 		changes = append(changes, c)
+		imports, err := rewriteImports(fsys, d, r)
+		if err != nil {
+			return nil, err
+		}
+		changes = append(changes, imports...)
 	}
 	return changes, nil
 }
