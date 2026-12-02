@@ -182,11 +182,12 @@ func (f *Fake) GetReleaseByTag(tag string) (*github.Release, error) {
 	return &r, nil
 }
 
-// CreateRelease creates the release for tag, and errors when tag already has one.
-func (f *Fake) CreateRelease(tag, name, body string) (*github.Release, error) {
+// CreateRelease creates the release for tag, and errors when tag already has one. The
+// Fake holds no tags, so target is only recorded.
+func (f *Fake) CreateRelease(tag, target, name, body string) (*github.Release, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if err := f.begin("CreateRelease", tag, name, body); err != nil {
+	if err := f.begin("CreateRelease", tag, target, name, body); err != nil {
 		return nil, err
 	}
 	if _, ok := f.releases[tag]; ok {

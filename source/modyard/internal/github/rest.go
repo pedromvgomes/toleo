@@ -146,10 +146,11 @@ func (r *REST) GetReleaseByTag(tag string) (*Release, error) {
 	return w.release(), nil
 }
 
-// CreateRelease creates a release for the existing tag.
-func (r *REST) CreateRelease(tag, name, body string) (*Release, error) {
+// CreateRelease creates a release for tag, sending target as target_commitish so a tag
+// GitHub has to create lands on target. GitHub ignores target for a tag that exists.
+func (r *REST) CreateRelease(tag, target, name, body string) (*Release, error) {
 	var w wireRelease
-	in := map[string]string{"tag_name": tag, "name": name, "body": body}
+	in := map[string]string{"tag_name": tag, "target_commitish": target, "name": name, "body": body}
 	if _, err := r.send(http.MethodPost, r.repoPath("/releases"), in, &w); err != nil {
 		return nil, err
 	}

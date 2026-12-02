@@ -72,8 +72,10 @@ func Command(d CommandDeps) *spec.Command {
 			"that has none, with the version's section of the module's CHANGELOG.md as its\n" +
 			"notes, as the user GH_TOKEN, GITHUB_TOKEN or `gh auth token` authenticates.\n" +
 			"A module whose tree moved since it was planned, or whose go.mod breaks a\n" +
-			"guardrail, refuses the whole release and nothing is tagged. A run that fails\n" +
-			"part way leaves nothing to undo: the next one carries on from what it finds.\n" +
+			"guardrail, refuses the whole release and nothing is tagged. A tag that cannot\n" +
+			"be created or pushed deletes the tags the run created, so nothing reaches\n" +
+			"origin. A failure after the push leaves tags without Releases, which the next\n" +
+			"run creates.\n" +
 			"With --dry-run, print the tags and releases instead of creating them.",
 		Flags: []spec.Flag{BranchFlag, output.DryRunFlag, output.JSONFlag},
 		Run: func(_ context.Context, inv *spec.Invocation) error {

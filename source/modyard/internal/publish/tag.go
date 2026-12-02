@@ -71,8 +71,12 @@ type Outcome struct {
 //
 // Every changelog section and every existing Release is looked up before the
 // first change, so a missing section or an unreachable GitHub changes
-// nothing. A failure after the push leaves tags without Releases, which the
-// next run finds and sweeps; there is nothing to roll back.
+// nothing. A tag that fails to be created or pushed has every tag this run
+// created deleted again, so the next run finds them pending rather than
+// treating tags origin lacks as released. A failure after the push leaves
+// tags without Releases, which the next run finds and sweeps. Every Release
+// names the release commit as its target, so GitHub can never create its tag
+// anywhere else.
 func Publish(d PublishDeps, res Result, o PublishOptions) (Outcome, error) {
 	out := Outcome{Released: []Published{}, Swept: []Published{}}
 	if len(res.Releases) == 0 {
@@ -115,7 +119,7 @@ func Publish(d PublishDeps, res Result, o PublishOptions) (Outcome, error) {
 		p := Published{Release: r}
 		name := releaseName(r, res)
 		err := d.Effects.Do(fmt.Sprintf("create release %q for %s", name, r.Tag), func() error {
-			rel, err := gh.CreateRelease(r.Tag, name, bodies[r.Tag])
+			rel, err := gh.CreateRelease(r.Tag, res.Commit, name, bodies[r.Tag])
 			if err != nil {
 				return err
 			}
@@ -136,12 +140,15 @@ func Publish(d PublishDeps, res Result, o PublishOptions) (Outcome, error) {
 }
 
 // tag creates the tag of every pending release of res on the release commit,
-// in level order, and pushes them together in one atomic push.
+// in level order, and pushes them together in one atomic push. When a tag
+// cannot be created or the push fails, it deletes the tags it created, since
+// a local tag is what [Determine] takes for a release that is done.
 func tag(d PublishDeps, res Result, o PublishOptions) error {
 	pending := res.Pending()
 	if len(pending) == 0 {
 		return nil
 	}
+	var created []string
 	names := make([]string, len(pending))
 	for i, r := range pending {
 		names[i] = r.Tag
@@ -150,19 +157,41 @@ func tag(d PublishDeps, res Result, o PublishOptions) error {
 			msg += "\n\n" + o.RunURL
 		}
 		err := d.Effects.Do(fmt.Sprintf("tag %s at %s", r.Tag, res.Commit), func() error {
-			return d.Git.CreateAnnotatedTag(r.Tag, res.Commit, msg)
+			if err := d.Git.CreateAnnotatedTag(r.Tag, res.Commit, msg); err != nil {
+				return err
+			}
+			created = append(created, r.Tag)
+			return nil
 		})
 		if err != nil {
-			return gitError(err)
+			return untag(d.Git, created, err)
 		}
 	}
 	err := d.Effects.Do(fmt.Sprintf("push %s to %s", strings.Join(names, ", "), Remote), func() error {
 		return d.Git.PushTags(Remote, names)
 	})
 	if err != nil {
-		return gitError(err)
+		return untag(d.Git, created, err)
 	}
 	return nil
+}
+
+// untag deletes the local tags created, which never reached [Remote], and
+// returns cause as a git error. A tag that cannot be deleted is named in the
+// error, because the next run would take it for a release that is done.
+func untag(g git.Git, created []string, cause error) error {
+	var left []string
+	for _, t := range created {
+		if err := g.DeleteTag(t); err != nil {
+			left = append(left, fmt.Sprintf("%s (%v)", t, err))
+		}
+	}
+	if len(left) == 0 {
+		return gitError(cause)
+	}
+	return &output.Error{Code: CodeGit, Message: fmt.Sprintf(
+		"%v; these local tags were not pushed and could not be deleted, so delete them before the next run: %s",
+		cause, strings.Join(left, ", "))}
 }
 
 // releaseName is the title of the tag message and the GitHub Release of r:

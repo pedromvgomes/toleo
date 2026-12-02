@@ -46,11 +46,14 @@ func TestReleases(t *testing.T) {
 	if _, err := f.GetReleaseByTag("v1"); !errors.Is(err, github.ErrNotFound) {
 		t.Fatalf("GetReleaseByTag unknown = %v", err)
 	}
-	r, err := f.CreateRelease("v1", "one", "notes")
+	r, err := f.CreateRelease("v1", "c1", "one", "notes")
 	if err != nil || r.TagName != "v1" || r.ID == 0 {
 		t.Fatalf("CreateRelease = %+v, %v", r, err)
 	}
-	r2, _ := f.CreateRelease("v2", "two", "")
+	if got := f.CallsTo("CreateRelease"); len(got) != 1 || !reflect.DeepEqual(got[0].Args, []any{"v1", "c1", "one", "notes"}) {
+		t.Fatalf("CreateRelease calls = %+v, want the target recorded", got)
+	}
+	r2, _ := f.CreateRelease("v2", "c2", "two", "")
 	if r2.ID == r.ID {
 		t.Fatal("release IDs collide")
 	}
@@ -58,7 +61,7 @@ func TestReleases(t *testing.T) {
 	if err != nil || *got != *r {
 		t.Fatalf("GetReleaseByTag = %+v, %v", got, err)
 	}
-	if _, err := f.CreateRelease("v1", "dup", ""); err == nil {
+	if _, err := f.CreateRelease("v1", "c1", "dup", ""); err == nil {
 		t.Fatal("CreateRelease for an existing tag succeeded")
 	}
 }
@@ -103,7 +106,7 @@ func TestFailInjection(t *testing.T) {
 		"CreatePR":          func(f *Fake) error { _, err := f.CreatePR("h", "b", "t", ""); return err },
 		"UpdatePR":          func(f *Fake) error { _, err := f.UpdatePR(1, "t", ""); return err },
 		"GetReleaseByTag":   func(f *Fake) error { _, err := f.GetReleaseByTag("v1"); return err },
-		"CreateRelease":     func(f *Fake) error { _, err := f.CreateRelease("v1", "n", ""); return err },
+		"CreateRelease":     func(f *Fake) error { _, err := f.CreateRelease("v1", "c1", "n", ""); return err },
 		"RepoPublicKey":     func(f *Fake) error { _, _, err := f.RepoPublicKey(); return err },
 		"SetRepoSecret":     func(f *Fake) error { return f.SetRepoSecret("S", "k", nil) },
 		"RepoInstallations": func(f *Fake) error { _, err := f.RepoInstallations(); return err },

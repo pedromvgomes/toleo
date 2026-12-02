@@ -301,6 +301,23 @@ func TestFakeCreateAnnotatedTagRecordsAndAddsTag(t *testing.T) {
 	}
 }
 
+func TestFakeDeleteTagRecordsAndRemovesTag(t *testing.T) {
+	f, c1, _, _ := history()
+	f.AddTag("a/v1.0.0", c1)
+	if err := f.DeleteTag("a/v1.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	if tags, _ := f.Tags("a/"); len(tags) != 0 {
+		t.Errorf("deleted tag still listed: %v", tags)
+	}
+	if err := f.DeleteTag("a/v1.0.0"); err == nil {
+		t.Error("deleting a missing tag succeeded")
+	}
+	if want := []string{"a/v1.0.0"}; !reflect.DeepEqual(f.DeletedTags, want) {
+		t.Errorf("DeletedTags %v", f.DeletedTags)
+	}
+}
+
 func TestFakePushTagsRecordsAndRejectsEmptyOrUnknown(t *testing.T) {
 	f, c1, _, _ := history()
 	f.AddTag("v1.0.0", c1)
@@ -453,6 +470,7 @@ func TestFakeFailNextFailsOnlyTheNextCallOfThatMethod(t *testing.T) {
 		"IsShallow":          func(f *Fake) error { _, err := f.IsShallow(); return err },
 		"CreateAnnotatedTag": func(f *Fake) error { return f.CreateAnnotatedTag("v1", "HEAD", "m") },
 		"PushTags":           func(f *Fake) error { return f.PushTags("origin", []string{"v1"}) },
+		"DeleteTag":          func(f *Fake) error { return f.DeleteTag("v1") },
 		"CurrentBranch":      func(f *Fake) error { _, err := f.CurrentBranch(); return err },
 		"CreateBranch":       func(f *Fake) error { return f.CreateBranch("b", "HEAD") },
 		"Commit":             func(f *Fake) error { _, err := f.Commit("m", []string{"p"}); return err },

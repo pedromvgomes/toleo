@@ -173,8 +173,8 @@ func TestPublishTagsThePlanCommitAndPushesToOrigin(t *testing.T) {
 		t.Errorf("tag message = %q", msg)
 	}
 	created := f.gh.CallsTo("CreateRelease")
-	if len(created) != 2 || created[0].Args[0] != "libs/a/v0.2.0" || created[0].Args[2] != "### Features\n\n- add a" ||
-		created[1].Args[1] != "services/b v0.1.1" {
+	if len(created) != 2 || created[0].Args[0] != "libs/a/v0.2.0" || created[0].Args[1] != f.merged ||
+		created[0].Args[3] != "### Features\n\n- add a" || created[1].Args[2] != "services/b v0.1.1" {
 		t.Errorf("CreateRelease calls = %+v", created)
 	}
 }
@@ -222,8 +222,8 @@ func TestPublishSweepsTheReleasesAFailedRunLeftMissing(t *testing.T) {
 		t.Errorf("sweeping run = %+v, want %q", got, want)
 	}
 	created := f.gh.CallsTo("CreateRelease")
-	if last := created[len(created)-1]; last.Args[2] != "### Dependencies\n\n- example.com/a v0.2.0" {
-		t.Errorf("swept release body = %q, want the changelog section", last.Args[2])
+	if last := created[len(created)-1]; last.Args[3] != "### Dependencies\n\n- example.com/a v0.2.0" {
+		t.Errorf("swept release body = %q, want the changelog section", last.Args[3])
 	}
 }
 
@@ -244,6 +244,35 @@ func TestPublishPushIsAtomic(t *testing.T) {
 	}
 	if n := len(f.gh.CallsTo("CreateRelease")); n != 0 {
 		t.Errorf("CreateRelease calls = %d, want none after a failed push", n)
+	}
+}
+
+func TestPublishRerunAfterAFailedPushTagsThePlanCommit(t *testing.T) {
+	f := newFixture(t, nil)
+	// origin holds services/b/v0.1.1 at another commit, so the first push is
+	// rejected.
+	f.repo.Run("tag", "services/b/v0.1.1", "HEAD~2")
+	f.repo.Run("push", "-q", "origin", "refs/tags/services/b/v0.1.1")
+	f.repo.Run("tag", "-d", "services/b/v0.1.1")
+	if got := f.run(t); got.code == 0 {
+		t.Fatalf("first run = %+v, want the push rejected", got)
+	}
+	if tags := f.repo.Run("tag", "-l"); tags != "libs/a/v0.1.0\nservices/b/v0.1.0" {
+		t.Errorf("local tags after the failed push = %q, want the run's tags deleted", tags)
+	}
+
+	f.repo.Run("push", "-q", "origin", ":refs/tags/services/b/v0.1.1")
+	if got := f.run(t); got.code != 0 {
+		t.Fatalf("second run = %+v, want it to publish", got)
+	}
+	for _, tag := range []string{"libs/a/v0.2.0", "services/b/v0.1.1"} {
+		if at := f.remoteTag(tag); at != f.merged {
+			t.Errorf("%s on origin is at %q, want the plan commit %s", tag, at, f.merged)
+		}
+	}
+	created := f.gh.CallsTo("CreateRelease")
+	if len(created) != 2 || created[0].Args[1] != f.merged || created[1].Args[1] != f.merged {
+		t.Errorf("CreateRelease calls = %+v, want both targeting the plan commit", created)
 	}
 }
 
@@ -345,7 +374,7 @@ func TestPublishEmptyTagPrefixTagsBareVersions(t *testing.T) {
 		t.Errorf("v0.1.0 on origin is at %q, want %s", at, merged)
 	}
 	created := f.gh.CallsTo("CreateRelease")
-	if len(created) != 1 || created[0].Args[0] != "v0.1.0" || created[0].Args[1] != "v0.1.0" || created[0].Args[2] != "- start" {
+	if len(created) != 1 || created[0].Args[0] != "v0.1.0" || created[0].Args[1] != merged || created[0].Args[2] != "v0.1.0" || created[0].Args[3] != "- start" {
 		t.Errorf("CreateRelease calls = %+v, want release v0.1.0 named v0.1.0", created)
 	}
 }

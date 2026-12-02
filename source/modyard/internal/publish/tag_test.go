@@ -56,8 +56,8 @@ func TestPublishTagsInLevelOrderOnTheReleaseCommitAndPushesOnce(t *testing.T) {
 		t.Errorf("pushes = %+v, want one atomic push %+v", r.git.PushedTags, wantPush)
 	}
 	wantCalls := []githubtest.Call{
-		{Method: "CreateRelease", Args: []any{"libs/a/v0.2.0", "libs/a v0.2.0", "### Features\n\n- add a"}},
-		{Method: "CreateRelease", Args: []any{"libs/b/v0.2.0", "libs/b v0.2.0", "### Dependencies\n\n- example.com/a v0.2.0"}},
+		{Method: "CreateRelease", Args: []any{"libs/a/v0.2.0", r.merged, "libs/a v0.2.0", "### Features\n\n- add a"}},
+		{Method: "CreateRelease", Args: []any{"libs/b/v0.2.0", r.merged, "libs/b v0.2.0", "### Dependencies\n\n- example.com/a v0.2.0"}},
 	}
 	if got := gh.Calls(); !reflect.DeepEqual(got, wantCalls) {
 		t.Errorf("GitHub calls = %+v, want %+v", got, wantCalls)
@@ -95,7 +95,7 @@ func TestPublishSweepsAnExistingTagWithoutARelease(t *testing.T) {
 		t.Errorf("outcome = %+v, want libs/a swept and libs/b released", out)
 	}
 	created := gh.CallsTo("CreateRelease")
-	if len(created) != 2 || created[0].Args[0] != "libs/a/v0.2.0" || created[0].Args[2] != "### Features\n\n- add a" {
+	if len(created) != 2 || created[0].Args[0] != "libs/a/v0.2.0" || created[0].Args[1] != r.merged || created[0].Args[3] != "### Features\n\n- add a" {
 		t.Errorf("CreateRelease calls = %+v, want libs/a's first with its changelog section", created)
 	}
 }
@@ -106,7 +106,7 @@ func TestPublishLeavesTagsWithReleasesAlone(t *testing.T) {
 	r.git.AddTag("libs/b/v0.2.0", r.merged)
 	gh := githubtest.NewFake()
 	for _, tag := range []string{"libs/a/v0.2.0", "libs/b/v0.2.0"} {
-		if _, err := gh.CreateRelease(tag, tag, ""); err != nil {
+		if _, err := gh.CreateRelease(tag, r.merged, tag, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -238,6 +238,74 @@ func TestPublishReportsAFailingChange(t *testing.T) {
 			_, err := r.publishOf(t, gh, output.Real{}, PublishOptions{})
 			wantCode(t, err, tt.code, tt.parts...)
 		})
+	}
+}
+
+// failingTag is a git whose CreateAnnotatedTag fails for the tag called name.
+type failingTag struct {
+	*gittest.Fake
+	name string
+}
+
+func (g failingTag) CreateAnnotatedTag(name, rev, message string) error {
+	if name == g.name {
+		return errors.New("tag refused")
+	}
+	return g.Fake.CreateAnnotatedTag(name, rev, message)
+}
+
+func TestPublishDeletesTheTagsItCreatedWhenTaggingOrPushingFails(t *testing.T) {
+	tests := map[string]struct {
+		failTag  string
+		failPush bool
+		// deleted are the tags the run created before the failure.
+		deleted []string
+		part    string
+	}{
+		"first tag":  {failTag: "libs/a/v0.2.0", part: "tag refused"},
+		"second tag": {failTag: "libs/b/v0.2.0", deleted: []string{"libs/a/v0.2.0"}, part: "tag refused"},
+		"push":       {failPush: true, deleted: []string{"libs/a/v0.2.0", "libs/b/v0.2.0"}, part: "push rejected"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			r := withChangelogs()
+			gh := githubtest.NewFake()
+			res, err := r.determine(t, Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.failPush {
+				r.git.FailNext("PushTags", errors.New("push rejected"))
+			}
+			g := failingTag{Fake: r.git, name: tt.failTag}
+			_, err = Publish(PublishDeps{Git: g, GitHub: func() (github.Client, error) { return gh, nil }, Effects: output.Real{}}, res, PublishOptions{})
+			wantCode(t, err, CodeGit, tt.part)
+			if !reflect.DeepEqual(r.git.DeletedTags, tt.deleted) {
+				t.Errorf("deleted tags = %v, want %v", r.git.DeletedTags, tt.deleted)
+			}
+			again, err := r.determine(t, Options{})
+			if err != nil || len(again.Pending()) != 2 {
+				t.Errorf("next run finds %+v, %v; want both releases pending", again.Releases, err)
+			}
+			if n := len(gh.CallsTo("CreateRelease")); n != 0 {
+				t.Errorf("CreateRelease calls = %d, want none", n)
+			}
+		})
+	}
+}
+
+func TestPublishNamesTheTagsItCannotDeleteAfterAFailedPush(t *testing.T) {
+	r := withChangelogs()
+	r.git.FailNext("PushTags", errors.New("push rejected"))
+	r.git.FailNext("DeleteTag", errors.New("locked"))
+	_, err := r.publishOf(t, githubtest.NewFake(), output.Real{}, PublishOptions{})
+	wantCode(t, err, CodeGit, "push rejected", "libs/a/v0.2.0 (locked)", "delete them before the next run")
+	var oe *output.Error
+	if errors.As(err, &oe) && strings.Contains(oe.Message, "libs/b/v0.2.0") {
+		t.Errorf("message %q names libs/b/v0.2.0, which was deleted", oe.Message)
+	}
+	if want := []string{"libs/b/v0.2.0"}; !reflect.DeepEqual(r.git.DeletedTags, want) {
+		t.Errorf("deleted tags = %v, want %v", r.git.DeletedTags, want)
 	}
 }
 

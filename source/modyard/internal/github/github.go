@@ -52,8 +52,10 @@ type Client interface {
 	UpdatePR(number int, title, body string) (*PR, error)
 	// GetReleaseByTag returns the release for tag, or ErrNotFound when the tag has none.
 	GetReleaseByTag(tag string) (*Release, error)
-	// CreateRelease creates a release for the existing tag.
-	CreateRelease(tag, name, body string) (*Release, error)
+	// CreateRelease creates a release for tag. target is the commit the tag must point
+	// to: GitHub creates a tag that does not exist at target, never at the head of the
+	// default branch.
+	CreateRelease(tag, target, name, body string) (*Release, error)
 	// RepoPublicKey returns the repository's Actions secrets public key and its ID.
 	RepoPublicKey() (keyID, key string, err error)
 	// SetRepoSecret stores a repository Actions secret. sealed is the value already
