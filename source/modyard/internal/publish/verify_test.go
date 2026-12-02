@@ -504,30 +504,50 @@ func TestRunGoStopsWhenItsContextIsDone(t *testing.T) {
 }
 
 func TestVerifyBoundsEveryGoRun(t *testing.T) {
-	r := verifyRepo(goSumB)
-	failures := 2
-	run := &fakeGo{respond: func(c GoCmd) ([]byte, error) {
-		if c.Args[0] == "mod" && failures > 0 {
-			failures--
-			return nil, errors.New("unknown revision")
-		}
-		return bothServed(c)
-	}}
-	// A download runs until the timeout passes: 12s, then 10s after waiting 2s,
-	// then the 6s left after waiting 4s more, raised to MinDownload, as is the
-	// download of b. The build has the whole timeout of its own.
-	_, err := Verify(t.Context(), r.deps(t, run, newClock()), r.headTargets(t), VerifyOptions{Timeout: 12 * time.Second, Build: true, Dir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
+	tests := map[string]struct {
+		timeout time.Duration
+		want    []time.Duration
+	}{
+		// A download runs until the timeout passes: 12s, then 10s after
+		// waiting 2s, then the 6s left after waiting 4s more, raised to
+		// MinDownload, as is the download of b. The build has the whole
+		// timeout of its own.
+		"timeout above MinDownload": {
+			timeout: 12 * time.Second,
+			want:    []time.Duration{12 * time.Second, 10 * time.Second, MinDownload, MinDownload, 12 * time.Second},
+		},
+		// A timeout shorter than MinDownload bounds every download: the 1s
+		// left after waiting 2s, and nothing left after waiting 1s more, are
+		// raised to MinDownload and lowered to the 3s timeout.
+		"timeout below MinDownload": {
+			timeout: 3 * time.Second,
+			want:    []time.Duration{3 * time.Second, 3 * time.Second, 3 * time.Second, 3 * time.Second, 3 * time.Second},
+		},
 	}
-	want := []time.Duration{12 * time.Second, 10 * time.Second, MinDownload, MinDownload, 12 * time.Second}
-	if len(run.left) != len(want) {
-		t.Fatalf("go runs = %+v, want %d", run.calls, len(want))
-	}
-	for i, w := range want {
-		if left := run.left[i]; left > w || left < w-time.Second {
-			t.Errorf("run %d (%q) has %s left, want about %s", i, run.calls[i].Args, left, w)
-		}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			r := verifyRepo(goSumB)
+			failures := 2
+			run := &fakeGo{respond: func(c GoCmd) ([]byte, error) {
+				if c.Args[0] == "mod" && failures > 0 {
+					failures--
+					return nil, errors.New("unknown revision")
+				}
+				return bothServed(c)
+			}}
+			_, err := Verify(t.Context(), r.deps(t, run, newClock()), r.headTargets(t), VerifyOptions{Timeout: tt.timeout, Build: true, Dir: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(run.left) != len(tt.want) {
+				t.Fatalf("go runs = %+v, want %d", run.calls, len(tt.want))
+			}
+			for i, w := range tt.want {
+				if left := run.left[i]; left > w || left < w-time.Second {
+					t.Errorf("run %d (%q) has %s left, want about %s", i, run.calls[i].Args, left, w)
+				}
+			}
+		})
 	}
 }
 

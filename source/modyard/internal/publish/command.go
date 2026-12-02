@@ -30,8 +30,8 @@ var (
 	// TagsFlag names the tags --verify-only verifies.
 	TagsFlag = spec.StringFlag("tags", "the tags --verify-only verifies, separated by commas")
 	// TimeoutFlag bounds how long verifying waits for the versions to resolve,
-	// and how long each --build build may run.
-	TimeoutFlag = spec.StringFlag("timeout", "how long verifying waits for the versions to resolve, and how long each --build build may run", spec.Default(DefaultTimeout.String()))
+	// how long each download may run, and how long each --build build may run.
+	TimeoutFlag = spec.StringFlag("timeout", "how long verifying waits for the versions to resolve; no single download or --build build runs longer", spec.Default(DefaultTimeout.String()))
 	// BuildFlag builds the released dependents when verifying.
 	BuildFlag = spec.BoolFlag("build", "when verifying, also build every released dependent with a clean module cache; needs HEAD checked out at the release commit of every tag")
 )

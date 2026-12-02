@@ -52,9 +52,10 @@ const (
 	// InitialBackoff is the wait after the first failed resolution. Each
 	// further wait doubles, bounded by the time left before the timeout.
 	InitialBackoff = 2 * time.Second
-	// MinDownload is the least time one download is given. A download is
-	// otherwise stopped when the timeout passes, and the last attempt, made as
-	// it passes, would have no time to answer.
+	// MinDownload is the least time one download is given, unless the
+	// timeout itself is shorter. A download is otherwise stopped when the
+	// timeout passes, and the last attempt, made as it passes, would have no
+	// time to answer. No download runs longer than the timeout.
 	MinDownload = 10 * time.Second
 )
 
@@ -79,26 +80,41 @@ type GoCmd struct {
 // fails with ctx's error.
 type GoRunner func(ctx context.Context, c GoCmd) ([]byte, error)
 
-// goWaitDelay is how long [RunGo] waits, once ctx is done and the go command
-// is killed, for the processes it started to release its output. Without it
-// a child holding the output open would keep the run waiting.
+// goWaitDelay is how long [RunGo] waits, once the go command exits or is
+// killed, for the processes it started to release its output. Without it a
+// child holding the output open would keep the run waiting.
 const goWaitDelay = 5 * time.Second
 
-// RunGo is the [GoRunner] of the go binary found on PATH.
+// RunGo is the [GoRunner] of the go binary found on PATH. The binary is
+// always the one PATH names "go", run without a shell, so c.Args reach it as
+// arguments and never as a command line.
 func RunGo(ctx context.Context, c GoCmd) ([]byte, error) {
 	bin, err := exec.LookPath("go")
 	if err != nil {
 		return nil, err
 	}
 	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, bin, c.Args...)
-	cmd.Args[0] = "go"
-	cmd.Dir = c.Dir
-	cmd.Env = append(os.Environ(), c.Env...)
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	cmd.WaitDelay = goWaitDelay
-	if err := cmd.Run(); err != nil {
+	cmd := &exec.Cmd{
+		Path:      bin,
+		Args:      append([]string{"go"}, c.Args...),
+		Dir:       c.Dir,
+		Env:       append(os.Environ(), c.Env...),
+		Stdout:    &stdout,
+		Stderr:    &stderr,
+		WaitDelay: goWaitDelay,
+	}
+	// A run is not started once ctx is done, and is killed when ctx is done
+	// while it runs.
+	err = ctx.Err()
+	if err == nil {
+		err = cmd.Start()
+	}
+	if err == nil {
+		stop := context.AfterFunc(ctx, func() { _ = cmd.Process.Kill() })
+		err = cmd.Wait()
+		stop()
+	}
+	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			err = ctxErr
 		}
@@ -130,8 +146,9 @@ type VerifyDeps struct {
 
 // VerifyOptions configure [Verify].
 type VerifyOptions struct {
-	// Timeout bounds how long the run waits for the targets to resolve, and
-	// how long each build of Build may run; [DefaultTimeout] when zero.
+	// Timeout bounds how long the run waits for the targets to resolve, how
+	// long each download may run, and how long each build of Build may run;
+	// [DefaultTimeout] when zero.
 	Timeout time.Duration
 	// Build builds every released dependent with a clean module cache once
 	// every target matches.
@@ -209,7 +226,10 @@ type download struct {
 // retried after [InitialBackoff], doubling each time, until the timeout,
 // counted from the start of the run, passes; it then fails with
 // [CodeUnresolved]. Each download is stopped when the timeout passes, or
-// after [MinDownload] when less is left, and counts as a failed attempt.
+// after [MinDownload] when less is left, but never runs longer than the
+// timeout; a download stopped counts as a failed attempt. The last attempt
+// starts as the timeout passes, so a run that never resolves ends at most
+// one download, the lesser of [MinDownload] and the timeout, after it.
 //
 // The hashes the download reports are compared with the go.sum lines of the
 // version in every workspace module that depends on the target, read at the
@@ -292,7 +312,7 @@ func RequireHead(g git.Git, targets []Target) error {
 
 // resolve downloads t in the temporary module at root until it resolves or
 // deadline passes. Each download runs until deadline, or for [MinDownload]
-// when less is left.
+// when less is left, and for no longer than timeout.
 func resolve(ctx context.Context, d VerifyDeps, root string, t Target, deadline time.Time, timeout time.Duration) (download, error) {
 	c := GoCmd{
 		Dir:  root,
@@ -307,7 +327,7 @@ func resolve(ctx context.Context, d VerifyDeps, root string, t Target, deadline 
 	}
 	wait := InitialBackoff
 	for {
-		attempt, cancel := context.WithTimeout(ctx, max(deadline.Sub(d.Now()), MinDownload))
+		attempt, cancel := context.WithTimeout(ctx, min(max(deadline.Sub(d.Now()), MinDownload), timeout))
 		stdout, err := d.Go(attempt, c)
 		cancel()
 		if err == nil {
