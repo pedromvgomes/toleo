@@ -637,3 +637,106 @@ func TestExecRunsARealShellInEachChangedModule(t *testing.T) {
 		t.Errorf("Exec of a missing binary = %d, %v; want -1 and an error", code, err)
 	}
 }
+
+func TestEmptyLinesAndUnterminatedStderrAreWrittenPrefixed(t *testing.T) {
+	dir := writeTree(t, files)
+	runner := func(_ context.Context, c Cmd) (int, error) {
+		_, _ = io.WriteString(c.Stdout, "\n\nx\n")
+		_, _ = io.WriteString(c.Stderr, "\nwarn\nlast")
+		return 0, nil
+	}
+	r := execute(t, dir, Deps{Runner: runner}, "--module", "libs/a", "--", "true")
+	if want := "[libs/a] \n[libs/a] \n[libs/a] x\n"; !strings.HasPrefix(r.stdout, want) {
+		t.Errorf("stdout = %q, want it to start with %q", r.stdout, want)
+	}
+	if want := "[libs/a] \n[libs/a] warn\n[libs/a] last\n"; r.stderr != want {
+		t.Errorf("stderr = %q, want %q", r.stderr, want)
+	}
+}
+
+func TestASelectionOfNoModulesRunsNothingAndReportsEmptyResults(t *testing.T) {
+	g := gittest.NewFake()
+	var all []string
+	for name := range files {
+		all = append(all, name)
+	}
+	g.AddCommit("chore: start", "", all...)
+	for p := range levelOf {
+		g.AddTag(p+"/v0.1.0", "HEAD")
+	}
+	tests := map[string]struct {
+		tree map[string]string
+		flag string
+	}{
+		"changed": {files, "--changed"},
+		"planned": {with(map[string]string{planfile.FileName: "version: 1\nreleases: []\n"}), "--planned"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			dir := writeTree(t, tt.tree)
+			rec := &recorder{root: dir}
+			r := execute(t, dir, Deps{Runner: rec.run, Git: func(string) git.Git { return g }}, "--json", tt.flag, "--", "true")
+			if r.code != 0 || len(rec.dirs) != 0 {
+				t.Fatalf("exit %d, ran in %v, stderr %q; want exit 0 and nothing run", r.code, rec.dirs, r.stderr)
+			}
+			var raw struct {
+				Data struct {
+					Results json.RawMessage `json:"results"`
+					OK      bool            `json:"ok"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal([]byte(r.stdout), &raw); err != nil {
+				t.Fatal(err)
+			}
+			if string(raw.Data.Results) != "[]" || !raw.Data.OK {
+				t.Errorf("data = %+v, want \"results\": [] and ok true", raw.Data)
+			}
+		})
+	}
+}
+
+func TestExecKillsTheProcessWhenItsContextIsCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(100*time.Millisecond, cancel)
+	start := time.Now()
+	code, err := Exec(ctx, Cmd{Dir: t.TempDir(), Argv: []string{"sleep", "30"}, Stdout: io.Discard, Stderr: io.Discard})
+	if code != -1 || err != nil {
+		t.Errorf("Exec of a cancelled command = %d, %v; want -1 and no error", code, err)
+	}
+	if time.Since(start) > 10*time.Second {
+		t.Error("the cancelled command ran to completion")
+	}
+}
+
+func TestExecReportsAProcessThatCannotStart(t *testing.T) {
+	code, err := Exec(context.Background(), Cmd{Dir: filepath.Join(t.TempDir(), "missing"), Argv: []string{"sh", "-c", "true"}, Stdout: io.Discard, Stderr: io.Discard})
+	if err == nil || code != -1 {
+		t.Errorf("Exec in a missing directory = %d, %v; want -1 and an error", code, err)
+	}
+}
+
+func TestExecReportsAnOutputWriterThatFails(t *testing.T) {
+	code, err := Exec(context.Background(), Cmd{Dir: t.TempDir(), Argv: []string{"sh", "-c", "echo out"}, Stdout: failWriter{}, Stderr: io.Discard})
+	if err == nil || code != -1 {
+		t.Errorf("Exec with a failing stdout = %d, %v; want -1 and an error", code, err)
+	}
+}
+
+func TestExecResolvesANameWithASeparatorRelativeToTheDirectory(t *testing.T) {
+	dir := writeTree(t, map[string]string{"scripts/test.sh": "#!/bin/sh\necho ran in \"$(basename \"$PWD\")\"\n"})
+	if err := os.Chmod(filepath.Join(dir, "scripts", "test.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	code, err := Exec(context.Background(), Cmd{Dir: dir, Argv: []string{"./scripts/test.sh"}, Stdout: &out, Stderr: io.Discard})
+	if code != 0 || err != nil || out.String() != "ran in "+filepath.Base(dir)+"\n" {
+		t.Errorf("Exec = %d, %v, output %q; want 0, no error and the script's output", code, err, out.String())
+	}
+}
+
+func TestExecReportsABareNameNotOnPath(t *testing.T) {
+	code, err := Exec(context.Background(), Cmd{Dir: t.TempDir(), Argv: []string{"modyard-no-such-binary"}, Stdout: io.Discard, Stderr: io.Discard})
+	if err == nil || code != -1 {
+		t.Errorf("Exec of a bare name not on PATH = %d, %v; want -1 and an error", code, err)
+	}
+}

@@ -114,11 +114,24 @@ type Runner func(ctx context.Context, c Cmd) (int, error)
 // Exec is the [Runner] of a real process: c.Argv run in c.Dir with the
 // environment of modyard itself.
 func Exec(ctx context.Context, c Cmd) (int, error) {
-	cmd := exec.CommandContext(ctx, c.Argv[0], c.Argv[1:]...)
-	cmd.Dir = c.Dir
-	cmd.Stdout = c.Stdout
-	cmd.Stderr = c.Stderr
-	err := cmd.Run()
+	// A name with a path separator is taken as it is, relative to c.Dir; only
+	// a bare name is looked up on PATH.
+	path := c.Argv[0]
+	if !strings.ContainsRune(path, filepath.Separator) && !strings.Contains(path, "/") {
+		var err error
+		if path, err = exec.LookPath(path); err != nil {
+			return -1, err
+		}
+	}
+	cmd := &exec.Cmd{Path: path, Args: c.Argv, Dir: c.Dir, Stdout: c.Stdout, Stderr: c.Stderr}
+	if err := cmd.Start(); err != nil {
+		return -1, err
+	}
+	// Cancelling ctx kills the process, which then ends without an exit status
+	// of its own.
+	stop := context.AfterFunc(ctx, func() { _ = cmd.Process.Kill() })
+	err := cmd.Wait()
+	stop()
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
 		return exitErr.ExitCode(), nil
@@ -258,7 +271,7 @@ type level struct {
 }
 
 // selectModules loads the workspace of fsys and returns the modules o selects,
-// grouped by level. A level none of whose modules is selected is left out.
+// grouped by level. A level none of whose modules is selected is empty.
 // newGit is called only for --changed.
 func selectModules(fsys fs.FS, newGit func() git.Git, o options) ([]level, error) {
 	cfg, err := config.Load(fsys)
@@ -288,9 +301,7 @@ func selectModules(fsys fs.FS, newGit func() git.Git, o options) ([]level, error
 				lv.modules = append(lv.modules, m)
 			}
 		}
-		if len(lv.modules) > 0 {
-			out = append(out, lv)
-		}
+		out = append(out, lv)
 	}
 	return out, nil
 }
