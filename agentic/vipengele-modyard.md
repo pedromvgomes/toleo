@@ -22,7 +22,7 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   add `JSONFlag` and `DryRunFlag` and read them with `PrinterFor` and `EffectsFor`. Each command's
   data is part of the JSON interface, so changing its shape bumps `SchemaVersion`.
 - `internal/git` is how modyard reaches a repository: a `Git` interface (tags, log, file and tree
-  reads, branches, fetching, tagging, pushing, status) implemented by running the `git` binary through an injectable
+  reads, branches, fetching, tagging, pushing, moving a floating tag, status) implemented by running the `git` binary through an injectable
   `Runner`. Callers depend on the interface; tests use `internal/git/gittest`, which has an
   in-memory `Fake` and a helper that builds a real temporary repository. The contract test there
   holds the two to the same behaviour, so a change to one is a change to both.
@@ -130,7 +130,10 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   drifted from the plan, or a `go.mod` the guardrails reject. `Publish` tags the pending versions
   on the release commit in `workspace.Levels` order, pushes them in one atomic push, then creates
   the GitHub Release of every planned tag that has none (a sweep, so a run that failed part way is
-  finished by the next one). `--dry-run` records the tags and releases instead of creating them.
+  finished by the next one). A module with `float_major` then has its floating major tag
+  (`<prefix>vN`, from v1.0.0 on, never for a pre-release) moved to the release commit with a
+  force-push of that one tag; only pending releases float, so a failure is not retried by the next
+  run. The moved tags are the `floated` field of the JSON data. `--dry-run` records the tags and releases instead of creating them.
   `--verify` (verify.go) then proves each released version is what consumers get: it resolves with
   `GOPROXY=direct`, polled with backoff until `--timeout`, and its hashes must equal the go.sum
   lines its release commit records in the workspace dependents. `--build` also builds the released
