@@ -7,6 +7,8 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"golang.org/x/mod/semver"
+
 	"github.com/vipengele/modyard/internal/config"
 	"github.com/vipengele/modyard/internal/git/gittest"
 	"github.com/vipengele/modyard/internal/github"
@@ -28,6 +30,17 @@ type floatModule struct {
 	floating    []string
 }
 
+// modulePath is the module path the module declares: its directory under
+// example.com, with the /vN major suffix the released version requires from
+// v2 on.
+func (m floatModule) modulePath() string {
+	path := "example.com/" + m.dir
+	if semver.Compare(semver.Major(m.version), "v2") >= 0 {
+		path += "/" + semver.Major(m.version)
+	}
+	return path
+}
+
 // newFloatFixture returns a repository of independent modules, each tagged as
 // mods say at a starting commit, whose plan releases every module and is
 // merged by a commit that a README commit follows. The tags are pushed to
@@ -41,7 +54,7 @@ func newFloatFixture(t *testing.T, mods ...floatModule) (f fixture, start string
 		if m.float {
 			cfg += "    float_major: true\n"
 		}
-		r.Write(m.dir+"/go.mod", "module example.com/"+m.dir+"\n\ngo 1.22\n")
+		r.Write(m.dir+"/go.mod", "module "+m.modulePath()+"\n\ngo 1.22\n")
 	}
 	r.Write(".modyard.yaml", cfg)
 	start = r.Commit("chore: start", ".")
@@ -65,7 +78,7 @@ func newFloatFixture(t *testing.T, mods ...floatModule) (f fixture, start string
 		if len(m.existing) > 0 {
 			prev = m.existing[len(m.existing)-1]
 		}
-		plan.Releases = append(plan.Releases, planfile.Release{Path: m.dir, Module: "example.com/" + m.dir, Previous: prev,
+		plan.Releases = append(plan.Releases, planfile.Release{Path: m.dir, Module: m.modulePath(), Previous: prev,
 			Version: m.version, Level: 0, Tree: r.Run("rev-parse", "HEAD:"+m.dir), Reason: planfile.ReasonChanged})
 	}
 	writePlan(t, r, plan)

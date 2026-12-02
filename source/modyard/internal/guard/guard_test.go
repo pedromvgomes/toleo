@@ -170,6 +170,43 @@ func TestCheckOrdersByModuleThenIDThenDetail(t *testing.T) {
 	}
 }
 
+func TestCheckMajorPathMismatch(t *testing.T) {
+	tests := []struct {
+		name    string
+		path    string
+		version string
+		want    []Violation
+	}{
+		{"v1 on a path without a suffix passes", "example.com/r/libs/a", "v1.2.0", nil},
+		{"v0 on a path without a suffix passes", "example.com/r/libs/a", "v0.2.0", nil},
+		{"v2 on a /v2 path passes", "example.com/r/libs/a/v2", "v2.0.0", nil},
+		{"v2 on a path without a suffix fails", "example.com/r/libs/a", "v2.0.0", []Violation{
+			{MajorPathMismatch, "libs/a", "version v2.0.0 does not match module path example.com/r/libs/a"},
+		}},
+		{"v1 on a /v2 path fails", "example.com/r/libs/a/v2", "v1.3.0", []Violation{
+			{MajorPathMismatch, "libs/a", "version v1.3.0 does not match module path example.com/r/libs/a/v2"},
+		}},
+		{"v3 on a /v2 path fails", "example.com/r/libs/a/v2", "v3.0.0", []Violation{
+			{MajorPathMismatch, "libs/a", "version v3.0.0 does not match module path example.com/r/libs/a/v2"},
+		}},
+		{"an empty version is not judged", "example.com/r/libs/a/v2", "", nil},
+		{"an invalid version is not judged", "example.com/r/libs/a/v2", "latest", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fsys := fstest.MapFS{"libs/a/go.mod": {Data: []byte("module " + tt.path + "\n" + go1)}}
+			ws, err := workspace.Load(fsys, config.Config{Modules: []config.Module{{Path: "libs/a"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := Check(*ws, map[string]string{"libs/a": tt.version}, nil)
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("Check() = %#v\nwant %#v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestCheckWithoutViolationsReturnsNil(t *testing.T) {
 	ws := load(t, go1, go1, go1)
 	if got := Check(ws, map[string]string{"libs/a": "v1.0.0"}, nil); got != nil {

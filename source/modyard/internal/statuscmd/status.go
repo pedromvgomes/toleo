@@ -72,6 +72,9 @@ type Module struct {
 	Next string `json:"next"`
 	// Bump is "none", "patch", "minor" or "major".
 	Bump string `json:"bump"`
+	// MajorMigration is set when the next release crosses into a major version
+	// the module path does not carry; it is null otherwise.
+	MajorMigration *MajorMigration `json:"major_migration"`
 	// Level is the module's dependency level, or -1 when a dependency cycle
 	// leaves the workspace without levels.
 	Level int `json:"level"`
@@ -85,6 +88,15 @@ type Module struct {
 	// Commits are the module's own commits, newest first. It is empty, never
 	// null, when there are none.
 	Commits []Commit `json:"commits"`
+}
+
+// MajorMigration is a release into a major version the module path must be
+// migrated to.
+type MajorMigration struct {
+	// From is the major version of the module path, 1 without a suffix.
+	From int `json:"from"`
+	// To is the major version of the next release.
+	To int `json:"to"`
 }
 
 // Commit is one commit counted for a module.
@@ -201,6 +213,9 @@ func describe(ws *workspace.Workspace, p plan.Plan) Result {
 			AffectedBy: append([]string{}, pm.AffectedBy...),
 			Commits:    []Commit{},
 		}
+		if mm := pm.MajorMigration; mm != nil {
+			out.MajorMigration = &MajorMigration{From: mm.From, To: mm.To}
+		}
 		for _, c := range pm.Commits {
 			msg := commits.Parse(c.Subject, c.Body)
 			out.Commits = append(out.Commits, Commit{SHA: c.SHA, Subject: c.Subject, Type: msg.Type, Breaking: msg.Breaking})
@@ -211,8 +226,17 @@ func describe(ws *workspace.Workspace, p plan.Plan) Result {
 }
 
 // state says why a module releases, or that it does not: changed, cascade or
-// affected, the last two naming the modules behind it, or clean.
+// affected, the last two naming the modules behind it, or clean. A major
+// migration is appended.
 func (m Module) state() string {
+	s := m.reason()
+	if mm := m.MajorMigration; mm != nil {
+		s += fmt.Sprintf(", major migration v%d -> v%d", mm.From, mm.To)
+	}
+	return s
+}
+
+func (m Module) reason() string {
 	switch {
 	case m.Changed:
 		return "changed"

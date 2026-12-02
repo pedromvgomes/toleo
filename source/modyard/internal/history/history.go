@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"golang.org/x/mod/semver"
@@ -19,7 +20,8 @@ import (
 type StartKind int
 
 const (
-	// FromTag starts after the commit the module's latest tag points to. That commit was
+	// FromTag starts after the commit the module's latest tag points to, or, for a module
+	// with no tag within its major, the latest tag of an earlier major. That commit was
 	// released with the tag, so it is not among the module's commits.
 	FromTag StartKind = iota + 1
 	// FromBootstrap starts at the module's configured bootstrap_sha, which is among the
@@ -58,11 +60,13 @@ type Module struct {
 	Dir string
 	// TagPrefix precedes the version in the module's tag names.
 	TagPrefix string
-	// Latest is the module's tag with the highest version, pre-releases included in the
-	// ordering. It is the zero Tag when the module has no release tag.
+	// Latest is the module's tag with the highest version within the major its module
+	// path admits, pre-releases included in the ordering: a path ending in /vN takes
+	// only vN tags, and a path without a suffix takes v0 and v1 tags. It is the zero Tag
+	// when the module has no release tag within its major.
 	Latest git.Tag
 	// Version is Latest's version, such as "v1.2.0" or "v1.3.0-rc.1", and empty when the
-	// module has no release tag.
+	// module has no release tag within its major.
 	Version string
 	// Start is the SHA of the commit the history starts from; StartKind says how it was
 	// chosen and whether it is among Commits.
@@ -77,8 +81,10 @@ type Module struct {
 }
 
 // Collect gathers the history of every module in ws up to head. A module's history
-// starts after its latest release tag; an untagged module's starts at its bootstrap_sha
-// when one is configured, and otherwise at the commit that added its go.mod.
+// starts after its latest release tag within its major. A module with none, whose path
+// has moved to a new major, starts after the latest tag of an earlier major; an
+// untagged module's starts at its bootstrap_sha when one is configured, and otherwise
+// at the commit that added its go.mod.
 //
 // A *git.ShallowError from g comes back wrapped, so errors.As still finds it and its
 // message still says how to deepen the clone.
@@ -101,11 +107,15 @@ func collectModule(g git.Git, m *workspace.Module, head string) (Module, error) 
 	if err != nil {
 		return Module{}, err
 	}
-	hm.Latest, hm.Version = latest(tags, hm.TagPrefix)
+	major := "v" + strconv.Itoa(m.Major())
+	hm.Latest, hm.Version = latest(tags, hm.TagPrefix, func(v string) bool { return withinMajor(v, major) })
+	earlier, earlierVersion := latest(tags, hm.TagPrefix, func(v string) bool { return semver.Compare(semver.Major(v), major) == -1 })
 
 	switch {
 	case hm.Version != "":
 		hm.Start, hm.StartKind = hm.Latest.Commit, FromTag
+	case earlierVersion != "":
+		hm.Start, hm.StartKind = earlier.Commit, FromTag
 	case m.Config.BootstrapSHA != "":
 		hm.Start, hm.StartKind = m.Config.BootstrapSHA, FromBootstrap
 	default:
@@ -137,15 +147,16 @@ func startOnly(sha string) string {
 	return sha + "^!"
 }
 
-// latest returns the tag with the highest version and that version. A tag counts only
-// when what follows the prefix is a canonical semantic version: "v1" and "v1.2", which
-// name floating major and minor tags, and versions with build metadata are skipped.
-func latest(tags []git.Tag, prefix string) (git.Tag, string) {
+// latest returns the tag with the highest version keep accepts, and that version. A tag
+// counts only when what follows the prefix is a canonical semantic version: "v1" and
+// "v1.2", which name floating major and minor tags, and versions with build metadata are
+// skipped.
+func latest(tags []git.Tag, prefix string, keep func(version string) bool) (git.Tag, string) {
 	var best git.Tag
 	var bestVersion string
 	for _, t := range tags {
 		v := strings.TrimPrefix(t.Name, prefix)
-		if !semver.IsValid(v) || semver.Canonical(v) != v {
+		if !semver.IsValid(v) || semver.Canonical(v) != v || !keep(v) {
 			continue
 		}
 		if bestVersion == "" || semver.Compare(v, bestVersion) > 0 {
@@ -153,6 +164,14 @@ func latest(tags []git.Tag, prefix string) (git.Tag, string) {
 		}
 	}
 	return best, bestVersion
+}
+
+// withinMajor reports whether version belongs to major, such as "v2", which is what
+// workspace.Module.Major gives a module path. Major "v1" stands for a path without a
+// suffix, which takes v0 versions as well.
+func withinMajor(version, major string) bool {
+	m := semver.Major(version)
+	return m == major || major == "v1" && m == "v0"
 }
 
 // pathspec is the path filter git.Git's Log takes for a module directory. The root

@@ -214,6 +214,8 @@ func TestCollectOfNoModulesIsEmpty(t *testing.T) {
 	}
 }
 
+func anyVersion(string) bool { return true }
+
 func TestLatestOrdersBySemverAndSkipsNonCanonicalVersions(t *testing.T) {
 	tags := func(names ...string) []git.Tag {
 		var out []git.Tag
@@ -239,7 +241,7 @@ func TestLatestOrdersBySemverAndSkipsNonCanonicalVersions(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tag, version := latest(tt.tags, tt.prefix)
+			tag, version := latest(tt.tags, tt.prefix, anyVersion)
 			if version != tt.version {
 				t.Errorf("version = %q, want %q", version, tt.version)
 			}
@@ -259,9 +261,126 @@ func TestLatestKeepsTheFirstOfEqualVersions(t *testing.T) {
 		{Name: "p/v1.0.0", Commit: "first"},
 		{Name: "p/v1.0.0", Commit: "second"},
 	}
-	tag, version := latest(tags, "p/")
+	tag, version := latest(tags, "p/", anyVersion)
 	if want := (git.Tag{Name: "p/v1.0.0", Commit: "first"}); tag != want || version != "v1.0.0" {
 		t.Errorf("latest = %+v, %q, want %+v, v1.0.0", tag, version, want)
+	}
+}
+
+func TestWithinMajor(t *testing.T) {
+	tests := []struct {
+		version, major string
+		within         bool
+	}{
+		{"v0.3.0", "v1", true},
+		{"v1.9.0", "v1", true},
+		{"v1.0.0-rc.1", "v1", true},
+		{"v2.0.0", "v1", false},
+		{"v0.3.0", "v2", false},
+		{"v1.9.0", "v2", false},
+		{"v2.1.0", "v2", true},
+		{"v3.0.0", "v2", false},
+		{"v12.0.0", "v12", true},
+	}
+	for _, tt := range tests {
+		if got := withinMajor(tt.version, tt.major); got != tt.within {
+			t.Errorf("withinMajor(%q, %q) = %v, want %v", tt.version, tt.major, got, tt.within)
+		}
+	}
+}
+
+func TestCollectTakesTheLatestTagWithinTheModulePathsMajor(t *testing.T) {
+	f := gittest.NewFake()
+	c1 := f.AddCommit("feat(a): add a", "", "libs/a/go.mod")
+	f.AddTag("libs/a/v0.4.0", c1)
+	c2 := f.AddCommit("feat(a): more", "", "libs/a/a.go")
+	f.AddTag("libs/a/v1.9.0", c2)
+	c3 := f.AddCommit("feat(a)!: v2", "", "libs/a/go.mod")
+	f.AddTag("libs/a/v2.1.0", c3)
+	c4 := f.AddCommit("feat(a)!: v3", "", "libs/a/go.mod")
+	f.AddTag("libs/a/v3.0.0-rc.1", c4)
+	c5 := f.AddCommit("fix(a): after", "", "libs/a/a.go")
+
+	tests := []struct {
+		path    string
+		version string
+		start   string
+		commits []string
+	}{
+		{"example.com/r/libs/a", "v1.9.0", c2, []string{c5, c4, c3}},
+		{"example.com/r/libs/a/v2", "v2.1.0", c3, []string{c5, c4}},
+		{"example.com/r/libs/a/v3", "v3.0.0-rc.1", c4, []string{c5}},
+		{"example.com/r/libs/a/v4", "", c4, []string{c5}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.path, func(t *testing.T) {
+			m := module("libs/a", "libs/a/", "")
+			m.Path = tt.path
+			h, err := Collect(f, workspace.Workspace{Modules: []*workspace.Module{m}}, "HEAD")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := h.Modules[0]
+			wantLatest := git.Tag{}
+			if tt.version != "" {
+				wantLatest = git.Tag{Name: "libs/a/" + tt.version, Commit: tt.start}
+			}
+			if got.Version != tt.version || got.Latest != wantLatest {
+				t.Errorf("Latest = %+v %q, want %+v %q", got.Latest, got.Version, wantLatest, tt.version)
+			}
+			if got.StartKind != FromTag || got.Start != tt.start {
+				t.Errorf("start = %v %s, want tag %s", got.StartKind, got.Start, tt.start)
+			}
+			if s := shas(got.Commits); !reflect.DeepEqual(s, tt.commits) {
+				t.Errorf("Commits = %v, want %v", s, tt.commits)
+			}
+		})
+	}
+}
+
+func TestCollectDoesNotStartFromTagsOfALaterMajor(t *testing.T) {
+	f := gittest.NewFake()
+	c1 := f.AddCommit("feat(a): add a", "", "libs/a/go.mod")
+	c2 := f.AddCommit("feat(a): more", "", "libs/a/a.go")
+	f.AddTag("libs/a/v2.0.0", c2)
+	c3 := f.AddCommit("fix(a): after", "", "libs/a/a.go")
+
+	m := module("libs/a", "libs/a/", "")
+	m.Path = "example.com/r/libs/a"
+	h, err := Collect(f, workspace.Workspace{Modules: []*workspace.Module{m}}, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := h.Modules[0]
+	if got.Version != "" || got.StartKind != FromGoMod || got.Start != c1 {
+		t.Errorf("start = %v %s version %q, want go.mod %s with no version", got.StartKind, got.Start, got.Version, c1)
+	}
+	if s := shas(got.Commits); !reflect.DeepEqual(s, []string{c3, c2, c1}) {
+		t.Errorf("Commits = %v, want %v", s, []string{c3, c2, c1})
+	}
+}
+
+func TestCollectOfAV2ModuleIgnoresOnlyItsV1TagsInARepo(t *testing.T) {
+	r := gittest.NewRepo(t)
+	r.Write("libs/a/go.mod", "module example.com/r/libs/a\n")
+	r.Commit("feat(a): add a", "libs/a")
+	r.Tag("libs/a/v1.9.0")
+	r.Write("libs/a/go.mod", "module example.com/r/libs/a/v2\n")
+	c2 := r.Commit("feat(a)!: move to v2", "libs/a")
+	r.Tag("libs/a/v2.1.0")
+	r.Write("libs/a/a.go", "package a\n")
+	c3 := r.Commit("fix(a): a", "libs/a")
+
+	m := module("libs/a", "libs/a/", "")
+	m.Path = "example.com/r/libs/a/v2"
+	h, err := Collect(r.Git(), workspace.Workspace{Modules: []*workspace.Module{m}}, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []summary{{Dir: "libs/a", TagPrefix: "libs/a/", Version: "v2.1.0", Latest: git.Tag{Name: "libs/a/v2.1.0", Commit: c2},
+		StartKind: FromTag, Start: c2, Commits: []string{c3}}}
+	if got := summarise(h); !reflect.DeepEqual(got, want) {
+		t.Errorf("Collect =\n%+v\nwant\n%+v", got, want)
 	}
 }
 

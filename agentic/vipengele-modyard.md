@@ -29,7 +29,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
 - `internal/workspace` builds the module graph from the configuration and each module's `go.mod`:
   `Load` links modules by module path (a `/vN` suffix included), `Levels` orders them for release
   and names the cycle when there is one, `Dependents` follows edges transitively, `Validate`
-  checks `bump_on` against direct edges, and `Scan` finds the `go.mod` files in a tree. It works
+  checks `bump_on` against direct edges, `Module.Major` reads the major a module path admits (1 for
+  no `/vN` suffix), and `Scan` finds the `go.mod` files in a tree. It works
   over an `fs.FS` and never touches git.
 - `internal/initcmd` is `modyard init`: it writes `.modyard.yaml` (listing every Go module) when the
   repository has none, writes the `go.work` joining the configured modules, and keeps `/go.work`
@@ -51,11 +52,14 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   that a proposed version is valid semver and greater than the current one, and `NeedsMigration`
   reports whether it enters a major of 2 or higher, which changes the module path. It does no I/O.
 - `internal/history` reads git through `git.Git`: `Collect` gives every workspace module its latest
-  release tag (or a bootstrap/go.mod start when it has none) and the commits since. It decides
+  release tag within the major its module path admits (a `/vN` path takes only vN tags; no suffix
+  takes v0 and v1) and the commits since. A module with none within its major starts after the
+  latest tag of an earlier major, else at a bootstrap/go.mod start. It decides
   nothing about what those commits mean.
 - `internal/plan` is the pure change detection: `Compute` takes the workspace, the configuration and
   a `history.History` and returns, per module, whether it changed, which changed modules affect it
-  through requires, whether it cascades, and its suggested next version. It does no I/O.
+  through requires, whether it cascades, and its suggested next version. `MajorMigration` is set when that version enters a major of 2 or
+  higher that the module path does not carry yet. It does no I/O.
 - `internal/planfile` is the release plan a release pull request carries at `.modyard/release.yaml`
   (`FileName`, `SchemaVersion`): `Read` parses it from an `fs.FS` (`IsNoPlan` tells a missing file
   from a bad one), `Write` renders it in a stable order so equal plans give equal bytes, `Validate`
@@ -68,7 +72,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   that would have answered a question it has no answer for.
 - `internal/statuscmd` is `modyard status`: a read-only view of what every module would release at
   HEAD (current and next version, bump, level, and whether it changed, cascades or is affected),
-  built from `internal/workspace`, `internal/history` and `internal/plan`. `--since` starts every
+  built from `internal/workspace`, `internal/history` and `internal/plan`; `--json` carries
+  `major_migration` for a module that crosses into a new major. `--since` starts every
   module's history at one revision, `-v` lists the commits of changed modules, `--json` prints
   the envelope.
 - `internal/checkcmd` is `modyard check`, the CI gate: it runs every registered `Check` and exits
@@ -78,7 +83,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   a stable id, so ids are part of the `--json` interface.
 - `internal/guard` is the release guardrails over each module's `go.mod`: `Check` is pure (values
   in, `Violation`s out) and flags replace directives, local paths, pseudo-versions, unreleased or
-  stale workspace dependencies, and a lower `go` directive than a dependency's. `guard.Register`
+  stale workspace dependencies, a release whose major disagrees with its module path
+  (`major-path-mismatch`), and a lower `go` directive than a dependency's. `guard.Register`
   adds it to `modyard check` as the `release-guardrails` check, once; `internal/app` calls it
   before building the check command. Each finding carries the violation's id.
 - `internal/verifycmd` is `modyard verify`: a read-only, network-free check that HEAD is consistent
