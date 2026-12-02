@@ -87,11 +87,14 @@ type ReportPR struct {
 
 // ReportRelease is one module's release.
 type ReportRelease struct {
-	Path     string `json:"path"`
-	Module   string `json:"module"`
-	Previous string `json:"previous"`
-	Version  string `json:"version"`
-	Level    int    `json:"level"`
+	Path string `json:"path"`
+	// Module is the module path the release publishes under: the new path of a migrated module.
+	Module string `json:"module"`
+	// MigratedFrom is the module path before a major migration, empty for any other release.
+	MigratedFrom string `json:"migrated_from,omitempty"`
+	Previous     string `json:"previous"`
+	Version      string `json:"version"`
+	Level        int    `json:"level"`
 	// Tree is the git tree hash of the module directory in the release commit.
 	Tree string `json:"tree"`
 	// Reason is "changed" or "cascade".
@@ -246,7 +249,7 @@ func reportOf(res Result, changes []Change, dry bool) Report {
 	}
 	trees := treesOf(changes)
 	for _, r := range res.Releases {
-		rep.Releases = append(rep.Releases, ReportRelease{Path: r.Dir, Module: r.Module, Previous: r.Previous,
+		rep.Releases = append(rep.Releases, ReportRelease{Path: r.Dir, Module: r.Module, MigratedFrom: r.MigratedFrom, Previous: r.Previous,
 			Version: r.Version, Level: r.Level, Tree: trees[r.Dir], Reason: r.Reason, Notes: r.Notes})
 	}
 	for _, c := range changes {
