@@ -237,13 +237,16 @@ func run(d CommandDeps, inv *spec.Invocation, vo verifyOptions) (Report, error) 
 	}
 	fx := output.EffectsFor(inv)
 	_, dry := fx.(*output.DryRun)
-	if vo.verify && vo.opts.Build && !dry && len(res.Releases) > 0 {
-		pre := make([]Target, len(res.Releases))
-		for i, r := range res.Releases {
+	if vo.verify && vo.opts.Build && !dry {
+		pending := res.Pending()
+		pre := make([]Target, len(pending))
+		for i, r := range pending {
 			pre[i] = Target{Release: r, Commit: res.Commit}
 		}
-		if err := RequireHead(g, pre); err != nil {
-			return Report{}, err
+		if len(pre) > 0 {
+			if err := RequireHead(g, pre); err != nil {
+				return Report{}, err
+			}
 		}
 	}
 	out, err := Publish(PublishDeps{

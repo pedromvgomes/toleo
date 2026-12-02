@@ -453,6 +453,24 @@ func TestPublishVerifyVerifiesWhatTheRunReleased(t *testing.T) {
 	}
 }
 
+func TestPublishVerifyBuildChecksHeadOnlyForWhatItTags(t *testing.T) {
+	f := newFixture(t, nil)
+	f.repo.Run("reset", "-q", "--hard", f.merged)
+	run := &fakeGo{respond: releasedServed}
+	if got := execute(t, f.verifyDeps(t, run, newClock()), f.repo.Path(), nil, "--verify", "--build", "--json"); got.code != 0 {
+		t.Fatalf("first run = %+v", got)
+	}
+	f.repo.Run("commit", "-q", "--allow-empty", "-m", "chore: move on")
+	run = &fakeGo{respond: releasedServed}
+	got := execute(t, f.verifyDeps(t, run, newClock()), f.repo.Path(), nil, "--verify", "--build")
+	if got.code != 0 || got.stdout != "nothing to release\n" {
+		t.Errorf("second run = %+v, want exit 0 and nothing to release", got)
+	}
+	if len(run.calls) != 0 {
+		t.Errorf("go runs = %+v, want none", run.calls)
+	}
+}
+
 func TestPublishVerifyBuildRefusesBeforeTaggingWhenHeadIsNotTheReleaseCommit(t *testing.T) {
 	f := newFixture(t, nil)
 	run := &fakeGo{respond: releasedServed}
