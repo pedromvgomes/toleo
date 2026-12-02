@@ -166,6 +166,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
 - `docs/config.md`, `docs/commands.md`, `docs/json.md` and `docs/versioning.md` are the user
   reference. A test in `internal/app` (`docs_test.go`) fails when a command or flag of the App is
   missing from `docs/commands.md`, so a new command or flag is documented there in the same change.
+  `README.md` carries install and the quickstart, `docs/ci.md` the reusable workflow and composite
+  action, and `docs/agents.md` adopting the modyard agentic-toolkit stack.
 - `action.yml` at the repository root is modyard as a composite GitHub Action: it installs a release
   binary only after `checksums.txt` verifies against the minisign key and the archive matches its
   listed SHA-256 (or builds from source with `version: source`), optionally mints a GitHub App
