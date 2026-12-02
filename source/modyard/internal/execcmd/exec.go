@@ -123,7 +123,12 @@ func Exec(ctx context.Context, c Cmd) (int, error) {
 			return -1, err
 		}
 	}
-	cmd := &exec.Cmd{Path: path, Args: c.Argv, Dir: c.Dir, Stdout: c.Stdout, Stderr: c.Stderr}
+	cmd := new(exec.Cmd)
+	cmd.Path = path
+	cmd.Args = c.Argv
+	cmd.Dir = c.Dir
+	cmd.Stdout = c.Stdout
+	cmd.Stderr = c.Stderr
 	if err := cmd.Start(); err != nil {
 		return -1, err
 	}
@@ -433,7 +438,7 @@ func (x *executor) runModule(ctx context.Context, dir string, n int) *ModuleResu
 	elapsed := time.Since(start)
 	if err != nil {
 		code = -1
-		fmt.Fprintf(stderr, "%v\n", err)
+		_, _ = fmt.Fprintf(stderr, "%v\n", err)
 	}
 	stdout.flush()
 	stderr.flush()
