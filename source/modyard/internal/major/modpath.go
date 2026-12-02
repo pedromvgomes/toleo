@@ -1,0 +1,130 @@
+// Package major migrates a workspace module to a new major version.
+//
+// [Migrate] computes the edits that move a module to the path of its new major
+// version, and [Apply] writes them through [output.Effects] so a dry run
+// changes nothing. Edits are minimal: comments, blocks and formatting survive.
+package major
+
+import (
+	"fmt"
+	"io/fs"
+	"path"
+	"strings"
+
+	"golang.org/x/mod/modfile"
+	"golang.org/x/mod/module"
+
+	"github.com/vipengele/modyard/internal/output"
+	"github.com/vipengele/modyard/internal/workspace"
+)
+
+// Change is the rewrite of one file.
+type Change struct {
+	// File is the path, slash-separated and relative to the repository root.
+	File string
+	// Before is the file's content as read, After the rewritten content.
+	Before, After []byte
+}
+
+// WritableFS is the file system [Apply] writes to.
+type WritableFS interface {
+	// WriteFile replaces the file name, slash-separated and relative to the
+	// repository root.
+	WriteFile(name string, data []byte) error
+}
+
+// Migrate returns the changes that move the workspace module in directory
+// module to major version toMajor. Its go.mod declares the new module path,
+// and the go.mod of each module that requires it directly requires the new
+// path at the version it already holds; the release flow sets the version.
+// toMajor must be at least 2 and differ from the module's current major.
+// Changes list the module first, then its dependents by directory. Files are
+// read from fsys, whose root is the repository root.
+func Migrate(fsys fs.FS, ws *workspace.Workspace, module string, toMajor int) ([]Change, error) {
+	m := ws.Module(module)
+	if m == nil {
+		return nil, fmt.Errorf("module %q is not in the workspace", module)
+	}
+	if toMajor < 2 {
+		return nil, fmt.Errorf("module %s: major version %d is not a migration target; it must be at least 2", m.Path, toMajor)
+	}
+	if toMajor == m.Major() {
+		return nil, fmt.Errorf("module %s is already at major version %d", m.Path, toMajor)
+	}
+	newPath, err := pathAtMajor(m.Path, toMajor)
+	if err != nil {
+		return nil, err
+	}
+
+	var changes []Change
+	c, err := rewriteGoMod(fsys, m, func(f *modfile.File) {
+		// AddModuleStmt replaces the path of the existing directive and
+		// cannot fail on a parsed file.
+		_ = f.AddModuleStmt(newPath)
+	})
+	if err != nil {
+		return nil, err
+	}
+	changes = append(changes, c)
+
+	for _, d := range ws.DirectDependents(m) {
+		c, err := rewriteGoMod(fsys, d, func(f *modfile.File) {
+			for _, r := range f.Require {
+				if r.Mod.Path == m.Path {
+					// The path is the token before the version, quoted or
+					// not; editing it leaves the version, comments and
+					// layout alone.
+					r.Syntax.Token[len(r.Syntax.Token)-2] = newPath
+				}
+			}
+		})
+		if err != nil {
+			return nil, err
+		}
+		changes = append(changes, c)
+	}
+	return changes, nil
+}
+
+// pathAtMajor returns modPath with its major version suffix set to major: /vN,
+// or .vN for a gopkg.in path.
+func pathAtMajor(modPath string, major int) (string, error) {
+	prefix, pathMajor, ok := module.SplitPathVersion(modPath)
+	if !ok {
+		return "", fmt.Errorf("module path %q has no valid major version suffix", modPath)
+	}
+	sep := "/"
+	if strings.HasPrefix(pathMajor, ".") {
+		sep = "."
+	}
+	return fmt.Sprintf("%s%sv%d", prefix, sep, major), nil
+}
+
+// rewriteGoMod reads the go.mod of m, applies edit to it and returns the
+// resulting change.
+func rewriteGoMod(fsys fs.FS, m *workspace.Module, edit func(*modfile.File)) (Change, error) {
+	file := path.Join(m.Dir, "go.mod")
+	before, err := fs.ReadFile(fsys, file)
+	if err != nil {
+		return Change{}, fmt.Errorf("module %s: %w", m.Path, err)
+	}
+	f, err := modfile.Parse(file, before, nil)
+	if err != nil {
+		return Change{}, fmt.Errorf("module %s: %w", m.Path, err)
+	}
+	edit(f)
+	return Change{File: file, Before: before, After: modfile.Format(f.Syntax)}, nil
+}
+
+// Apply writes every change to fsys, each as a step of fx described as
+// "rewrite <file>". It stops at the first error.
+func Apply(fsys WritableFS, fx output.Effects, changes []Change) error {
+	for _, c := range changes {
+		if err := fx.Do("rewrite "+c.File, func() error {
+			return fsys.WriteFile(c.File, c.After)
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
