@@ -199,7 +199,7 @@ func (w *Writer) compute(p Prepared) (_ []Change, err error) {
 		}
 		// A module zip holds only files under the module's directory and the root LICENSE,
 		// so the archive is limited to those.
-		paths := make([]string, 0, len(level)+1)
+		var paths []string
 		for _, rel := range level {
 			paths = append(paths, rel.Dir)
 		}

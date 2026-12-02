@@ -564,6 +564,10 @@ func TestWriteLeavesNothingBehindWhenAFileCannotBeWritten(t *testing.T) {
 				t.Errorf("changes = %d, want the 8 computed", len(w.Changes()))
 			}
 			assertUntouched(t, r)
+			// git status does not list an empty directory.
+			if _, err := os.Stat(filepath.Join(r.Path(), ".modyard")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("plan directory left behind: %v", err)
+			}
 		})
 	}
 }
@@ -606,5 +610,70 @@ func TestStagingOpensTheWorkingTree(t *testing.T) {
 	defer func() { _ = f.Close() }()
 	if info, err := f.Stat(); err != nil || info.Size() != 1 {
 		t.Errorf("Stat = %v, %v", info, err)
+	}
+}
+
+// scriptedGit is a git runner that records each command and answers it from out, keyed by
+// an argument of the command. A command with an argument equal to fail fails.
+type scriptedGit struct {
+	out  map[string]string
+	fail string
+	cmds []string
+}
+
+func (g *scriptedGit) run(_ string, args ...string) ([]byte, error) {
+	cmd := strings.Join(args, " ")
+	g.cmds = append(g.cmds, cmd)
+	if slices.Contains(args, g.fail) {
+		return nil, errInjected
+	}
+	for _, a := range args {
+		if out, ok := g.out[a]; ok {
+			return []byte(out), nil
+		}
+	}
+	return nil, nil
+}
+
+func scratchWith(t *testing.T, g *scriptedGit) *scratch {
+	return &scratch{w: &Writer{root: t.TempDir(), run: g.run, files: osFiles{}}, dir: t.TempDir()}
+}
+
+func TestScratchCommitStagesEachChangeOnce(t *testing.T) {
+	g := &scriptedGit{out: map[string]string{"hash-object": "blob\n", "write-tree": "tree\n", "commit-tree": "commit\n"}}
+	sc := scratchWith(t, g)
+	changes := []Change{{File: "x", After: []byte("x")}, {File: "y", After: []byte("y")}}
+	for n := 1; n <= len(changes); n++ {
+		if got, err := sc.commit(changes[:n]); err != nil || got != "commit" {
+			t.Fatalf("commit = %q, %v", got, err)
+		}
+	}
+	var staged []string
+	for _, cmd := range g.cmds {
+		if strings.HasPrefix(cmd, "update-index") {
+			staged = append(staged, cmd[strings.LastIndex(cmd, ",")+1:])
+		}
+	}
+	if !slices.Equal(staged, []string{"x", "y"}) {
+		t.Errorf("staged %q, want each change once", staged)
+	}
+}
+
+func TestScratchCommitReturnsNoCommitOnAFailure(t *testing.T) {
+	for _, fail := range []string{"hash-object", "write-tree", "commit-tree"} {
+		t.Run(fail, func(t *testing.T) {
+			g := &scriptedGit{fail: fail, out: map[string]string{"hash-object": "blob\n", "write-tree": "tree\n", "commit-tree": "commit\n"}}
+			got, err := scratchWith(t, g).commit([]Change{{File: "x", After: []byte("x")}})
+			if !errors.Is(err, errInjected) || got != "" {
+				t.Errorf("commit = %q, %v, want no commit and the injected failure", got, err)
+			}
+		})
+	}
+}
+
+func TestScratchHasRootLicenseIsFalseOnAFailure(t *testing.T) {
+	g := &scriptedGit{fail: "ls-tree", out: map[string]string{"ls-tree": rootLicense + "\n"}}
+	if ok, err := scratchWith(t, g).hasRootLicense("HEAD"); !errors.Is(err, errInjected) || ok {
+		t.Errorf("hasRootLicense = %v, %v, want false and the injected failure", ok, err)
 	}
 }

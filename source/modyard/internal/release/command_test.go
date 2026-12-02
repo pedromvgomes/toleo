@@ -389,6 +389,13 @@ func TestUnifiedDiff(t *testing.T) {
 		{name: "near changes share a hunk",
 			before: "1\n2\n3\n4\n5\n6\n", after: "one\n2\n3\n4\n5\nsix\n",
 			want: "--- a/f\n+++ b/f\n@@ -1,6 +1,6 @@\n-1\n+one\n 2\n 3\n 4\n 5\n-6\n+six\n"},
+		{name: "changes whose contexts meet share a hunk",
+			before: "1\n2\n3\n4\n5\n6\n7\n8\n9\n", after: "one\n2\n3\n4\n5\n6\n7\neight\n9\n",
+			want: "--- a/f\n+++ b/f\n@@ -1,9 +1,9 @@\n-1\n+one\n 2\n 3\n 4\n 5\n 6\n 7\n-8\n+eight\n 9\n"},
+		{name: "changes one line past meeting contexts make two hunks",
+			before: "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n", after: "one\n2\n3\n4\n5\n6\n7\n8\nnine\n10\n",
+			want: "--- a/f\n+++ b/f\n@@ -1,4 +1,4 @@\n-1\n+one\n 2\n 3\n 4\n" +
+				"@@ -6,5 +6,5 @@\n 6\n 7\n 8\n-9\n+nine\n 10\n"},
 		{name: "distant changes make two hunks",
 			before: "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n", after: "one\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\ntwelve\n",
 			want: "--- a/f\n+++ b/f\n@@ -1,4 +1,4 @@\n-1\n+one\n 2\n 3\n 4\n" +

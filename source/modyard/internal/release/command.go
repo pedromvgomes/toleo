@@ -373,16 +373,16 @@ func diffOps(a, b []string) []diffOp {
 		suf++
 	}
 	endA, endB := len(a)-suf, len(b)-suf
+	midA, midB := a[pre:endA], b[pre:endB]
 
-	// mid[i][j] is the length of the longest common subsequence of a[pre+i:endA] and
-	// b[pre+j:endB].
-	mid := make([][]int, endA-pre+1)
+	// mid[i][j] is the length of the longest common subsequence of midA[i:] and midB[j:].
+	mid := make([][]int, len(midA)+1)
 	for i := range mid {
-		mid[i] = make([]int, endB-pre+1)
+		mid[i] = make([]int, len(midB)+1)
 	}
-	for i := endA - pre - 1; i >= 0; i-- {
-		for j := endB - pre - 1; j >= 0; j-- {
-			if a[pre+i] == b[pre+j] {
+	for i := len(midA) - 1; i >= 0; i-- {
+		for j := len(midB) - 1; j >= 0; j-- {
+			if midA[i] == midB[j] {
 				mid[i][j] = mid[i+1][j+1] + 1
 			} else {
 				mid[i][j] = max(mid[i+1][j], mid[i][j+1])
@@ -390,13 +390,11 @@ func diffOps(a, b []string) []diffOp {
 		}
 	}
 	// lcs is the length of the longest common subsequence of a[i:] and b[j:], for i and j at
-	// or past pre. Both end in the shared suffix, which adds its length to the changed
-	// region's; once either reaches the suffix, the shorter remainder is wholly common.
+	// or past pre: the changed region's, from where i and j fall in it, plus the shared
+	// suffix's. Once either reaches the suffix, its row or column of mid is zero and the
+	// shorter remainder is wholly common, so the suffix adds that remainder's length.
 	lcs := func(i, j int) int {
-		if i >= endA || j >= endB {
-			return min(len(a)-i, len(b)-j)
-		}
-		return mid[i-pre][j-pre] + suf
+		return mid[min(i, endA)-pre][min(j, endB)-pre] + min(len(a)-i, len(b)-j, suf)
 	}
 
 	var ops []diffOp

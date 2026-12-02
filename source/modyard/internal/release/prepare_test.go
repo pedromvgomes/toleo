@@ -8,9 +8,12 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/vipengele/modyard/internal/config"
 	"github.com/vipengele/modyard/internal/git/gittest"
+	"github.com/vipengele/modyard/internal/plan"
 	"github.com/vipengele/modyard/internal/planfile"
 	"github.com/vipengele/modyard/internal/prompt"
+	"github.com/vipengele/modyard/internal/workspace"
 )
 
 // The workspace: b and d require a, c requires a and b. b cascades from a, c from every
@@ -280,6 +283,10 @@ func TestSkippedChangedModuleIsRecordedAndWithdrawsItsCascade(t *testing.T) {
 }
 
 func TestSkippedModulesAreOrderedByDirectory(t *testing.T) {
+	// a requires d, so d sits at a lower level than a and b although it sorts after them.
+	fsys := workspaceFiles()
+	fsys["libs/a/go.mod"] = &fstest.MapFile{Data: []byte("module example.com/a\n\ngo 1.22\n\nrequire example.com/d v0.1.0\n")}
+	fsys["libs/d/go.mod"] = &fstest.MapFile{Data: []byte("module example.com/d\n\ngo 1.22\n")}
 	g := tagged()
 	g.AddCommit("fix: repair d", "", "libs/d/d.go")
 	g.AddCommit("fix: repair b", "", "libs/b/b.go")
@@ -287,7 +294,7 @@ func TestSkippedModulesAreOrderedByDirectory(t *testing.T) {
 	p := &fake{selectFn: func([]string) ([]string, error) { return nil, nil }}
 	w := &writes{}
 
-	res, err := Prepare(deps(workspaceFiles(), g, p, w), Options{})
+	res, err := Prepare(deps(fsys, g, p, w), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -580,6 +587,41 @@ func TestPrepareFailsAtTheStepThatFails(t *testing.T) {
 			}
 			if tc.write == nil && w.calls != nil {
 				t.Errorf("write called after a failure")
+			}
+		})
+	}
+}
+
+func TestDecideReportsNoReleaseAlongsideAnError(t *testing.T) {
+	boom := errors.New("boom")
+	fsys := workspaceFiles()
+	cfg, err := config.Load(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := workspace.Load(fsys, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		p    *fake
+		step string
+	}{
+		{"version unanswered", &fake{versionFn: func(string, string, string) (string, error) { return "", boom }}, StepPrompt},
+		{"version not greater", &fake{versionFn: func(string, string, string) (string, error) { return "v0.0.9", nil }}, StepVersion},
+		{"version changes the module path", &fake{versionFn: func(string, string, string) (string, error) { return "v2.0.0", nil }}, StepVersion},
+		{"notes unanswered", &fake{notesFn: func(string, string, string) (string, error) { return "", boom }}, StepPrompt},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := decider{deps: Deps{Prompter: tc.p}, ws: ws, releasing: map[string]string{}, date: "2026-12-01"}
+			rel, ok, err := d.decide(plan.Module{Dir: "libs/a", Current: "v0.1.0", Next: "v0.2.0", Changed: true})
+			var e *Error
+			if !errors.As(err, &e) || e.Step != tc.step {
+				t.Errorf("err = %v, want an *Error at step %q", err, tc.step)
+			}
+			if ok || !reflect.DeepEqual(rel, Release{}) {
+				t.Errorf("decide = %+v, %v alongside the error, want no release", rel, ok)
 			}
 		})
 	}
