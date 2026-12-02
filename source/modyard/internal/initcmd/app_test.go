@@ -120,8 +120,8 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 	case "GET /repos/acme/repo/actions/secrets/public-key":
 		w.WriteHeader(f.keyStatus)
 		_, _ = fmt.Fprintf(w, `{"key_id":"key-1","key":%q}`, base64.StdEncoding.EncodeToString(f.pub[:]))
-	case "PUT /repos/acme/repo/actions/secrets/" + appsetup.DefaultAppIDSecret,
-		"PUT /repos/acme/repo/actions/secrets/" + appsetup.DefaultPrivateKeySecret,
+	case "PUT /repos/acme/repo/actions/secrets/" + appsetup.DefaultAppIDName,
+		"PUT /repos/acme/repo/actions/secrets/" + appsetup.DefaultPrivateKeyName,
 		"PUT /repos/acme/repo/actions/secrets/CUSTOM_ID":
 		var body putBody
 		_ = json.NewDecoder(r.Body).Decode(&body)
@@ -279,7 +279,7 @@ func TestAppCreatesInstallsAndStoresTheSecrets(t *testing.T) {
 	if f.checks != 3 {
 		t.Errorf("installation checks = %d, want 3", f.checks)
 	}
-	secrets := map[string]string{appsetup.DefaultAppIDSecret: "42", appsetup.DefaultPrivateKeySecret: string(appKey())}
+	secrets := map[string]string{appsetup.DefaultAppIDName: "42", appsetup.DefaultPrivateKeyName: string(appKey())}
 	for name, value := range secrets {
 		body := f.puts[name]
 		sealed, err := base64.StdEncoding.DecodeString(body.EncryptedValue)
@@ -307,7 +307,7 @@ func TestAppUnderThePersonalAccount(t *testing.T) {
 func TestAppWithOrgSkipsTheOwnerLookup(t *testing.T) {
 	f := newFakeGitHub(t)
 	d, o := appDepsFor(t, f)
-	got := executeApp(t, repoVars, d, "--org", "other", "--app-id-secret", "CUSTOM_ID", "--private-key-secret", appsetup.DefaultPrivateKeySecret, "--timeout", "30s")
+	got := executeApp(t, repoVars, d, "--org", "other", "--app-id-secret", "CUSTOM_ID", "--private-key-secret", appsetup.DefaultPrivateKeyName, "--timeout", "30s")
 	if got.code != 0 {
 		t.Fatalf("exit %d: %s", got.code, got.stderr)
 	}
@@ -339,7 +339,7 @@ func TestAppJSONResult(t *testing.T) {
 		t.Fatalf("decode %q: %v", got.stdout, err)
 	}
 	want := AppResult{Mode: ModeApp, Repo: "acme/repo", Org: "acme", AppID: 42, AppSlug: "modyard-repo", InstallationID: 7,
-		Secrets: []string{appsetup.DefaultAppIDSecret, appsetup.DefaultPrivateKeySecret}}
+		Secrets: []string{appsetup.DefaultAppIDName, appsetup.DefaultPrivateKeyName}}
 	if env.Schema != output.SchemaVersion || env.Command != Name || fmt.Sprint(env.Data) != fmt.Sprint(want) {
 		t.Errorf("envelope = %+v, want data %+v", env, want)
 	}
@@ -388,8 +388,9 @@ func TestAppDryRunStartsNothing(t *testing.T) {
 		t.Fatalf("exit %d: %s", got.code, got.stderr)
 	}
 	for _, want := range []string{
-		"would create a GitHub App for acme/repo:",
-		"the repository owner when that is an organization, your GitHub account otherwise",
+		"would create a GitHub App for acme/repo:\n  1. start a loopback server",
+		"\n  2. confirm the App's creation on GitHub; its owner is the repository owner when that is an organization, your GitHub account otherwise\n",
+		"\n  5. store the App id",
 		"as the secret MODYARD_APP_ID and the private key as the secret MODYARD_APP_PRIVATE_KEY of acme/repo",
 		`"name": "modyard-repo"`,
 		`"redirect_url": "http://127.0.0.1:{port}/callback"`,
@@ -506,21 +507,80 @@ func TestAppFailures(t *testing.T) {
 	}
 }
 
-func TestOwnerLookupRejectsAnUnreadableResponse(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "not json") }))
-	t.Cleanup(srv.Close)
-	_, err := appDeps{http: srv.Client(), apiBase: srv.URL}.ownerIsOrg(context.Background(), userToken, "acme")
-	if err == nil || !strings.Contains(err.Error(), "response is not valid JSON") {
-		t.Errorf("err = %v", err)
+func TestOwnerLookup(t *testing.T) {
+	tests := []struct {
+		name    string
+		status  int
+		body    string
+		apiBase string
+		want    bool
+		err     string
+	}{
+		{name: "organization", status: http.StatusOK, body: `{"type":"Organization"}`, want: true},
+		{name: "user", status: http.StatusOK, body: `{"type":"User"}`},
+		{name: "status", status: http.StatusNotFound, body: `{"type":"Organization"}`, err: "look up acme: GitHub returned status 404"},
+		{name: "unreadable", status: http.StatusOK, body: "not json", err: "look up acme: response is not valid JSON"},
+		{name: "request", apiBase: "http://\x7f", err: "look up acme"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var header http.Header
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/users/acme" {
+					t.Errorf("request = %s %s", r.Method, r.URL.Path)
+				}
+				header = r.Header.Clone()
+				w.WriteHeader(tt.status)
+				_, _ = io.WriteString(w, tt.body)
+			}))
+			t.Cleanup(srv.Close)
+			base := srv.URL
+			if tt.apiBase != "" {
+				base = tt.apiBase
+			}
+			got, err := appDeps{http: srv.Client(), apiBase: base}.ownerIsOrg(context.Background(), userToken, "acme")
+			if got != tt.want {
+				t.Errorf("isOrg = %v, want %v", got, tt.want)
+			}
+			if tt.err == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tt.err) {
+				t.Fatalf("err = %v, want %q", err, tt.err)
+			}
+			if tt.apiBase != "" {
+				return
+			}
+			for k, v := range map[string]string{
+				"Accept":        "application/vnd.github+json",
+				"Authorization": "Bearer " + userToken,
+				"User-Agent":    "modyard",
+			} {
+				if got := header.Get(k); got != v {
+					t.Errorf("%s = %q, want %q", k, got, v)
+				}
+			}
+		})
+	}
+}
+
+func TestOwnerLookupTransportFailure(t *testing.T) {
+	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("connection refused")
+	})}
+	got, err := appDeps{http: client, apiBase: "https://api.example.test"}.ownerIsOrg(context.Background(), userToken, "acme")
+	if got || err == nil || !strings.Contains(err.Error(), "connection refused") {
+		t.Errorf("isOrg = %v, err = %v", got, err)
 	}
 }
 
 func TestOwnerLookupDefaultsToGitHub(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := appDeps{}.ownerIsOrg(ctx, userToken, "acme")
-	if !errors.Is(err, context.Canceled) {
-		t.Errorf("err = %v", err)
+	got, err := appDeps{}.ownerIsOrg(ctx, userToken, "acme")
+	if got || !errors.Is(err, context.Canceled) {
+		t.Errorf("isOrg = %v, err = %v", got, err)
 	}
 }
 

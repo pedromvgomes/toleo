@@ -11,10 +11,11 @@ import (
 )
 
 const (
-	// DefaultAppIDSecret is the repository secret that holds the App's id.
-	DefaultAppIDSecret = "MODYARD_APP_ID"
-	// DefaultPrivateKeySecret is the repository secret that holds the App's private key.
-	DefaultPrivateKeySecret = "MODYARD_APP_PRIVATE_KEY"
+	// DefaultAppIDName is the name of the repository secret that holds the App's id.
+	DefaultAppIDName = "MODYARD_APP_ID"
+	// DefaultPrivateKeyName is the name of the repository secret that holds the App's
+	// private key.
+	DefaultPrivateKeyName = "MODYARD_APP_PRIVATE_KEY"
 )
 
 // SecretStore is the part of a GitHub client that stores repository Actions secrets.

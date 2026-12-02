@@ -138,13 +138,33 @@ func launch(t *testing.T, ctx context.Context, f Flow) *running {
 
 func get(t *testing.T, u string) (int, string) {
 	t.Helper()
+	status, _, body := getWithHeader(t, u)
+	return status, body
+}
+
+func getWithHeader(t *testing.T, u string) (int, http.Header, string) {
+	t.Helper()
 	resp, err := http.Get(u)
 	if err != nil {
 		t.Fatalf("GET %s: %v", u, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(resp.Body)
-	return resp.StatusCode, string(body)
+	return resp.StatusCode, resp.Header, string(body)
+}
+
+// checkPageHeaders fails the test unless h carries the headers of a loopback page.
+func checkPageHeaders(t *testing.T, h http.Header) {
+	t.Helper()
+	for k, v := range map[string]string{
+		"Content-Type":           "text/html; charset=utf-8",
+		"Cache-Control":          "no-store",
+		"X-Content-Type-Options": "nosniff",
+	} {
+		if got := h.Get(k); got != v {
+			t.Errorf("%s = %q, want %q", k, got, v)
+		}
+	}
 }
 
 var (
@@ -174,10 +194,11 @@ func TestStartPagePostsTheManifestAndState(t *testing.T) {
 	if !strings.Contains(r.out.String(), r.start) {
 		t.Fatalf("Out lacks the start URL:\n%s", r.out)
 	}
-	status, page := get(t, r.start)
+	status, header, page := getWithHeader(t, r.start)
 	if status != http.StatusOK {
 		t.Fatalf("status = %d", status)
 	}
+	checkPageHeaders(t, header)
 	if got, want := field(t, actionRe, page), "https://github.example.test/settings/apps/new?state="+wantState; got != want {
 		t.Errorf("action = %q, want %q", got, want)
 	}
@@ -327,12 +348,63 @@ func TestCallbackRejectsWrongStateAndExchangesOnRightState(t *testing.T) {
 func TestCallbackSuccessPageNamesTheApp(t *testing.T) {
 	api := newFakeAPI(t, created)
 	r := launch(t, context.Background(), Flow{Repo: github.Repo{Owner: "acme", Name: "repo"}, APIBase: api.srv.URL})
-	status, page := get(t, r.base()+"/callback?code=c&state="+wantState)
+	status, header, page := getWithHeader(t, r.base()+"/callback?code=c&state="+wantState)
 	if status != http.StatusOK || !strings.Contains(page, "modyard-repo") || strings.Contains(page, testPEM) {
 		t.Errorf("status %d, page:\n%s", status, page)
 	}
+	checkPageHeaders(t, header)
 	if _, err := r.wait(t); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCallbackRejectsAMalformedCodeAndExchangesAWellFormedOne(t *testing.T) {
+	api := newFakeAPI(t, created)
+	r := launch(t, context.Background(), Flow{Repo: github.Repo{Owner: "o", Name: "r"}, APIBase: api.srv.URL})
+	for _, code := range []string{
+		"a/b",
+		"..",
+		"a%3Fb",
+		"a b",
+		"A.",
+		"%C3%A9",
+		strings.Repeat("a", maxCodeLen+1),
+	} {
+		if status, _ := get(t, r.base()+"/callback?state="+wantState+"&code="+code); status != http.StatusBadRequest {
+			t.Errorf("code %q: status = %d, want 400", code, status)
+		}
+	}
+	if n := api.calls.Load(); n != 0 {
+		t.Fatalf("code exchanged %d times on a malformed code", n)
+	}
+
+	longest := (codeAlphabet + strings.Repeat("z", maxCodeLen))[:maxCodeLen]
+	if status, _ := get(t, r.base()+"/callback?state="+wantState+"&code="+longest); status != http.StatusOK {
+		t.Errorf("status = %d, want 200", status)
+	}
+	if _, err := r.wait(t); err != nil {
+		t.Fatal(err)
+	}
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	if want := "/app-manifests/" + longest + "/conversions"; api.path != want {
+		t.Errorf("path = %q, want %q", api.path, want)
+	}
+}
+
+func TestConversionAcceptsEverySuccessStatus(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusCreated, 299} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			api := newFakeAPI(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(status)
+				_, _ = fmt.Fprintf(w, `{"id":42,"slug":"modyard-repo","pem":%q}`, testPEM)
+			})
+			r := launch(t, context.Background(), Flow{Repo: github.Repo{Owner: "o", Name: "r"}, APIBase: api.srv.URL})
+			get(t, r.base()+"/callback?code=c&state="+wantState)
+			if app, err := r.wait(t); err != nil || app.ID != 42 {
+				t.Fatalf("app = %v, err = %v", app, err)
+			}
+		})
 	}
 }
 
@@ -346,6 +418,10 @@ func TestConversionFailures(t *testing.T) {
 			w.WriteHeader(http.StatusUnprocessableEntity)
 			_, _ = io.WriteString(w, `{"pem":"`+testPEM+`"}`)
 		}, "status 422"},
+		{"above success", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusMultipleChoices)
+			_, _ = fmt.Fprintf(w, `{"id":42,"slug":"modyard-repo","pem":%q}`, testPEM)
+		}, "status 300"},
 		{"server error", func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusInternalServerError)
 		}, "status 500"},

@@ -41,12 +41,12 @@ var TimeoutFlag = spec.StringFlag("timeout",
 // AppIDSecretFlag is the --app-id-secret flag of --app: the repository secret that holds
 // the App's id.
 var AppIDSecretFlag = spec.StringFlag("app-id-secret",
-	"the repository secret --app stores the App id in", spec.Default(appsetup.DefaultAppIDSecret))
+	"the repository secret --app stores the App id in", spec.Default(appsetup.DefaultAppIDName))
 
 // PrivateKeySecretFlag is the --private-key-secret flag of --app: the repository secret
 // that holds the App's private key.
 var PrivateKeySecretFlag = spec.StringFlag("private-key-secret",
-	"the repository secret --app stores the App private key in", spec.Default(appsetup.DefaultPrivateKeySecret))
+	"the repository secret --app stores the App private key in", spec.Default(appsetup.DefaultPrivateKeyName))
 
 // DefaultTimeout is how long --app waits for the installation unless --timeout says
 // otherwise.

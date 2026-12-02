@@ -35,9 +35,16 @@ const (
 	maxResponseBytes = 1 << 20
 	stateBytes       = 32
 	shutdownTimeout  = 5 * time.Second
+	// readHeaderTimeout bounds how long the loopback server waits for a request's headers.
+	readHeaderTimeout = 10 * time.Second
 
 	// maxNameLen is the longest App name GitHub accepts.
 	maxNameLen = 34
+
+	// maxCodeLen is the longest manifest code the callback accepts.
+	maxCodeLen = 128
+	// codeAlphabet holds every byte a manifest code may contain.
+	codeAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 )
 
 // listen opens the loopback listener the flow serves on. Binding 127.0.0.1 keeps the
@@ -168,11 +175,8 @@ func (f Flow) rand() io.Reader {
 // length GitHub accepts.
 func (f Flow) Manifest(redirectURL string) Manifest {
 	name := "modyard-" + f.Repo.Name
-	if len(name) > maxNameLen {
-		name = name[:maxNameLen]
-	}
 	return Manifest{
-		Name:           name,
+		Name:           name[:min(len(name), maxNameLen)],
 		URL:            f.webBase() + "/" + url.PathEscape(f.Repo.Owner) + "/" + url.PathEscape(f.Repo.Name),
 		HookAttributes: HookAttributes{Active: false},
 		RedirectURL:    redirectURL,
@@ -213,6 +217,41 @@ var donePage = template.Must(template.New("done").Parse(`<!DOCTYPE html>
 <body><p>The GitHub App <strong>{{.}}</strong> is created. You can close this tab and return to the terminal.</p></body></html>
 `))
 
+// pageHeaders are the headers of every page the loopback server serves. The start page
+// carries the state token, so no cache may keep a page.
+var pageHeaders = map[string]string{
+	"Content-Type":           "text/html; charset=utf-8",
+	"Cache-Control":          "no-store",
+	"X-Content-Type-Options": "nosniff",
+}
+
+// writePage renders page with data as an HTML response carrying pageHeaders.
+func writePage(w http.ResponseWriter, page *template.Template, data any) {
+	for k, v := range pageHeaders {
+		w.Header().Set(k, v)
+	}
+	_ = page.Execute(w, data)
+}
+
+// manifestCode returns the callback's code when it has the shape of a manifest code: 1 to
+// maxCodeLen bytes, each a letter, a digit, '-' or '_'. It returns "" for any other code.
+// Every byte of the result is taken from codeAlphabet rather than from code, so the
+// conversion URL holds nothing from the request beyond a sequence of those bytes.
+func manifestCode(code string) string {
+	if len(code) > maxCodeLen {
+		return ""
+	}
+	b := make([]byte, len(code))
+	for i := range len(code) {
+		j := strings.IndexByte(codeAlphabet, code[i])
+		if j < 0 {
+			return ""
+		}
+		b[i] = codeAlphabet[j]
+	}
+	return string(b)
+}
+
 // result is what the callback hands back to CreateApp.
 type result struct {
 	app App
@@ -240,9 +279,7 @@ func (f Flow) CreateApp(ctx context.Context) (App, error) {
 	var consumed atomic.Bool
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /start", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		_ = startPage.Execute(w, map[string]string{
+		writePage(w, startPage, map[string]string{
 			"Action":   f.actionURL(state),
 			"Manifest": string(manifest.JSON()),
 			"State":    state,
@@ -256,9 +293,9 @@ func (f Flow) CreateApp(ctx context.Context) (App, error) {
 			http.Error(w, "state does not match", http.StatusBadRequest)
 			return
 		}
-		code := q.Get("code")
+		code := manifestCode(q.Get("code"))
 		if code == "" {
-			http.Error(w, "missing code", http.StatusBadRequest)
+			http.Error(w, "missing or malformed code", http.StatusBadRequest)
 			return
 		}
 		// GitHub's code is single-use, so only the first valid callback exchanges it.
@@ -270,12 +307,11 @@ func (f Flow) CreateApp(ctx context.Context) (App, error) {
 		if err != nil {
 			http.Error(w, "modyard could not finish creating the GitHub App; see the terminal", http.StatusBadGateway)
 		} else {
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_ = donePage.Execute(w, app.Slug)
+			writePage(w, donePage, app.Slug)
 		}
 		results <- result{app: app, err: err}
 	})
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: readHeaderTimeout}
 	go func() { _ = srv.Serve(ln) }()
 	defer func() {
 		sctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
@@ -305,10 +341,11 @@ func (f Flow) CreateApp(ctx context.Context) (App, error) {
 	}
 }
 
-// exchange converts the manifest code into the App. Errors never carry the response
+// exchange converts the manifest code into the App. code is a result of manifestCode,
+// so it is a single path segment needing no escaping. Errors never carry the response
 // body, which holds the private key.
 func (f Flow) exchange(ctx context.Context, code string) (App, error) {
-	endpoint := f.apiBase() + "/app-manifests/" + url.PathEscape(code) + "/conversions"
+	endpoint := f.apiBase() + "/app-manifests/" + code + "/conversions"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, nil)
 	if err != nil {
 		return App{}, fmt.Errorf("build app manifest conversion request: %w", err)

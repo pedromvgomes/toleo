@@ -80,13 +80,13 @@ func TestStoreAppPutsBothSecretsSealed(t *testing.T) {
 	pub, pubKey, privKey := repoKey(t)
 	store := &fakeStore{keyID: "key-1", key: pub}
 	app := App{ID: 4242, Slug: "modyard-x", PEM: pkcs1PEM()}
-	if err := StoreApp(store, app, DefaultAppIDSecret, DefaultPrivateKeySecret, rand.Reader); err != nil {
+	if err := StoreApp(store, app, DefaultAppIDName, DefaultPrivateKeyName, rand.Reader); err != nil {
 		t.Fatal(err)
 	}
 	if store.keyCalls != 1 {
 		t.Errorf("public key fetched %d times", store.keyCalls)
 	}
-	want := map[string][]byte{DefaultAppIDSecret: []byte("4242"), DefaultPrivateKeySecret: app.PEM}
+	want := map[string][]byte{DefaultAppIDName: []byte("4242"), DefaultPrivateKeyName: app.PEM}
 	if len(store.set) != len(want) {
 		t.Fatalf("secrets = %v", store.set)
 	}
@@ -115,7 +115,7 @@ func TestStoreAppFailuresNeverCarryThePrivateKey(t *testing.T) {
 		"set secret": {store: &fakeStore{keyID: "k", key: pub, setErr: errors.New("boom")}},
 	}
 	for name, tt := range tests {
-		err := StoreApp(tt.store, app, DefaultAppIDSecret, DefaultPrivateKeySecret, rand.Reader)
+		err := StoreApp(tt.store, app, DefaultAppIDName, DefaultPrivateKeyName, rand.Reader)
 		if err == nil {
 			t.Errorf("%s: no error", name)
 			continue
