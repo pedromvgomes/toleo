@@ -103,7 +103,14 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   commit, not a directory, so `x/mod/zip`'s `CreateFromDir` and `CreateFromVCS` are not used),
   `ModuleZip` builds one module's zip from it, and `Hashes` reads the zip and `go.mod` hashes.
   `UpdateSums` and `PruneSums` edit `go.sum` lines for planned versions, and `SeedProxy` lays out a
-  file-based module proxy (`GOPROXY=file://<dir>`) serving them.
+  file-based module proxy (`GOPROXY=file://<dir>`) serving them. `ArchiveWithRunner` takes optional
+  literal pathspecs to archive only part of the tree.
+- `internal/release` is `modyard release --no-pr`: `Prepare` decides the release at HEAD (selection,
+  versions and notes, from flags or prompts) and hands it to a `Writer`, which applies it to the
+  working tree atomically (`go.mod` requires, `go.sum`, changelogs and `.modyard/release.yaml`),
+  computing go.sum and tree hashes from `internal/gosum` archives. `--dry-run` records the changes
+  without writing them; a release whose `go.mod` files the guardrails reject fails with `CodeGuard`,
+  and a run without `--no-pr` fails with `CodeNoPR`.
 - Releases are signed with the minisign key embedded from `internal/app/minisign.pub`.
 
 ## Coverage
