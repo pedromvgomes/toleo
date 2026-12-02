@@ -12,8 +12,8 @@ in its `.agentic-toolkit.yaml`.
 
 ## Decision
 
-- This repository publishes `stacks/modyard.yaml`, with its definitions under `definitions/`.
-- A consumer adds `github.com/vipengele/modyard.git/stacks/modyard.yaml@v1` to the `stacks` of its
+- This repository publishes `agentic/stacks/modyard.yaml`, with its definitions under `agentic/` (the stack sets `root: agentic`).
+- A consumer adds `github.com/vipengele/modyard.git/agentic/stacks/modyard.yaml@v1` to the `stacks` of its
   `.agentic-toolkit.yaml`.
 - modyard never edits `.agentic-toolkit.yaml`. `modyard init` reports when the stack is missing.
 

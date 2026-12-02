@@ -43,7 +43,7 @@ const (
 	ToolkitName = ".agentic-toolkit.yaml"
 	// StackEntry is the agentic toolkit stack that teaches agents to release
 	// with modyard.
-	StackEntry = "github.com/vipengele/modyard.git/stacks/modyard.yaml"
+	StackEntry = "github.com/vipengele/modyard.git/agentic/stacks/modyard.yaml"
 	// CodeNoModules is the error code of a repository without a go.mod to
 	// configure.
 	CodeNoModules = "no-modules"
