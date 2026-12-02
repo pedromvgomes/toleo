@@ -1,0 +1,296 @@
+# JSON interface
+
+Every command except `update` accepts `--json` and prints one JSON document on standard output
+instead of text ([ADR 0016](adr/0016-machine-interfaces.md)). Scripts and agents read that document;
+the text output is for people and is not a stable interface.
+
+## The envelope
+
+A successful command prints:
+
+```json
+{
+  "schema": 5,
+  "command": "graph",
+  "data": {}
+}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema` | integer | The version of the JSON interface. Currently `5`. |
+| `command` | string | The command's name: `init`, `graph`, `status`, `check`, `verify`, `release`, `exec` or `publish`. |
+| `data` | object | The command's result, described per command below. |
+
+A failed command prints an error envelope in place of `data` and exits non-zero:
+
+```json
+{
+  "schema": 5,
+  "command": "publish",
+  "error": {
+    "message": "tag libs/foo/v1.2.3 already exists on another commit",
+    "code": "tag-conflict"
+  }
+}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `error.message` | string | For a person to read. Its wording is not stable. |
+| `error.code` | string | Stable. A script branches on this. |
+
+An error that carries no code of its own has the code `internal`.
+
+Lists are empty arrays, never `null`, unless a field below says otherwise. A field marked
+"absent" is omitted from the document rather than set to an empty value.
+
+`--dry-run` reports go to standard error when `--json` is set, so standard output holds only the
+envelope.
+
+### Schema version policy
+
+`schema` identifies the shape of the interface:
+
+- Fields are added without a version bump. A consumer ignores fields it does not know.
+- Removing a field, or changing its name, type or meaning, bumps `schema`. A consumer that checks
+  `schema` knows the fields it reads are still there.
+
+The stable error `code` values and the check and guardrail ids (`id` fields) are part of the
+interface under the same rule.
+
+## `modyard version --json`
+
+`version` does not print the envelope. It prints the build information:
+
+```json
+{
+  "schema": 1,
+  "version": "v1.2.3",
+  "commit": "39729bba26a2732f9977994109b81ea96b049972",
+  "date": "2026-12-02T15:17:15Z",
+  "go": "go1.27.4",
+  "os": "darwin",
+  "arch": "arm64",
+  "dev": false
+}
+```
+
+Its `schema` is the build-information document's own and is independent of the envelope's.
+
+## `graph`
+
+Error codes: `config`, `workspace`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `modules` | list of module | Ordered by level, then directory. |
+| `levels` | list of list of string | The directories at each level, in order. |
+
+Each module:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `path` | string | The module's directory relative to the repository root. |
+| `module` | string | The module path from its `go.mod`. |
+| `go` | string | The `go` directive's value, empty when there is none. |
+| `tag_prefix` | string | What precedes the version in the module's tag names. |
+| `level` | integer | The dependency level. Level 0 depends on no other workspace module. |
+| `requires` | list of require | The direct workspace dependencies, ordered by directory. |
+
+Each require: `path` (string, the dependency's directory), `version` (string, the version the
+`require` names) and `bump_on` (boolean, true when a release of the dependency forces a patch
+release of the requiring module).
+
+## `status`
+
+Error codes: `config`, `workspace`, `git`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `head` | string | The SHA the status is computed at. |
+| `modules` | list of module | Ordered by directory. |
+
+Each module:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `path` | string | The module's directory. |
+| `module` | string | The module path from its `go.mod`. |
+| `tag_prefix` | string | The tag prefix. |
+| `current` | string | The latest released version, empty when there is none. |
+| `next` | string | The version the module would release as, empty when it does not release. |
+| `bump` | string | `none`, `patch`, `minor` or `major`. |
+| `major_migration` | object or `null` | Set when `next` enters a major the module path does not carry: `from` (integer, the path's major, 1 without a suffix) and `to` (integer). |
+| `level` | integer | The dependency level, `-1` when a dependency cycle leaves the workspace without levels. |
+| `changed` | boolean | The module has commits of its own. |
+| `cascade` | boolean | A `bump_on` dependency's release forces a release. |
+| `affected_by` | list of string | The changed modules the module reaches through requires. |
+| `commits` | list of commit | The module's own commits, newest first. |
+
+Each commit: `sha`, `subject`, `type` (the Conventional Commit type, empty when the subject is not
+conventional) and `breaking` (boolean).
+
+## `check`
+
+Error codes: `config`, `workspace`, `git`, `check`, `failed`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `checks` | list of finding | The findings, in the order the checks ran. |
+| `ok` | boolean | True when no finding is an error. |
+
+Each finding:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string | The id of the check that reported it. |
+| `severity` | string | `error`, `warning` or `info`. Only an error fails the run. |
+| `module` | string | The module's directory, empty when the finding is about the workspace. |
+| `message` | string | For a person to read. |
+
+Check ids: `unlisted-module`, `bump-on-edge`, `go-directive-lower`, `go-directive-divergent`,
+`release-guardrails`, `plan-invalid`, `changed-not-planned` and `tree-drift`. A finding of
+`release-guardrails` is a release guardrail violation; the guardrail ids are `replace-directive`,
+`local-path`, `pseudo-version`, `unreleased-dependency`, `stale-dependency`, `go-directive-lower`
+and `major-path-mismatch`.
+
+## `verify`
+
+Error codes: `config`, `workspace`, `git`, `failed`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `violations` | list of violation | Guardrail violations at HEAD, sorted by module. |
+| `requires` | list of require | Every require of a workspace module on another. |
+| `modules` | list of module | Ordered by directory. |
+| `order` | list of list of string | The dependency levels a release would tag, leaving out levels with no changed or cascading module. |
+| `ok` | boolean | True when there is no violation and every require is resolved. |
+
+A violation has `id` (the guardrail id), `module` (the directory) and `detail`. A require has
+`module` (the requiring directory), `requires` (the required directory), `version` and `resolved`
+(true when the version exists as a tag of the required module). A module has `path`, `tag` (its
+latest tag, empty when it has none) and `changed_since_tag` (true when its tree at HEAD differs from
+its tree at `tag`; a module with no tag counts as changed).
+
+## `init`
+
+Error codes: `no-modules`, plus `usage` and `invalid-plan` for `--release`. The shape of `data`
+depends on `mode`, which is its first field.
+
+### Workspace files
+
+`mode` is `apply`, `dry-run` or `check`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `mode` | string | `apply`, `dry-run` or `check`. |
+| `actions` | list of action | The files that change, in the order init writes them. Empty when every file is up to date. |
+| `hint` | string | Advice about the agentic toolkit manifest. Absent when there is none. |
+
+An action has `file` (relative to the repository root) and `change` (`create` or `update`).
+
+### `--release`
+
+`mode` is `release` or `release-dry-run`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `mode` | string | `release` or `release-dry-run`. |
+| `env` | object of string | The environment by variable: `GOWORK` always, and `GOFLAGS`, `GOPROXY` and `GONOSUMDB` when the plan has planned versions. |
+| `github_env` | string | The file the environment is appended to. Absent when `GITHUB_ENV` is unset. |
+| `proxy_dir` | string | The module proxy directory. Absent when nothing is planned. |
+| `proxy` | list of version | The planned versions the proxy serves, in plan order. |
+| `go_work_ignored` | boolean | True when the repository has a `go.work`, which `GOWORK=off` leaves unused. |
+
+Each proxied version has `module`, `version`, `dir` (the module's directory) and `files` (the
+proxy's files for it, relative to the proxy directory).
+
+### `--app`
+
+`mode` is `app` or `app-dry-run`. The data never holds the App's private key.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `mode` | string | `app` or `app-dry-run`. |
+| `repo` | string | The repository, as `owner/name`. |
+| `org` | string | The organization that owns the App. Absent when the signed-in user does. |
+| `app_id`, `app_slug`, `installation_id` | integer, string, integer | Identify the App and its installation. Absent in a dry run. |
+| `secrets` | list of string | The repository secrets that hold the App id and the private key, in that order. |
+| `manifest` | object | The App manifest posted to GitHub. Present in a dry run only. |
+| `steps` | list of string | The steps a run takes. Present in a dry run only. |
+
+## `release`
+
+Error codes: `usage`, `guard`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `head` | string | The SHA the release is prepared at. |
+| `dry_run` | boolean | True when nothing was written. |
+| `releases` | list of release | Ordered by level, then directory. Empty when nothing releases. |
+| `skipped` | list of skip | The changed modules left out of the release, ordered by directory. |
+| `changes` | list of change | The files written, or that would be written in a dry run. |
+| `base` | string | The branch the pull request merges into. Absent with `--no-pr`. |
+| `branch` | string | The release branch. Absent with `--no-pr`. |
+| `commit` | string | The release commit's message. Absent when nothing is committed. |
+| `pull_request` | object | The release pull request. Absent with `--no-pr` or when nothing releases. |
+
+Each release:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `path` | string | The module's directory. |
+| `module` | string | The module path it publishes under: the new path of a migrated module. |
+| `migrated_from` | string | The module path before a major migration. Absent for any other release. |
+| `previous` | string | The previous version. |
+| `version` | string | The version being released. |
+| `level` | integer | The dependency level. |
+| `tree` | string | The git tree hash of the module directory in the release commit. |
+| `reason` | string | `changed` or `cascade`. |
+| `notes` | string | The release notes. |
+
+A skip has `path` and `reason`. A change has `file` and `diff` (a unified diff, set in a dry run
+only). The pull request has `action` (`create` or `update`), `number` and `url` (both absent in a
+dry run that would open it), `title` and `body`.
+
+## `exec`
+
+Error codes: `usage`, `config`, `workspace`, `module`, `plan`, `git`, `failed`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `results` | list of result | The modules that ran, ordered by level, then directory. Empty when none ran, as under `--dry-run`. |
+| `ok` | boolean | True when every module that ran exited 0. |
+
+Each result: `path` (the module's directory), `level`, `exit_code` (the command's exit status, or
+`-1` when it could not be started or did not exit by itself) and `duration_ms` (integer).
+
+## `publish`
+
+Error codes: `plan`, `config`, `workspace`, `git`, `branch`, `drift`, `guard`, `tag-conflict`,
+`notes`, `github`, and for verification `usage`, `verify`, `unresolved`, `mismatch`, `build`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `released` | list of release | The tags this run created, in level order. |
+| `swept` | list of release | The tags that existed without a GitHub Release and got one this run, in level order. |
+| `floated` | list of float | The floating major tags this run moved to the release commit, or in a dry run would move. |
+| `verification` | object | What `--verify` found. Absent without `--verify` and in a dry run. |
+
+Each release has `path`, `module`, `version`, `tag`, `level` and `release_url` (empty in a dry
+run). Each float has `tag` and `commit`.
+
+`verification` has:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `verified` | list of verified | The versions in the order they were given. |
+| `ok` | boolean | True when every version matches. |
+| `error` | object | `message` and `code`: why the verification could not finish. Absent when it finished, matching or not. |
+
+Each verified version has `tag`, `sum` (the hash of the module zip), `gomod_sum` (the hash of the
+`go.mod`) and `matches` (true when every `go.sum` line of the version in a workspace dependent at
+the release commit holds these hashes).
+
+With `--verify-only`, `data` is the `verification` object itself.
