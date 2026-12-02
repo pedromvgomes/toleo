@@ -355,6 +355,72 @@ func TestFakeBranchesAndPush(t *testing.T) {
 	}
 }
 
+func TestFakeResetBranchSwitchAndRemote(t *testing.T) {
+	f, c1, c2, c3 := history()
+	if err := f.ResetBranch("release", c3); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.ResetBranch("release", c1); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := f.CurrentBranch(); b != "release" {
+		t.Errorf("branch %q after reset", b)
+	}
+	if want := []CreatedBranch{{Name: "release", Commit: c3}, {Name: "release", Commit: c1}}; !reflect.DeepEqual(f.ResetBranches, want) {
+		t.Errorf("ResetBranches %v", f.ResetBranches)
+	}
+	if err := f.ResetBranch("other", "missing"); err == nil {
+		t.Error("unknown rev succeeded")
+	}
+	if err := f.Switch("main"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Switch("nope"); err == nil {
+		t.Error("unknown branch succeeded")
+	}
+	if b, _ := f.CurrentBranch(); b != "main" || !reflect.DeepEqual(f.Switches, []string{"main"}) {
+		t.Errorf("branch %q, Switches %v", b, f.Switches)
+	}
+
+	if err := f.Fetch("origin"); err != nil || !reflect.DeepEqual(f.Fetches, []string{"origin"}) {
+		t.Errorf("Fetch = %v, Fetches %v", err, f.Fetches)
+	}
+	if b, err := f.DefaultBranch("origin"); err != nil || b != "main" {
+		t.Errorf("DefaultBranch = %q, %v", b, err)
+	}
+	f.SetDefaultBranch("trunk")
+	if b, err := f.DefaultBranch("origin"); err != nil || b != "trunk" {
+		t.Errorf("DefaultBranch = %q, %v", b, err)
+	}
+	f.SetDefaultBranch("")
+	if b, err := f.DefaultBranch("origin"); err == nil {
+		t.Errorf("DefaultBranch without a default = %q", b)
+	}
+
+	f.SetBranch("origin/main", c2)
+	if b, _ := f.CurrentBranch(); b != "main" {
+		t.Errorf("SetBranch checked out %q", b)
+	}
+	for _, tc := range []struct {
+		ancestor, rev string
+		want          bool
+	}{
+		{"origin/main", "HEAD", true},
+		{"HEAD", "origin/main", false},
+		{c2, "origin/main", true},
+	} {
+		if got, err := f.IsAncestor(tc.ancestor, tc.rev); err != nil || got != tc.want {
+			t.Errorf("IsAncestor(%s, %s) = %v, %v; want %v", tc.ancestor, tc.rev, got, err, tc.want)
+		}
+	}
+	if _, err := f.IsAncestor("nope", "HEAD"); err == nil {
+		t.Error("unknown ancestor succeeded")
+	}
+	if _, err := f.IsAncestor("HEAD", "nope"); err == nil {
+		t.Error("unknown rev succeeded")
+	}
+}
+
 func TestFakeCommitAddsCommitSplitsMessageAndRecords(t *testing.T) {
 	f, _, _, _ := history()
 	paths := []string{"a/x"}
@@ -392,6 +458,11 @@ func TestFakeFailNextFailsOnlyTheNextCallOfThatMethod(t *testing.T) {
 		"Commit":             func(f *Fake) error { _, err := f.Commit("m", []string{"p"}); return err },
 		"Push":               func(f *Fake) error { return f.Push("origin", "main", false) },
 		"StatusClean":        func(f *Fake) error { _, err := f.StatusClean(); return err },
+		"ResetBranch":        func(f *Fake) error { return f.ResetBranch("b", "HEAD") },
+		"Switch":             func(f *Fake) error { return f.Switch("main") },
+		"DefaultBranch":      func(f *Fake) error { _, err := f.DefaultBranch("origin"); return err },
+		"Fetch":              func(f *Fake) error { return f.Fetch("origin") },
+		"IsAncestor":         func(f *Fake) error { _, err := f.IsAncestor("HEAD", "HEAD"); return err },
 	}
 	for method, call := range calls {
 		f, c1, _, _ := history()
@@ -446,6 +517,11 @@ func TestFakeFailuresReturnZeroValues(t *testing.T) {
 		"CurrentBranch injected":      {"CurrentBranch", func(f *Fake) (string, error) { return f.CurrentBranch() }},
 		"Commit injected":             {"Commit", func(f *Fake) (string, error) { return f.Commit("m", []string{"p"}) }},
 		"Commit no paths":             {"", func(f *Fake) (string, error) { return f.Commit("m", nil) }},
+		"DefaultBranch injected":      {"DefaultBranch", func(f *Fake) (string, error) { return f.DefaultBranch("origin") }},
+		"DefaultBranch none": {"", func(f *Fake) (string, error) {
+			f.SetDefaultBranch("")
+			return f.DefaultBranch("origin")
+		}},
 	}
 	for name, tc := range strs {
 		f, _, _, _ := history()
@@ -457,15 +533,24 @@ func TestFakeFailuresReturnZeroValues(t *testing.T) {
 			t.Errorf("%s = %q, %v; want \"\" and an error", name, got, err)
 		}
 	}
-	for method, call := range map[string]func(f *Fake) (bool, error){
-		"IsShallow":   (*Fake).IsShallow,
-		"StatusClean": (*Fake).StatusClean,
+	type boolCall struct {
+		method string
+		call   func(f *Fake) (bool, error)
+	}
+	for name, tc := range map[string]boolCall{
+		"IsShallow injected":   {"IsShallow", (*Fake).IsShallow},
+		"StatusClean injected": {"StatusClean", (*Fake).StatusClean},
+		"IsAncestor injected":  {"IsAncestor", func(f *Fake) (bool, error) { return f.IsAncestor("HEAD", "HEAD") }},
+		"IsAncestor ancestor":  {"", func(f *Fake) (bool, error) { return f.IsAncestor("gone", "HEAD") }},
+		"IsAncestor rev":       {"", func(f *Fake) (bool, error) { return f.IsAncestor("HEAD", "gone") }},
 	} {
-		f := NewFake()
+		f, _, _, _ := history()
 		f.SetShallow(true)
-		f.FailNext(method, boom)
-		if got, err := call(f); err == nil || got {
-			t.Errorf("%s = %v, %v; want false and an error", method, got, err)
+		if tc.method != "" {
+			f.FailNext(tc.method, boom)
+		}
+		if got, err := tc.call(f); err == nil || got {
+			t.Errorf("%s = %v, %v; want false and an error", name, got, err)
 		}
 	}
 }

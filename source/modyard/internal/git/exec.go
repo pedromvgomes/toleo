@@ -355,6 +355,46 @@ func (g *Exec) CreateBranch(name, rev string) error {
 	return err
 }
 
+// ResetBranch uses `git switch -C`, which discards the branch's own commits.
+func (g *Exec) ResetBranch(name, rev string) error {
+	_, err := g.git("switch", "-C", name, rev)
+	return err
+}
+
+// Switch uses `git switch --no-guess`, so a name only a remote has is an error rather than
+// a new tracking branch.
+func (g *Exec) Switch(name string) error {
+	_, err := g.git("switch", "--no-guess", name)
+	return err
+}
+
+// DefaultBranch reads refs/remotes/<remote>/HEAD, which a fetch never sets: a repository
+// that was not cloned has it only after `git remote set-head <remote> --auto`.
+func (g *Exec) DefaultBranch(remote string) (string, error) {
+	prefix := "refs/remotes/" + remote + "/"
+	out, err := g.git("symbolic-ref", "--quiet", prefix+"HEAD")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimPrefix(strings.TrimSpace(string(out)), prefix), nil
+}
+
+// Fetch runs `git fetch --prune`.
+func (g *Exec) Fetch(remote string) error {
+	_, err := g.git("fetch", "--quiet", "--prune", remote)
+	return err
+}
+
+// IsAncestor counts the commits of ancestor that rev does not reach: none means rev
+// reaches ancestor.
+func (g *Exec) IsAncestor(ancestor, rev string) (bool, error) {
+	out, err := g.git("rev-list", "--count", rev+".."+ancestor, "--")
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(string(out)) == "0", nil
+}
+
 // Commit stages paths, including deletions, and commits only those paths: anything
 // else already staged stays staged and out of the commit.
 func (g *Exec) Commit(message string, paths []string) (string, error) {

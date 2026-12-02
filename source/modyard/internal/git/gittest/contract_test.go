@@ -207,6 +207,18 @@ func TestFakeMatchesExec(t *testing.T) {
 		case "show file at unknown rev":
 			b, err := g.ShowFile("nope", "a/x.txt")
 			return pair(string(b), err != nil)
+		case "older is ancestor":
+			ok, err := g.IsAncestor(rev(1), "HEAD")
+			return pair(ok, err != nil)
+		case "newer is not ancestor":
+			ok, err := g.IsAncestor("HEAD", "v1.0.0")
+			return pair(ok, err != nil)
+		case "commit is its own ancestor":
+			ok, err := g.IsAncestor(rev(2), rev(2))
+			return pair(ok, err != nil)
+		case "unknown is no ancestor":
+			ok, err := g.IsAncestor("nope", "HEAD")
+			return pair(ok, err != nil)
 		}
 		t.Fatalf("unknown scenario %q", scenario)
 		return nil

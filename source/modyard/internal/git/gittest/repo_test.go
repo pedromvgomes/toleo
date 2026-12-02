@@ -80,6 +80,15 @@ func TestRepoWriteCommitAndTag(t *testing.T) {
 	}
 }
 
+func TestRepoRunnerIsHermetic(t *testing.T) {
+	r := NewRepo(t)
+	r.Commit("feat: one")
+	out, err := r.Runner()(r.Path(), "log", "-1", "--format=%cn")
+	if err != nil || strings.TrimSpace(string(out)) != "Test Committer" {
+		t.Fatalf("committer = %q, %v", out, err)
+	}
+}
+
 func TestRepoCommitStagesDeletions(t *testing.T) {
 	r := NewRepo(t)
 	r.Write("x", "1")

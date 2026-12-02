@@ -53,36 +53,42 @@ type MadeCommit struct {
 // A revision is a commit SHA, a tag name, a branch name or "HEAD". Log's until also takes
 // "<rev>^!", the commit rev names without its ancestors.
 type Fake struct {
-	// CreatedTags, PushedTags, PushedBranches, CreatedBranches and MadeCommits record the
-	// mutating calls in the order they were made.
+	// CreatedTags, PushedTags, PushedBranches, CreatedBranches, ResetBranches, Switches,
+	// Fetches and MadeCommits record the mutating calls in the order they were made.
 	CreatedTags     []CreatedTag
 	PushedTags      []PushedTags
 	PushedBranches  []PushedBranch
 	CreatedBranches []CreatedBranch
+	ResetBranches   []CreatedBranch
+	Switches        []string
+	Fetches         []string
 	MadeCommits     []MadeCommit
 
-	commits  []git.Commit
-	tags     map[string]string
-	branches map[string]string
-	current  string
-	blobs    map[string]map[string][]byte
-	trees    map[string]string
-	shallow  bool
-	dirty    bool
-	failures map[string]error
+	commits       []git.Commit
+	tags          map[string]string
+	branches      map[string]string
+	current       string
+	defaultBranch string
+	blobs         map[string]map[string][]byte
+	trees         map[string]string
+	shallow       bool
+	dirty         bool
+	failures      map[string]error
 }
 
 var _ git.Git = (*Fake)(nil)
 
-// NewFake returns an empty, non-shallow, clean repository on branch "main".
+// NewFake returns an empty, non-shallow, clean repository on branch "main", whose remotes
+// name "main" as their default branch.
 func NewFake() *Fake {
 	return &Fake{
-		tags:     map[string]string{},
-		branches: map[string]string{},
-		current:  "main",
-		blobs:    map[string]map[string][]byte{},
-		trees:    map[string]string{},
-		failures: map[string]error{},
+		tags:          map[string]string{},
+		branches:      map[string]string{},
+		current:       "main",
+		defaultBranch: "main",
+		blobs:         map[string]map[string][]byte{},
+		trees:         map[string]string{},
+		failures:      map[string]error{},
 	}
 }
 
@@ -125,6 +131,16 @@ func (f *Fake) SetShallow(shallow bool) { f.shallow = shallow }
 
 // SetClean sets whether the working tree has no uncommitted changes. A new Fake is clean.
 func (f *Fake) SetClean(clean bool) { f.dirty = !clean }
+
+// SetBranch points the branch name at rev without checking it out. A remote-tracking
+// branch is a branch named "<remote>/<branch>". It panics when rev is unknown.
+func (f *Fake) SetBranch(name, rev string) {
+	f.branches[name] = f.commits[f.must(rev)].SHA
+}
+
+// SetDefaultBranch sets the branch DefaultBranch reports for every remote. An empty name
+// makes DefaultBranch fail, as git does for a remote whose HEAD is not recorded.
+func (f *Fake) SetDefaultBranch(name string) { f.defaultBranch = name }
 
 // SetCurrentBranch checks out the branch name. The branch has no commit until one is added
 // or the branch is created with CreateBranch.
@@ -412,6 +428,73 @@ func (f *Fake) CreateBranch(name, rev string) error {
 	f.current = name
 	f.CreatedBranches = append(f.CreatedBranches, CreatedBranch{Name: name, Commit: sha})
 	return nil
+}
+
+// ResetBranch points the branch at rev, creating it when it does not exist, checks it out
+// and records it.
+func (f *Fake) ResetBranch(name, rev string) error {
+	if err := f.fail("ResetBranch"); err != nil {
+		return err
+	}
+	idx, err := f.resolve(rev)
+	if err != nil {
+		return err
+	}
+	sha := f.commits[idx].SHA
+	f.branches[name] = sha
+	f.current = name
+	f.ResetBranches = append(f.ResetBranches, CreatedBranch{Name: name, Commit: sha})
+	return nil
+}
+
+// Switch checks out the branch and records it. A branch that does not exist is an error.
+func (f *Fake) Switch(name string) error {
+	if err := f.fail("Switch"); err != nil {
+		return err
+	}
+	if _, ok := f.branches[name]; !ok {
+		return fmt.Errorf("branch %q does not exist", name)
+	}
+	f.current = name
+	f.Switches = append(f.Switches, name)
+	return nil
+}
+
+// DefaultBranch returns the branch SetDefaultBranch set, whatever the remote.
+func (f *Fake) DefaultBranch(remote string) (string, error) {
+	if err := f.fail("DefaultBranch"); err != nil {
+		return "", err
+	}
+	if f.defaultBranch == "" {
+		return "", fmt.Errorf("remote %q has no recorded HEAD", remote)
+	}
+	return f.defaultBranch, nil
+}
+
+// Fetch records the fetch. The remote-tracking branches change only through SetBranch.
+func (f *Fake) Fetch(remote string) error {
+	if err := f.fail("Fetch"); err != nil {
+		return err
+	}
+	f.Fetches = append(f.Fetches, remote)
+	return nil
+}
+
+// IsAncestor compares positions in the linear history: ancestor is reachable from rev when
+// it was added no later than rev.
+func (f *Fake) IsAncestor(ancestor, rev string) (bool, error) {
+	if err := f.fail("IsAncestor"); err != nil {
+		return false, err
+	}
+	a, err := f.resolve(ancestor)
+	if err != nil {
+		return false, err
+	}
+	r, err := f.resolve(rev)
+	if err != nil {
+		return false, err
+	}
+	return a <= r, nil
 }
 
 // Commit appends a commit touching paths, splitting message into subject and body as

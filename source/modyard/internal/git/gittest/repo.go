@@ -75,6 +75,10 @@ func (r *Repo) Path() string { return r.dir }
 // Git returns a git.Exec for the repository that runs git under the hermetic environment.
 func (r *Repo) Git() *git.Exec { return git.NewWithRunner(r.dir, hermeticRunner) }
 
+// Runner returns the git.Runner the repository's git runs through, for code that takes a
+// runner rather than a git.Git.
+func (r *Repo) Runner() git.Runner { return hermeticRunner }
+
 // Run runs git with args in the repository, returns its trimmed standard output and fails
 // the test when git fails.
 func (r *Repo) Run(args ...string) string {

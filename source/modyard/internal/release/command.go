@@ -14,6 +14,7 @@ import (
 	"go.vipengele.org/cli/spec"
 
 	"github.com/vipengele/modyard/internal/git"
+	"github.com/vipengele/modyard/internal/github"
 	"github.com/vipengele/modyard/internal/output"
 	"github.com/vipengele/modyard/internal/planfile"
 	"github.com/vipengele/modyard/internal/prompt"
@@ -22,8 +23,6 @@ import (
 const (
 	// Name is the command's name, and the command of its JSON envelope.
 	Name = "release"
-	// CodeNoPR is the error code of a run without --no-pr, the only mode there is.
-	CodeNoPR = "no-pr-required"
 	// CodeUsage is the error code of a flag value that cannot be parsed.
 	CodeUsage = "usage"
 	// CodeGuard is the error code of a release whose go.mod files the guardrails reject.
@@ -36,6 +35,8 @@ var (
 	// NoPRFlag selects the mode that writes the release to the working tree and opens no
 	// pull request.
 	NoPRFlag = spec.BoolFlag("no-pr", "write the release to the working tree without opening a pull request")
+	// BaseFlag names the branch the release pull request merges into.
+	BaseFlag = spec.StringFlag("base", "the branch the release pull request merges into; the default branch of origin when unset")
 	// YesFlag accepts every suggestion that no other flag answers.
 	YesFlag = spec.BoolFlag("yes", "accept every suggested selection, version and notes text")
 	// BumpFlag sets versions: module=keyword (major, minor, patch) or module=vX.Y.Z.
@@ -59,6 +60,26 @@ type Report struct {
 	Skipped []ReportSkip `json:"skipped"`
 	// Changes are the files written, or that would be written in a dry run.
 	Changes []ReportChange `json:"changes"`
+	// Base is the branch the release pull request merges into, and Branch the release
+	// branch. Both are absent with --no-pr.
+	Base   string `json:"base,omitempty"`
+	Branch string `json:"branch,omitempty"`
+	// Commit is the message of the release commit, absent when nothing is committed.
+	Commit string `json:"commit,omitempty"`
+	// PullRequest is the release pull request, absent with --no-pr or when nothing releases.
+	PullRequest *ReportPR `json:"pull_request,omitempty"`
+}
+
+// ReportPR is the release pull request.
+type ReportPR struct {
+	// Action is "create" for a pull request that is opened and "update" for an open one
+	// that is updated.
+	Action string `json:"action"`
+	// Number and URL are absent in a dry run that would open the pull request.
+	Number int    `json:"number,omitempty"`
+	URL    string `json:"url,omitempty"`
+	Title  string `json:"title"`
+	Body   string `json:"body"`
 }
 
 // ReportRelease is one module's release.
@@ -94,18 +115,46 @@ type CommandDeps struct {
 	Run git.Runner
 	// Now is the time the release notes are dated with. Nil means [time.Now].
 	Now func() time.Time
+	// GitHub returns the client of the repository at dir, which run runs git in and getenv
+	// reads the environment of. Nil means [NewGitHub].
+	GitHub func(dir string, run git.Runner, getenv func(string) string) (github.Client, error)
+}
+
+// NewGitHub returns a client of the GitHub REST API for the repository GITHUB_REPOSITORY
+// names, else the one the URL of the origin remote of the repository at dir points to. It
+// authenticates as the person running modyard: with GH_TOKEN, else GITHUB_TOKEN, else the
+// token `gh auth token` prints.
+func NewGitHub(dir string, run git.Runner, getenv func(string) string) (github.Client, error) {
+	repo, err := github.ResolveRepo(getenv, func() (string, error) {
+		out, err := gitIn(run, dir, "remote", "get-url", Remote)
+		return strings.TrimSpace(string(out)), err
+	})
+	if err != nil {
+		return nil, err
+	}
+	token, err := github.ResolveToken(getenv, github.GhAuthToken)
+	if err != nil {
+		return nil, err
+	}
+	return github.NewREST(repo, token, nil, ""), nil
 }
 
 // Command returns the "release" command, run in the working directory of its invocation.
 func Command(d CommandDeps) *spec.Command {
 	return &spec.Command{
 		Name:    Name,
-		Summary: "Prepare a release in the working tree",
+		Summary: "Open or update the release pull request",
 		Description: "Select the modules to release, confirm their versions and notes, and write the\n" +
-			"changelogs, the go.mod and go.sum updates and the release plan to the working\n" +
-			"tree, leaving the commit to the caller. Only --no-pr is supported.\n" +
-			"With --dry-run, print the plan and the diff of every file instead of writing.",
-		Flags: []spec.Flag{NoPRFlag, YesFlag, BumpFlag, SkipFlag, NotesFlag, output.DryRunFlag, output.JSONFlag},
+			"changelogs, the go.mod and go.sum updates and the release plan on the release\n" +
+			"branch, reset from the base branch, which must be checked out, clean and up to\n" +
+			"date with origin. Commit them, force-push the branch and open the release pull\n" +
+			"request, or update the one already open, as the user GH_TOKEN or `gh auth token`\n" +
+			"authenticates.\n" +
+			"With --no-pr, write the release to the working tree instead and leave the commit\n" +
+			"to the caller.\n" +
+			"With --dry-run, print the plan, the diff of every file, the commit and the pull\n" +
+			"request instead of changing anything.",
+		Flags: []spec.Flag{NoPRFlag, BaseFlag, YesFlag, BumpFlag, SkipFlag, NotesFlag, output.DryRunFlag, output.JSONFlag},
 		Run: func(_ context.Context, inv *spec.Invocation) error {
 			p := output.PrinterFor(inv)
 			rep, err := run(d, inv)
@@ -117,11 +166,9 @@ func Command(d CommandDeps) *spec.Command {
 	}
 }
 
-// run prepares the release of the repository in the working directory of inv.
+// run opens the release pull request of the repository in the working directory of inv,
+// or with --no-pr prepares the release in its working tree.
 func run(d CommandDeps, inv *spec.Invocation) (Report, error) {
-	if !NoPRFlag.Get(inv) {
-		return Report{}, &output.Error{Code: CodeNoPR, Message: "only --no-pr is supported: pass --no-pr to prepare the release in the working tree"}
-	}
 	dir := "."
 	if inv.Env.WorkDir != "" {
 		dir = inv.Env.WorkDir
@@ -141,25 +188,57 @@ func run(d CommandDeps, inv *spec.Invocation) (Report, error) {
 
 	fx := output.EffectsFor(inv)
 	w := NewWriter(dir, runner, fx)
-	res, err := Prepare(Deps{
+	deps := Deps{
 		FS:       os.DirFS(dir),
 		Git:      git.NewWithRunner(dir, runner),
 		Prompter: prompt.New(inv.Env.IsTerminal(spec.Stdin), answers),
 		Now:      now,
 		Write:    w.Write,
-	}, Options{})
+	}
+	_, dry := fx.(*output.DryRun)
+	if NoPRFlag.Get(inv) {
+		res, err := Prepare(deps, Options{})
+		if err != nil {
+			return Report{}, classify(err)
+		}
+		return reportOf(res, w.Changes(), dry), nil
+	}
+
+	newGitHub := d.GitHub
+	if newGitHub == nil {
+		newGitHub = NewGitHub
+	}
+	getenv := func(key string) string {
+		v, _ := inv.Env.LookupEnv(key)
+		return v
+	}
+	gh := func() (github.Client, error) { return newGitHub(dir, runner, getenv) }
+	op, err := Open(OpenDeps{Deps: deps, Changes: w.Changes, GitHub: gh, Effects: fx}, OpenOptions{Base: BaseFlag.Get(inv)})
 	if err != nil {
 		return Report{}, classify(err)
 	}
-	_, dry := fx.(*output.DryRun)
+	rep := reportOf(op.Result, w.Changes(), dry)
+	rep.Base, rep.Branch, rep.Commit = op.Base, op.Branch, op.Message
+	if pr := op.PullRequest; pr != nil {
+		action := "update"
+		if pr.Created {
+			action = "create"
+		}
+		rep.PullRequest = &ReportPR{Action: action, Number: pr.Number, URL: pr.URL, Title: pr.Title, Body: pr.Body}
+	}
+	return rep, nil
+}
+
+// reportOf returns the report of res, whose writer wrote changes, or in a dry run would
+// have.
+func reportOf(res Result, changes []Change, dry bool) Report {
 	rep := Report{Head: res.Head, DryRun: dry, Releases: []ReportRelease{}, Skipped: []ReportSkip{}, Changes: []ReportChange{}}
 	for _, s := range res.Skipped {
 		rep.Skipped = append(rep.Skipped, ReportSkip(s))
 	}
 	if len(res.Releases) == 0 {
-		return rep, nil
+		return rep
 	}
-	changes := w.Changes()
 	trees := treesOf(changes)
 	for _, r := range res.Releases {
 		rep.Releases = append(rep.Releases, ReportRelease{Path: r.Dir, Module: r.Module, Previous: r.Previous,
@@ -172,7 +251,7 @@ func run(d CommandDeps, inv *spec.Invocation) (Report, error) {
 		}
 		rep.Changes = append(rep.Changes, rc)
 	}
-	return rep, nil
+	return rep
 }
 
 // answersOf parses the scripted-answer flags of inv. Relative notes files are read from dir.
@@ -254,6 +333,8 @@ func treesOf(changes []Change) map[string]string {
 }
 
 // human prints the releases and the skipped modules, and in a dry run the diff of every file.
+// When a pull request is opened or updated it prints its URL, and in a dry run the commit
+// message and the pull request's title and body instead.
 func (r Report) human(w io.Writer) error {
 	var b strings.Builder
 	switch {
@@ -274,6 +355,16 @@ func (r Report) human(w io.Writer) error {
 	}
 	for _, c := range r.Changes {
 		b.WriteString(c.Diff)
+	}
+	switch pr := r.PullRequest; {
+	case pr == nil:
+	case r.DryRun:
+		fmt.Fprintf(&b, "commit on %s:\n\n%s\n\npull request into %s: %s\n\n%s", r.Branch,
+			strings.TrimRight(r.Commit, "\n"), r.Base, pr.Title, pr.Body)
+	case pr.Action == "create":
+		fmt.Fprintf(&b, "opened pull request #%d: %s\n", pr.Number, pr.URL)
+	default:
+		fmt.Fprintf(&b, "updated pull request #%d: %s\n", pr.Number, pr.URL)
 	}
 	_, err := io.WriteString(w, b.String())
 	return err

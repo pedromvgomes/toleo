@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,7 +17,10 @@ import (
 	cli "go.vipengele.org/cli/core"
 	"go.vipengele.org/cli/spec"
 
+	"github.com/vipengele/modyard/internal/git"
 	"github.com/vipengele/modyard/internal/git/gittest"
+	"github.com/vipengele/modyard/internal/github"
+	"github.com/vipengele/modyard/internal/github/githubtest"
 	"github.com/vipengele/modyard/internal/output"
 )
 
@@ -238,17 +242,6 @@ func TestReleaseRejectsAMalformedAnswerFlag(t *testing.T) {
 		}
 	}
 	assertClean(t, r)
-}
-
-func TestReleaseWithoutNoPRIsRefused(t *testing.T) {
-	r := commandRepo(t)
-	got := executeIn(t, r.Path(), "--yes", "--json")
-	if got.code == 0 || errorCode(t, got.stdout) != CodeNoPR {
-		t.Errorf("exit code = %d, stdout %q", got.code, got.stdout)
-	}
-	if got := executeIn(t, r.Path(), "--yes"); got.code == 0 || !strings.Contains(got.stderr, "only --no-pr is supported") {
-		t.Errorf("human: exit code = %d, stderr %q", got.code, got.stderr)
-	}
 }
 
 func TestReleaseLeavesTheTreeUnchangedOnAGuardrailViolation(t *testing.T) {
@@ -480,5 +473,283 @@ func TestDiffOpsMatchesTheFullTableEditScript(t *testing.T) {
 		if got, want := diffOps(a, b), fullTableDiffOps(a, b); !slices.Equal(got, want) {
 			t.Fatalf("diffOps(%q, %q) = %v, want %v", a, b, got, want)
 		}
+	}
+}
+
+// prRepo returns the command repository with a bare origin that holds main and names it
+// the default branch, and the GitHub fake the command reaches.
+func prRepo(t *testing.T) (*gittest.Repo, string, *githubtest.Fake) {
+	t.Helper()
+	r := commandRepo(t)
+	remote := r.AddBareRemote("origin")
+	r.Run("push", "-q", "origin", "main")
+	r.Run("remote", "set-head", "origin", "main")
+	return r, remote, githubtest.NewFake()
+}
+
+func prDeps(r *gittest.Repo, gh *githubtest.Fake) CommandDeps {
+	return CommandDeps{
+		Run: r.Runner(),
+		Now: func() time.Time { return commandNow },
+		GitHub: func(string, git.Runner, func(string) string) (github.Client, error) {
+			return gh, nil
+		},
+	}
+}
+
+func remoteRun(t *testing.T, remote string, args ...string) string {
+	t.Helper()
+	out, err := gittest.NewRepo(t).Runner()(remote, args...)
+	if err != nil {
+		t.Fatalf("git %v in the remote: %v", args, err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func TestReleasePushesTheBranchAndOpensOnePullRequest(t *testing.T) {
+	r, remote, gh := prRepo(t)
+	got := executeWith(t, prDeps(r, gh), r.Path(), "--yes", "--json")
+	if got.code != 0 {
+		t.Fatalf("exit code = %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
+	}
+	subject := "chore(release): libs/a@v0.2.0, services/c@v0.1.1, libs/b@v0.1.1"
+	if s := remoteRun(t, remote, "log", "-1", "--format=%s", "modyard/release"); s != subject {
+		t.Errorf("subject on origin = %q, want %q", s, subject)
+	}
+	if parent := remoteRun(t, remote, "rev-parse", "modyard/release^"); parent != r.Run("rev-parse", "main") {
+		t.Errorf("release commit's parent = %s, want main", parent)
+	}
+	if b := r.Run("branch", "--show-current"); b != "main" {
+		t.Errorf("branch after release = %q", b)
+	}
+	assertClean(t, r)
+
+	prs := gh.PRs()
+	if len(prs) != 1 || prs[0].Head != "modyard/release" || prs[0].Base != "main" || prs[0].Title != subject {
+		t.Fatalf("PRs = %+v", prs)
+	}
+	for _, row := range []string{
+		"| libs/a | v0.1.0 | v0.2.0 | 0 | changed |\n",
+		"| libs/b | v0.1.0 | v0.1.1 | 1 | cascade |\n",
+		"| services/c | v0.1.0 | v0.1.1 | 0 | changed |\n",
+	} {
+		if !strings.Contains(prs[0].Body, row) {
+			t.Errorf("body lacks %q:\n%s", row, prs[0].Body)
+		}
+	}
+
+	rep := report(t, got.stdout)
+	want := &ReportPR{Action: "create", Number: 1, URL: prs[0].URL, Title: subject, Body: prs[0].Body}
+	if !reflect.DeepEqual(rep.PullRequest, want) || rep.Base != "main" || rep.Branch != "modyard/release" || rep.Commit != subject {
+		t.Errorf("report = %+v, pull request %+v", rep, rep.PullRequest)
+	}
+	if len(rep.Releases) != 3 || rep.Releases[0].Version != "v0.2.0" || len(rep.Changes) == 0 {
+		t.Errorf("plan = %+v", rep)
+	}
+}
+
+func TestReleaseAgainUpdatesTheSamePullRequestAndBranch(t *testing.T) {
+	r, remote, gh := prRepo(t)
+	if got := executeWith(t, prDeps(r, gh), r.Path(), "--yes", "--skip", "services/c"); got.code != 0 ||
+		!strings.Contains(got.stdout, "opened pull request #1: https://") {
+		t.Fatalf("first run: exit code = %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
+	}
+	first := remoteRun(t, remote, "rev-parse", "modyard/release")
+
+	r.Write("libs/b/b.go", "package b\n\nconst Z = 1\n")
+	r.Commit("feat: add z", "libs/b")
+	r.Run("push", "-q", "origin", "main")
+	got := executeWith(t, prDeps(r, gh), r.Path(), "--yes", "--skip", "services/c")
+	if got.code != 0 || !strings.Contains(got.stdout, "updated pull request #1: https://") {
+		t.Fatalf("second run: exit code = %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
+	}
+	if n := len(gh.CallsTo("CreatePR")); n != 1 || len(gh.CallsTo("UpdatePR")) != 1 || len(gh.PRs()) != 1 {
+		t.Fatalf("creates %d, calls %v", n, gh.Calls())
+	}
+	second := remoteRun(t, remote, "rev-parse", "modyard/release")
+	if second == first || remoteRun(t, remote, "rev-parse", "modyard/release^") != r.Run("rev-parse", "main") {
+		t.Errorf("modyard/release = %s after %s; want a commit on the new main", second, first)
+	}
+	if body := gh.PRs()[0].Body; !strings.Contains(body, "| libs/b | v0.1.0 | v0.2.0 | 1 | changed |\n") {
+		t.Errorf("updated body:\n%s", body)
+	}
+}
+
+func TestReleaseRefusesABaseBehindOriginWithAMessageToPull(t *testing.T) {
+	r, remote, gh := prRepo(t)
+	r.Commit("chore: elsewhere")
+	r.Run("push", "-q", "origin", "main")
+	r.Run("reset", "-q", "--hard", "HEAD~1")
+	got := executeWith(t, prDeps(r, gh), r.Path(), "--yes", "--json")
+	if got.code == 0 || errorCode(t, got.stdout) != StepBase || !strings.Contains(got.stdout, "main is behind origin/main: pull before releasing") {
+		t.Errorf("exit code = %d, stdout %q", got.code, got.stdout)
+	}
+	if refs := remoteRun(t, remote, "branch", "--list", "modyard/release"); refs != "" || len(gh.Calls()) != 0 {
+		t.Errorf("remote branches %q, calls %v", refs, gh.Calls())
+	}
+	if got := executeWith(t, prDeps(r, gh), r.Path(), "--yes"); got.code == 0 || !strings.Contains(got.stderr, "pull before releasing") {
+		t.Errorf("human: exit code = %d, stderr %q", got.code, got.stderr)
+	}
+}
+
+func TestReleaseDryRunPushesNothingAndWritesNothingToGitHub(t *testing.T) {
+	r, remote, gh := prRepo(t)
+	got := executeWith(t, prDeps(r, gh), r.Path(), "--yes", "--dry-run")
+	if got.code != 0 {
+		t.Fatalf("exit code = %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
+	}
+	for _, want := range []string{
+		"would reset branch modyard/release to main\n",
+		"would write libs/a/CHANGELOG.md\n",
+		"would force-push modyard/release to origin\n",
+		"would open a pull request from modyard/release into main\n",
+		"commit on modyard/release:\n\nchore(release): libs/a@v0.2.0, services/c@v0.1.1, libs/b@v0.1.1\n\n",
+		"pull request into main: chore(release): libs/a@v0.2.0, services/c@v0.1.1, libs/b@v0.1.1\n\n| Module | Current |",
+		"Merging this pull request releases the versions above.",
+	} {
+		if !strings.Contains(got.stdout, want) {
+			t.Errorf("stdout lacks %q:\n%s", want, got.stdout)
+		}
+	}
+	for _, c := range gh.Calls() {
+		if c.Method != "FindOpenPR" {
+			t.Errorf("dry run called %s", c.Method)
+		}
+	}
+	if refs := remoteRun(t, remote, "branch", "--list", "modyard/release"); refs != "" {
+		t.Errorf("dry run pushed %q", refs)
+	}
+	if refs := r.Run("branch", "--list", "modyard/release"); refs != "" {
+		t.Errorf("dry run created %q", refs)
+	}
+	assertClean(t, r)
+
+	got = executeWith(t, prDeps(r, gh), r.Path(), "--yes", "--dry-run", "--json")
+	rep := report(t, got.stdout)
+	if got.code != 0 || !rep.DryRun || rep.PullRequest == nil || rep.PullRequest.Action != "create" || rep.PullRequest.URL != "" {
+		t.Errorf("exit code = %d, report %+v", got.code, rep)
+	}
+}
+
+func TestReleaseOnAGivenBase(t *testing.T) {
+	r, _, gh := prRepo(t)
+	r.Run("switch", "-q", "-c", "next")
+	r.Run("push", "-q", "origin", "next")
+	got := executeWith(t, prDeps(r, gh), r.Path(), "--yes", "--base", "next")
+	if got.code != 0 || len(gh.PRs()) != 1 || gh.PRs()[0].Base != "next" {
+		t.Fatalf("exit code = %d, stdout %q, stderr %q, PRs %+v", got.code, got.stdout, got.stderr, gh.PRs())
+	}
+	if b := r.Run("branch", "--show-current"); b != "next" {
+		t.Errorf("branch after release = %q", b)
+	}
+}
+
+func TestReleaseWithNothingToReleaseOpensNoPullRequest(t *testing.T) {
+	r, _, gh := prRepo(t)
+	for _, p := range []string{"libs/a/", "libs/b/", "services/c/"} {
+		r.Tag(p + "v0.2.0")
+	}
+	got := executeWith(t, prDeps(r, gh), r.Path(), "--yes")
+	if got.code != 0 || got.stdout != "nothing to release\n" || len(gh.Calls()) != 0 {
+		t.Errorf("exit code = %d, stdout %q, stderr %q, calls %v", got.code, got.stdout, got.stderr, gh.Calls())
+	}
+}
+
+func TestReleaseReportsAGitHubClientThatCannotBeMadeBeforePushingAnything(t *testing.T) {
+	r, remote, _ := prRepo(t)
+	d := prDeps(r, nil)
+	d.GitHub = func(string, git.Runner, func(string) string) (github.Client, error) {
+		return nil, github.ErrNoToken
+	}
+	got := executeWith(t, d, r.Path(), "--yes", "--json")
+	if got.code == 0 || errorCode(t, got.stdout) != StepGitHub {
+		t.Errorf("exit code = %d, stdout %q", got.code, got.stdout)
+	}
+	if refs := remoteRun(t, remote, "branch", "--list", "modyard/release"); refs != "" {
+		t.Errorf("pushed %q without a GitHub client", refs)
+	}
+	if refs := r.Run("branch", "--list", "modyard/release"); refs != "" {
+		t.Errorf("created %q without a GitHub client", refs)
+	}
+	assertClean(t, r)
+}
+
+func TestReleaseWithoutATokenReportsADirtyTreeFirst(t *testing.T) {
+	r, _, _ := prRepo(t)
+	r.Write("stray.txt", "x\n")
+	d := prDeps(r, nil)
+	d.GitHub = func(string, git.Runner, func(string) string) (github.Client, error) {
+		return nil, github.ErrNoToken
+	}
+	got := executeWith(t, d, r.Path(), "--yes", "--json")
+	if got.code == 0 || errorCode(t, got.stdout) != StepDirty {
+		t.Errorf("exit code = %d, stdout %q", got.code, got.stdout)
+	}
+}
+
+func TestReleaseReachesGitHubWithTheEnvironmentOfTheInvocation(t *testing.T) {
+	r, _, gh := prRepo(t)
+	d := prDeps(r, gh)
+	var token string
+	d.GitHub = func(_ string, _ git.Runner, getenv func(string) string) (github.Client, error) {
+		token = getenv("GH_TOKEN")
+		return gh, nil
+	}
+	var stdout bytes.Buffer
+	env := &spec.Env{
+		WorkDir:   r.Path(),
+		Stdout:    &stdout,
+		LookupEnv: func(k string) (string, bool) { return map[string]string{"GH_TOKEN": "t0k"}[k], k == "GH_TOKEN" },
+		Terminal:  func(spec.Stream) bool { return false },
+	}
+	app := cli.New(spec.Identity{Name: "modyard", Owner: "vipengele", Repo: "modyard", EnvPrefix: "MODYARD", DirName: "modyard"})
+	app.Add(Command(d))
+	if code := app.ExecuteArgs(env, []string{Name, "--yes", "--dry-run"}); code != 0 || token != "t0k" {
+		t.Errorf("exit code = %d, token %q, stdout %q", code, token, stdout.String())
+	}
+}
+
+func TestNewGitHubNamesTheRepositoryAndTheToken(t *testing.T) {
+	r := gittest.NewRepo(t)
+	vars := map[string]string{"GITHUB_REPOSITORY": "o/n", "GH_TOKEN": "t"}
+	c, err := NewGitHub(r.Path(), r.Runner(), func(k string) string { return vars[k] })
+	if _, ok := c.(*github.REST); err != nil || !ok {
+		t.Errorf("NewGitHub = %T, %v", c, err)
+	}
+
+	r.Run("remote", "add", "origin", "https://github.com/o/n.git")
+	vars = map[string]string{"GITHUB_TOKEN": "t"}
+	if c, err := NewGitHub(r.Path(), r.Runner(), func(k string) string { return vars[k] }); err != nil || c == nil {
+		t.Errorf("NewGitHub from the origin URL = %v, %v", c, err)
+	}
+
+	bare := gittest.NewRepo(t)
+	if _, err := NewGitHub(bare.Path(), bare.Runner(), func(string) string { return "" }); err == nil ||
+		!strings.Contains(err.Error(), "origin remote") {
+		t.Errorf("NewGitHub without an origin = %v", err)
+	}
+
+	t.Setenv("PATH", "")
+	vars = map[string]string{"GITHUB_REPOSITORY": "o/n"}
+	if _, err := NewGitHub(r.Path(), r.Runner(), func(k string) string { return vars[k] }); !errors.Is(err, github.ErrNoToken) {
+		t.Errorf("NewGitHub without a token = %v", err)
+	}
+}
+
+func TestReleaseReachesGitHubThroughTheRESTClientByDefault(t *testing.T) {
+	r, _, _ := prRepo(t)
+	r.Write("stray.txt", "x\n")
+	var stdout bytes.Buffer
+	vars := map[string]string{"GITHUB_REPOSITORY": "o/n", "GH_TOKEN": "t"}
+	env := &spec.Env{
+		WorkDir:   r.Path(),
+		Stdout:    &stdout,
+		LookupEnv: func(k string) (string, bool) { v, ok := vars[k]; return v, ok },
+		Terminal:  func(spec.Stream) bool { return false },
+	}
+	app := cli.New(spec.Identity{Name: "modyard", Owner: "vipengele", Repo: "modyard", EnvPrefix: "MODYARD", DirName: "modyard"})
+	app.Add(Command(CommandDeps{Run: r.Runner()}))
+	if code := app.ExecuteArgs(env, []string{Name, "--yes", "--json"}); code == 0 || errorCode(t, stdout.String()) != StepDirty {
+		t.Errorf("exit code = %d, stdout %q", code, stdout.String())
 	}
 }
