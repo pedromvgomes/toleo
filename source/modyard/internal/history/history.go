@@ -109,7 +109,7 @@ func collectModule(g git.Git, m *workspace.Module, head string) (Module, error) 
 	}
 	major := "v" + strconv.Itoa(m.Major())
 	hm.Latest, hm.Version = latest(tags, hm.TagPrefix, func(v string) bool { return withinMajor(v, major) })
-	earlier, earlierVersion := latest(tags, hm.TagPrefix, func(v string) bool { return semver.Compare(semver.Major(v), major) < 0 })
+	earlier, earlierVersion := latest(tags, hm.TagPrefix, func(v string) bool { return semver.Compare(semver.Major(v), major) == -1 })
 
 	switch {
 	case hm.Version != "":

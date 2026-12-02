@@ -338,6 +338,28 @@ func TestCollectTakesTheLatestTagWithinTheModulePathsMajor(t *testing.T) {
 	}
 }
 
+func TestCollectDoesNotStartFromTagsOfALaterMajor(t *testing.T) {
+	f := gittest.NewFake()
+	c1 := f.AddCommit("feat(a): add a", "", "libs/a/go.mod")
+	c2 := f.AddCommit("feat(a): more", "", "libs/a/a.go")
+	f.AddTag("libs/a/v2.0.0", c2)
+	c3 := f.AddCommit("fix(a): after", "", "libs/a/a.go")
+
+	m := module("libs/a", "libs/a/", "")
+	m.Path = "example.com/r/libs/a"
+	h, err := Collect(f, workspace.Workspace{Modules: []*workspace.Module{m}}, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := h.Modules[0]
+	if got.Version != "" || got.StartKind != FromGoMod || got.Start != c1 {
+		t.Errorf("start = %v %s version %q, want go.mod %s with no version", got.StartKind, got.Start, got.Version, c1)
+	}
+	if s := shas(got.Commits); !reflect.DeepEqual(s, []string{c3, c2, c1}) {
+		t.Errorf("Commits = %v, want %v", s, []string{c3, c2, c1})
+	}
+}
+
 func TestCollectOfAV2ModuleIgnoresOnlyItsV1TagsInARepo(t *testing.T) {
 	r := gittest.NewRepo(t)
 	r.Write("libs/a/go.mod", "module example.com/r/libs/a\n")
