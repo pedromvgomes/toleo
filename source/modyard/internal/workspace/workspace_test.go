@@ -150,6 +150,41 @@ func TestLoadMatchesModulePathsIncludingMajorSuffix(t *testing.T) {
 	}
 }
 
+func TestMajorReadsTheModulePathSuffix(t *testing.T) {
+	tests := []struct {
+		path  string
+		major int
+	}{
+		{"example.com/r/libs/a", 1},
+		{"example.com/r/libs/a/v2", 2},
+		{"example.com/r/libs/a/v12", 12},
+		{"example.com/r/libs/a/v1", 1},
+		{"example.com/r/libs/a/v02", 1},
+		{"example.com/r/libs/a/v2.1", 1},
+		{"example.com/r/libs/a/v99999999999999999999", 1},
+		{"gopkg.in/yaml.v3", 3},
+		{"gopkg.in/yaml.v0", 1},
+		{"gopkg.in/yaml", 1},
+		{"", 1},
+	}
+	for _, tt := range tests {
+		if got := (&Module{Path: tt.path}).Major(); got != tt.major {
+			t.Errorf("Major(%q) = %d, want %d", tt.path, got, tt.major)
+		}
+	}
+}
+
+func TestLoadRecordsEachModulesMajor(t *testing.T) {
+	fsys := fstest.MapFS{
+		"libs/a/go.mod": gomod("example.com/r/libs/a/v2"),
+		"libs/b/go.mod": gomod("example.com/r/libs/b"),
+	}
+	w := mustLoad(t, fsys, cfgOf("libs/a", "libs/b"))
+	if a, b := w.Module("libs/a").Major(), w.Module("libs/b").Major(); a != 2 || b != 1 {
+		t.Errorf("majors = %d, %d, want 2, 1", a, b)
+	}
+}
+
 func TestLoadIgnoresSelfRequiresAndCountsRepeatedRequiresOnce(t *testing.T) {
 	fsys := fstest.MapFS{
 		"a/go.mod": gomod("example.com/a"),

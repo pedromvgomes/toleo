@@ -15,9 +15,11 @@ import (
 	"io/fs"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"golang.org/x/mod/modfile"
+	"golang.org/x/mod/module"
 
 	"github.com/vipengele/modyard/internal/config"
 )
@@ -29,7 +31,7 @@ type Module struct {
 	// repository root; "." is the root.
 	Dir string
 	// Path is the module path from the module directive, including any /vN
-	// suffix.
+	// suffix; [Module.Major] reads the major version from it.
 	Path string
 	// GoVersion is the go directive's value, empty when go.mod has none.
 	GoVersion string
@@ -167,6 +169,23 @@ func readModule(fsys fs.FS, cm config.Module) (*Module, error) {
 		})
 	}
 	return m, nil
+}
+
+// Major is the major version the module path admits under semantic import
+// versioning: N when the path ends in a /vN suffix with N >= 2 (or a gopkg.in
+// .vN suffix), and 1 otherwise. A path without a suffix admits both v0 and v1
+// versions, which Major reports as 1. A suffix Go rejects, such as /v1 or
+// /v02, counts as no suffix.
+func (m *Module) Major() int {
+	_, pathMajor, ok := module.SplitPathVersion(m.Path)
+	if !ok || pathMajor == "" {
+		return 1
+	}
+	n, err := strconv.Atoi(strings.TrimPrefix(module.PathMajorPrefix(pathMajor), "v"))
+	if err != nil || n < 2 {
+		return 1
+	}
+	return n
 }
 
 // Module returns the module in directory dir, or nil when none is listed.
