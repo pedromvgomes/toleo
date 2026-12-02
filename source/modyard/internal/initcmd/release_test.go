@@ -392,6 +392,11 @@ func TestReleaseDryRunReportsTemporaryDirectoryPattern(t *testing.T) {
 	want := filepath.Join(d.tempDir(), "modyard-proxy-*")
 	if data := releaseData(t, got.stdout); data.ProxyDir != want {
 		t.Errorf("proxy dir = %s, want %s", data.ProxyDir, want)
+	} else if v, ok := data.Env["GOPROXY"]; ok {
+		t.Errorf("GOPROXY = %q, want it absent", v)
+	}
+	if got := executeRelease(t, r.Path(), nil, d, "--dry-run"); strings.Contains(got.stdout, "GOPROXY") {
+		t.Errorf("human output names GOPROXY: %s", got.stdout)
 	}
 	if entries, err := os.ReadDir(d.tempDir()); err != nil || len(entries) != 0 {
 		t.Errorf("temporary directory holds %v, %v", entries, err)

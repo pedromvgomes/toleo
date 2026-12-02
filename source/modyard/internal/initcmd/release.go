@@ -71,7 +71,9 @@ type ReleaseResult struct {
 	// Mode is [ModeRelease] or [ModeReleaseDryRun].
 	Mode string `json:"mode"`
 	// Env is the environment, by variable: GOWORK always, and GOFLAGS,
-	// GOPROXY and GONOSUMDB when the plan has planned versions.
+	// GOPROXY and GONOSUMDB when the plan has planned versions. GOPROXY is
+	// absent in [ModeReleaseDryRun] without --proxy-dir or RUNNER_TEMP: the
+	// temporary proxy directory does not exist, so its value is unknown.
 	Env map[string]string `json:"env"`
 	// GitHubEnv is the file the environment is appended to, absent when
 	// GITHUB_ENV is unset.
@@ -259,8 +261,10 @@ func (r *ReleaseResult) seed(root string, inv *spec.Invocation, d releaseDeps, e
 	if strings.ContainsAny(dir, ",|") {
 		return &output.Error{Code: CodeUsage, Message: fmt.Sprintf("proxy directory %s: a comma or a pipe cannot appear in a GOPROXY entry", dir)}
 	}
+	created := false
 	if err := eff.Do("create "+dir, func() error {
 		dir, err = create()
+		created = err == nil
 		return err
 	}); err != nil {
 		return fmt.Errorf("create proxy directory: %w", err)
@@ -278,11 +282,11 @@ func (r *ReleaseResult) seed(root string, inv *spec.Invocation, d releaseDeps, e
 	r.ProxyDir = dir
 
 	slices.Sort(mods)
-	r.vars = append(r.vars,
-		envVar{"GOFLAGS", "-mod=mod"},
-		envVar{"GOPROXY", fileURL(dir) + "," + cmp.Or(getenv("GOPROXY"), DefaultGOPROXY)},
-		envVar{"GONOSUMDB", strings.Join(slices.Compact(mods), ",")},
-	)
+	r.vars = append(r.vars, envVar{"GOFLAGS", "-mod=mod"})
+	if created || ProxyDirFlag.Get(inv) != "" || getenv(RunnerTempVar) != "" {
+		r.vars = append(r.vars, envVar{"GOPROXY", fileURL(dir) + "," + cmp.Or(getenv("GOPROXY"), DefaultGOPROXY)})
+	}
+	r.vars = append(r.vars, envVar{"GONOSUMDB", strings.Join(slices.Compact(mods), ",")})
 	return nil
 }
 
