@@ -39,6 +39,15 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   writes none of that: it sets `GOWORK=off`, seeds a file-based module proxy with the planned
   versions of `.modyard/release.yaml` through `gosum.SeedProxy`, and emits `GOFLAGS`, `GOPROXY` and
   `GONOSUMDB` by appending to the file `GITHUB_ENV` names, or as `export` lines when it is unset.
+  `--app` also writes none of the workspace files: it creates the GitHub App modyard releases with
+  through `internal/appsetup`, waits for its installation on the repository (`--timeout`), and
+  stores its id and private key as Actions secrets (`--app-id-secret`, `--private-key-secret`);
+  `--org` names the owning organization.
+- `internal/appsetup` is the GitHub App manifest flow behind `modyard init --app`: a loopback server
+  serves the browser the form that posts the manifest to GitHub and receives the one-time code
+  GitHub redirects back with, which is exchanged for the App's id, slug and private key. The
+  private key is held only in memory. It then polls for the installation with an App JWT and seals
+  the secrets for the Actions secrets API.
 - `internal/graphcmd` is `modyard graph`: a read-only view of the workspace built with
   `internal/workspace` — each module's path, `go` version, tag prefix, level and direct
   requirements (with `bump_on`), plus the modules grouped by level — in human and `--json` form.
