@@ -1,0 +1,443 @@
+package publish
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/vipengele/modyard/internal/git/gittest"
+)
+
+// The hashes the origin serves for example.com/a v0.2.0.
+const (
+	sumA    = "h1:zip-a="
+	modSumA = "h1:mod-a="
+)
+
+// goSumB is libs/b's go.sum at the release commit: the lines of a v0.2.0,
+// and lines of other versions and modules and a malformed line, which are
+// never compared.
+const goSumB = "example.com/a v0.1.0 h1:old-zip=\n" +
+	"example.com/a v0.1.0/go.mod h1:old-mod=\n" +
+	"example.com/a v0.2.0 " + sumA + "\n" +
+	"example.com/a v0.2.0/go.mod " + modSumA + "\n" +
+	"example.com/other v0.2.0 h1:other=\n" +
+	"not a go.sum line at all\n"
+
+// fakeGo is a GoRunner that records every run and answers it with respond.
+type fakeGo struct {
+	calls   []GoCmd
+	respond func(c GoCmd) ([]byte, error)
+}
+
+func (f *fakeGo) run(c GoCmd) ([]byte, error) {
+	f.calls = append(f.calls, c)
+	return f.respond(c)
+}
+
+// downloads returns the runs of `go mod download`.
+func (f *fakeGo) downloads() []GoCmd {
+	var out []GoCmd
+	for _, c := range f.calls {
+		if c.Args[0] == "mod" {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// served answers `go mod download -json` with the hashes of hashes, keyed by
+// "<module>@<version>", and every other run with success.
+func served(hashes map[string][2]string) func(GoCmd) ([]byte, error) {
+	return func(c GoCmd) ([]byte, error) {
+		if c.Args[0] != "mod" {
+			return nil, nil
+		}
+		h := hashes[c.Args[3]]
+		return json.Marshal(map[string]string{"Path": strings.Split(c.Args[3], "@")[0], "Sum": h[0], "GoModSum": h[1]})
+	}
+}
+
+// bothServed serves a and b with a's hashes matching goSumB.
+var bothServed = served(map[string][2]string{
+	"example.com/a@v0.2.0": {sumA, modSumA},
+	"example.com/b@v0.2.0": {"h1:zip-b=", "h1:mod-b="},
+})
+
+// fakeClock is a clock whose Sleep advances Now and records the wait.
+type fakeClock struct {
+	now   time.Time
+	slept []time.Duration
+}
+
+func newClock() *fakeClock {
+	return &fakeClock{now: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}
+}
+
+func (c *fakeClock) Now() time.Time { return c.now }
+
+func (c *fakeClock) Sleep(d time.Duration) {
+	c.slept = append(c.slept, d)
+	c.now = c.now.Add(d)
+}
+
+// verifyRepo is newRepo with libs/b's go.sum at the release commit.
+func verifyRepo(goSum string) repo {
+	r := newRepo()
+	r.git.SetFile(r.merged, "libs/b/go.sum", []byte(goSum))
+	return r
+}
+
+// targets determines r's release and returns its releases as targets.
+func (r repo) targets(t *testing.T) []Target {
+	t.Helper()
+	res, err := r.determine(t, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make([]Target, len(res.Releases))
+	for i, rel := range res.Releases {
+		out[i] = Target{Release: rel, Commit: res.Commit, Workspace: res.Workspace}
+	}
+	return out
+}
+
+// deps returns VerifyDeps on r's git, run and clock, with temporary
+// directories under the test's own.
+func (r repo) deps(t *testing.T, run *fakeGo, clock *fakeClock) VerifyDeps {
+	return VerifyDeps{
+		Git:     r.git,
+		Go:      run.run,
+		Now:     clock.Now,
+		Sleep:   clock.Sleep,
+		TempDir: func() (string, error) { return os.MkdirTemp(t.TempDir(), "verify-") },
+	}
+}
+
+func hasEnv(c GoCmd, kv string) bool { return slices.Contains(c.Env, kv) }
+
+func TestVerifyMatchesTheGoSumLinesOfTheDependents(t *testing.T) {
+	r := verifyRepo(goSumB)
+	run := &fakeGo{respond: func(c GoCmd) ([]byte, error) {
+		if data, err := os.ReadFile(filepath.Join(c.Dir, "go.mod")); err != nil || !strings.HasPrefix(string(data), "module ") {
+			t.Errorf("the download runs outside a temporary module: %q, %v", data, err)
+		}
+		return bothServed(c)
+	}}
+	v, err := Verify(r.deps(t, run, newClock()), r.targets(t), VerifyOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Verification{OK: true, Verified: []Verified{
+		{Tag: "libs/a/v0.2.0", Sum: sumA, GoModSum: modSumA, Matches: true},
+		{Tag: "libs/b/v0.2.0", Sum: "h1:zip-b=", GoModSum: "h1:mod-b=", Matches: true},
+	}}
+	if !reflect.DeepEqual(v, want) || v.Err() != nil {
+		t.Errorf("verification = %+v, want %+v", v, want)
+	}
+	calls := run.downloads()
+	if len(calls) != 2 || len(run.calls) != 2 {
+		t.Fatalf("go runs = %+v, want one download per release", run.calls)
+	}
+	for i, module := range []string{"example.com/a", "example.com/b"} {
+		c := calls[i]
+		if !reflect.DeepEqual(c.Args, []string{"mod", "download", "-json", module + "@v0.2.0"}) {
+			t.Errorf("args = %q", c.Args)
+		}
+		for _, kv := range []string{"GOWORK=off", "GOPROXY=direct", "GONOSUMDB=" + module, "GOFLAGS=-mod=mod -modcacherw",
+			"GOMODCACHE=" + filepath.Join(c.Dir, "cache")} {
+			if !hasEnv(c, kv) {
+				t.Errorf("env of %s = %q, want %s", module, c.Env, kv)
+			}
+		}
+	}
+	if _, err := os.Stat(calls[0].Dir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the temporary module %s is left behind: %v", calls[0].Dir, err)
+	}
+}
+
+func TestVerifyReportsATamperedGoSumLineWithBothHashes(t *testing.T) {
+	r := verifyRepo(strings.Replace(goSumB, "example.com/a v0.2.0/go.mod "+modSumA, "example.com/a v0.2.0/go.mod h1:tampered=", 1))
+	run := &fakeGo{respond: bothServed}
+	v, err := Verify(r.deps(t, run, newClock()), r.targets(t), VerifyOptions{Build: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.OK || v.Verified[0].Matches || !v.Verified[1].Matches {
+		t.Errorf("verification = %+v, want libs/a alone mismatched", v)
+	}
+	wantCode(t, v.Err(), CodeMismatch, "example.com/a v0.2.0/go.mod", "libs/b/go.sum", "h1:tampered=", modSumA)
+	var b strings.Builder
+	if err := v.human(&b); err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Split(b.String(), "\n"); !strings.HasPrefix(lines[0], "mismatch libs/a/v0.2.0: ") ||
+		lines[1] != "verified libs/b/v0.2.0: h1:zip-b= h1:mod-b=" {
+		t.Errorf("human output = %q", b.String())
+	}
+	if len(run.calls) != 2 {
+		t.Errorf("go runs = %+v, want no build after a mismatch", run.calls)
+	}
+}
+
+func TestVerifyRetriesWithExponentialBackoffUntilTheVersionResolves(t *testing.T) {
+	r := verifyRepo(goSumB)
+	failures := 3
+	run := &fakeGo{respond: func(c GoCmd) ([]byte, error) {
+		if failures > 0 {
+			failures--
+			return []byte(`{"Error": "unknown revision libs/a/v0.2.0"}`), errors.New("exit status 1")
+		}
+		return bothServed(c)
+	}}
+	clock := newClock()
+	v, err := Verify(r.deps(t, run, clock), r.targets(t), VerifyOptions{})
+	if err != nil || !v.OK {
+		t.Fatalf("verification = %+v, %v", v, err)
+	}
+	if want := []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second}; !reflect.DeepEqual(clock.slept, want) {
+		t.Errorf("waits = %v, want %v", clock.slept, want)
+	}
+}
+
+func TestVerifyFailsWhenTheVersionNeverResolves(t *testing.T) {
+	tests := map[string]struct {
+		stdout  string
+		timeout time.Duration
+		waits   []time.Duration
+		reason  string
+	}{
+		"default timeout": {
+			stdout: `{"Error": "unknown revision libs/a/v0.2.0"}`,
+			waits: []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 32 * time.Second,
+				64 * time.Second, 128 * time.Second, 46 * time.Second},
+			reason: "within 5m0s: unknown revision libs/a/v0.2.0",
+		},
+		"output without an error": {
+			stdout:  "",
+			timeout: 5 * time.Second,
+			waits:   []time.Duration{2 * time.Second, 3 * time.Second},
+			reason:  "within 5s: exit status 1",
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			r := verifyRepo(goSumB)
+			run := &fakeGo{respond: func(GoCmd) ([]byte, error) { return []byte(tt.stdout), errors.New("exit status 1") }}
+			clock := newClock()
+			_, err := Verify(r.deps(t, run, clock), r.targets(t), VerifyOptions{Timeout: tt.timeout})
+			wantCode(t, err, CodeUnresolved, "example.com/a@v0.2.0 (libs/a/v0.2.0)", tt.reason)
+			if !reflect.DeepEqual(clock.slept, tt.waits) {
+				t.Errorf("waits = %v, want %v", clock.slept, tt.waits)
+			}
+			if len(run.calls) != len(tt.waits)+1 {
+				t.Errorf("downloads = %d, want one more than the waits", len(run.calls))
+			}
+		})
+	}
+}
+
+func TestVerifyRefusesADownloadWithoutHashes(t *testing.T) {
+	for name, stdout := range map[string]string{
+		"not json":    "go: downloading",
+		"no sum":      `{"GoModSum": "h1:mod-a="}`,
+		"no mod hash": `{"Sum": "h1:zip-a="}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := verifyRepo(goSumB)
+			run := &fakeGo{respond: func(GoCmd) ([]byte, error) { return []byte(stdout), nil }}
+			_, err := Verify(r.deps(t, run, newClock()), r.targets(t), VerifyOptions{})
+			wantCode(t, err, CodeVerify, "example.com/a@v0.2.0", stdout)
+		})
+	}
+}
+
+func TestVerifyWithoutTargetsRunsNothing(t *testing.T) {
+	run := &fakeGo{}
+	d := VerifyDeps{Go: run.run, TempDir: func() (string, error) { return "", errors.New("not called") }}
+	v, err := Verify(d, nil, VerifyOptions{Build: true})
+	if err != nil || !v.OK || v.Verified == nil || len(v.Verified) != 0 || len(run.calls) != 0 {
+		t.Errorf("verification = %+v, %v, runs %+v; want an empty success and no run", v, err, run.calls)
+	}
+}
+
+func TestVerifyFailsWithoutATemporaryModule(t *testing.T) {
+	for name, tempDir := range map[string]func() (string, error){
+		"no directory": func() (string, error) { return "", errors.New("disk full") },
+		"no go.mod":    func() (string, error) { return filepath.Join(t.TempDir(), "missing"), nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := verifyRepo(goSumB)
+			run := &fakeGo{respond: bothServed}
+			d := r.deps(t, run, newClock())
+			d.TempDir = tempDir
+			_, err := Verify(d, r.targets(t), VerifyOptions{})
+			wantCode(t, err, CodeVerify, "temporary module")
+			if len(run.calls) != 0 {
+				t.Errorf("go runs = %+v, want none", run.calls)
+			}
+		})
+	}
+}
+
+func TestVerifyFailsOnAnUnreadableGoSum(t *testing.T) {
+	r := verifyRepo(goSumB)
+	targets := r.targets(t)
+	r.git.FailNext("ShowFile", errors.New("object missing"))
+	_, err := Verify(r.deps(t, &fakeGo{respond: bothServed}, newClock()), targets, VerifyOptions{})
+	wantCode(t, err, CodeGit, "libs/b/go.sum", r.merged, "object missing")
+}
+
+func TestVerifyBuildsTheReleasedDependentsWithAnEmptyModuleCache(t *testing.T) {
+	r := verifyRepo(goSumB)
+	var caches []string
+	run := &fakeGo{respond: func(c GoCmd) ([]byte, error) {
+		if c.Args[0] == "build" {
+			cache := strings.TrimPrefix(c.Env[len(c.Env)-1], "GOMODCACHE=")
+			entries, err := os.ReadDir(cache)
+			if err != nil || len(entries) != 0 || !filepath.IsAbs(cache) {
+				t.Errorf("GOMODCACHE %s holds %v, %v; want an empty temporary directory", cache, entries, err)
+			}
+			caches = append(caches, cache)
+		}
+		return bothServed(c)
+	}}
+	dir := t.TempDir()
+	v, err := Verify(r.deps(t, run, newClock()), r.targets(t), VerifyOptions{Build: true, Dir: dir})
+	if err != nil || !v.OK {
+		t.Fatalf("verification = %+v, %v", v, err)
+	}
+	builds := run.calls[2:]
+	if len(builds) != 1 {
+		t.Fatalf("builds = %+v, want libs/b alone, the one release requiring another", builds)
+	}
+	b := builds[0]
+	if b.Dir != filepath.Join(dir, "libs", "b") || !reflect.DeepEqual(b.Args, []string{"build", "./..."}) {
+		t.Errorf("build = %+v", b)
+	}
+	for _, kv := range []string{"GOWORK=off", "GOPROXY=direct", "GONOSUMDB=example.com/a,example.com/b", "GOFLAGS=-mod=readonly -modcacherw"} {
+		if !hasEnv(b, kv) {
+			t.Errorf("build env = %q, want %s", b.Env, kv)
+		}
+	}
+	if caches[0] == filepath.Join(run.calls[0].Dir, "cache") {
+		t.Error("the build shares the module cache of the downloads")
+	}
+	if _, err := os.Stat(caches[0]); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the module cache %s is left behind: %v", caches[0], err)
+	}
+}
+
+func TestVerifyBuildFails(t *testing.T) {
+	r := verifyRepo(goSumB)
+	run := &fakeGo{respond: func(c GoCmd) ([]byte, error) {
+		if c.Args[0] == "build" {
+			return nil, errors.New("missing go.sum entry")
+		}
+		return bothServed(c)
+	}}
+	_, err := Verify(r.deps(t, run, newClock()), r.targets(t), VerifyOptions{Build: true})
+	wantCode(t, err, CodeBuild, "libs/b", "missing go.sum entry")
+
+	d := r.deps(t, &fakeGo{respond: bothServed}, newClock())
+	made := 0
+	d.TempDir = func() (string, error) {
+		if made++; made > 1 {
+			return "", errors.New("disk full")
+		}
+		return t.TempDir(), nil
+	}
+	_, err = Verify(d, r.targets(t), VerifyOptions{Build: true})
+	wantCode(t, err, CodeVerify, "module cache", "disk full")
+}
+
+func TestVerificationErrOfNothingIsNil(t *testing.T) {
+	var v *Verification
+	if err := v.Err(); err != nil {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestVerificationHumanReportsAFailingWriter(t *testing.T) {
+	if err := (&Verification{}).human(failWriter{}); err == nil {
+		t.Error("want the writer's failure")
+	}
+}
+
+func TestTargetsOfTagsReadTheWorkspaceAtTheirCommit(t *testing.T) {
+	r := newRepo()
+	r.git.AddTag("libs/a/v0.2.0", r.merged)
+	r.git.AddTag("libs/b/v0.2.0", r.merged)
+	got, err := targetsOf(r.git, []string{"libs/a/v0.1.0", "libs/a/v0.2.0", "libs/b/v0.2.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Release{
+		{Path: "libs/a", Module: "example.com/a", Version: "v0.1.0", Tag: "libs/a/v0.1.0"},
+		{Path: "libs/a", Module: "example.com/a", Version: "v0.2.0", Tag: "libs/a/v0.2.0"},
+		{Path: "libs/b", Module: "example.com/b", Version: "v0.2.0", Tag: "libs/b/v0.2.0"},
+	}
+	for i, tg := range got {
+		if tg.Release != want[i] {
+			t.Errorf("target %d = %+v, want %+v", i, tg.Release, want[i])
+		}
+	}
+	if got[0].Commit != r.start || got[1].Commit != r.merged || got[1].Workspace != got[2].Workspace {
+		t.Errorf("targets = %+v, want each at its tag's commit and one workspace per commit", got)
+	}
+	if req := got[2].Workspace.Module("libs/b").Requires[0].Version; req != "v0.2.0" {
+		t.Errorf("libs/b requires %s, want the workspace of the release commit", req)
+	}
+}
+
+func TestTargetsOfRefuses(t *testing.T) {
+	r := newRepo()
+	r.git.AddTag("libs/c/v0.1.0", r.start)
+	r.git.AddTag("libs/a/v0.2", r.start)
+	_, err := targetsOf(r.git, []string{"libs/a/v9.9.9"})
+	wantCode(t, err, CodeGit, "libs/a/v9.9.9")
+	_, err = targetsOf(r.git, []string{"libs/c/v0.1.0"})
+	wantCode(t, err, CodeUsage, "libs/c/v0.1.0 names a version of no workspace module")
+	_, err = targetsOf(r.git, []string{"libs/a/v0.2"})
+	wantCode(t, err, CodeUsage, "libs/a/v0.2")
+
+	g := gittest.NewFake()
+	g.AddTag("v1.0.0", g.AddCommit("chore: empty", ""))
+	_, err = targetsOf(g, []string{"v1.0.0"})
+	wantCode(t, err, CodeConfig)
+}
+
+func TestRunGoRunsTheGoBinaryWithTheEnvironment(t *testing.T) {
+	out, err := RunGo(GoCmd{Dir: t.TempDir(), Args: []string{"env", "GOWORK", "GOPROXY"}, Env: []string{"GOWORK=off", "GOPROXY=direct"}})
+	if err != nil || string(out) != "off\ndirect\n" {
+		t.Errorf("RunGo = %q, %v", out, err)
+	}
+	_, err = RunGo(GoCmd{Dir: t.TempDir(), Args: []string{"no-such-command"}})
+	if err == nil || !strings.Contains(err.Error(), "go no-such-command: exit status") || !strings.Contains(err.Error(), "unknown command") {
+		t.Errorf("err = %v, want the exit status and the standard error", err)
+	}
+}
+
+func TestRunGoWithoutAGoBinary(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	if _, err := RunGo(GoCmd{Args: []string{"version"}}); err == nil {
+		t.Error("want a failure without go on PATH")
+	}
+}
+
+func TestTempDirIsANewEmptyDirectory(t *testing.T) {
+	dir, err := TempDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Errorf("%s holds %v, %v", dir, entries, err)
+	}
+}

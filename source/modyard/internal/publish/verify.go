@@ -1,0 +1,435 @@
+package publish
+
+import (
+	"bytes"
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"golang.org/x/mod/semver"
+
+	"github.com/vipengele/modyard/internal/git"
+	"github.com/vipengele/modyard/internal/output"
+	"github.com/vipengele/modyard/internal/workspace"
+)
+
+// The codes of the errors [Verify] and the verification flags return.
+const (
+	// CodeUsage is a command line publish cannot act on: --verify with
+	// --verify-only, --tags without --verify-only, --verify-only without
+	// --tags, --build without verifying, a --timeout that is not a positive
+	// duration, or a tag that names no workspace module.
+	CodeUsage = "usage"
+	// CodeVerify is a verification that cannot run: no temporary directory,
+	// or a go command that succeeds without reporting both hashes.
+	CodeVerify = "verify"
+	// CodeUnresolved is a released version that does not resolve from its
+	// origin before the timeout.
+	CodeUnresolved = "unresolved"
+	// CodeMismatch is a released version whose hashes differ from a go.sum
+	// line its release commit holds.
+	CodeMismatch = "mismatch"
+	// CodeBuild is a released dependent that does not build against the
+	// released versions with a clean module cache.
+	CodeBuild = "build"
+)
+
+const (
+	// DefaultTimeout is how long [Verify] waits for the released versions to
+	// resolve when [VerifyOptions.Timeout] is zero.
+	DefaultTimeout = 5 * time.Minute
+	// InitialBackoff is the wait after the first failed resolution. Each
+	// further wait doubles, bounded by the time left before the timeout.
+	InitialBackoff = 2 * time.Second
+)
+
+// verifyModule is the module path of the temporary module versions are
+// downloaded in. The .invalid domain never resolves, so it names nothing a
+// download could reach.
+const verifyModule = "modyard.invalid/verify"
+
+// GoCmd is one run of the go command.
+type GoCmd struct {
+	// Dir is the working directory of the run.
+	Dir string
+	// Args are the arguments after "go".
+	Args []string
+	// Env holds "KEY=value" entries that override modyard's own environment.
+	Env []string
+}
+
+// GoRunner runs the go command and returns its standard output. A run that
+// exits non-zero returns its standard output beside an error that carries
+// its standard error.
+type GoRunner func(c GoCmd) ([]byte, error)
+
+// RunGo is the [GoRunner] of the go binary found on PATH.
+func RunGo(c GoCmd) ([]byte, error) {
+	bin, err := exec.LookPath("go")
+	if err != nil {
+		return nil, err
+	}
+	var stdout, stderr bytes.Buffer
+	cmd := new(exec.Cmd)
+	cmd.Path = bin
+	cmd.Args = append([]string{"go"}, c.Args...)
+	cmd.Dir = c.Dir
+	cmd.Env = append(os.Environ(), c.Env...)
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return stdout.Bytes(), fmt.Errorf("go %s: %w: %s", strings.Join(c.Args, " "), err, strings.TrimSpace(stderr.String()))
+	}
+	return stdout.Bytes(), nil
+}
+
+// TempDir creates a new empty directory under the system's temporary
+// directory.
+func TempDir() (string, error) {
+	return os.MkdirTemp("", "modyard-verify-")
+}
+
+// VerifyDeps are the process boundaries [Verify] reaches through.
+type VerifyDeps struct {
+	// Git is the repository's git. The go.sum files are read from it at each
+	// target's release commit.
+	Git git.Git
+	// Go runs the go command.
+	Go GoRunner
+	// Now is the current time and Sleep waits; together they pace the
+	// retries.
+	Now   func() time.Time
+	Sleep func(time.Duration)
+	// TempDir creates a new empty directory, which Verify removes when done.
+	TempDir func() (string, error)
+}
+
+// VerifyOptions configure [Verify].
+type VerifyOptions struct {
+	// Timeout bounds how long the run waits for the targets to resolve,
+	// [DefaultTimeout] when zero.
+	Timeout time.Duration
+	// Build builds every released dependent with a clean module cache once
+	// every target matches.
+	Build bool
+	// Dir is the repository root in the working tree, where the released
+	// dependents are built.
+	Dir string
+}
+
+// Target is a released version to verify.
+type Target struct {
+	Release
+	// Commit is the release commit the version's tag points to.
+	Commit string
+	// Workspace is the workspace at Commit.
+	Workspace *workspace.Workspace
+}
+
+// Verification is what [Verify] found, and the data of
+// "modyard publish --verify-only" in its JSON envelope.
+type Verification struct {
+	// Verified are the targets in the order they were given. It is empty,
+	// never null, when there were none.
+	Verified []Verified `json:"verified"`
+	// OK is true when every target matches.
+	OK bool `json:"ok"`
+}
+
+// Verified is one released version as its origin serves it.
+type Verified struct {
+	Tag string `json:"tag"`
+	// Sum is the hash of the module zip, the hash of a "<module> <version>"
+	// go.sum line.
+	Sum string `json:"sum"`
+	// GoModSum is the hash of the go.mod, the hash of a
+	// "<module> <version>/go.mod" go.sum line.
+	GoModSum string `json:"gomod_sum"`
+	// Matches is true when every go.sum line of the version in a workspace
+	// dependent at the release commit holds these hashes.
+	Matches bool `json:"matches"`
+	// problems describe each differing go.sum line.
+	problems []string
+}
+
+// download is the part of the JSON object `go mod download -json` prints that
+// Verify reads.
+type download struct {
+	Error    string
+	Sum      string
+	GoModSum string
+}
+
+// Verify proves that every target is what a consumer of it gets. Each is
+// downloaded with `go mod download -json` from its origin alone
+// (GOPROXY=direct), skipping the checksum database for it, in a temporary
+// module outside any workspace and with an empty module cache, so nothing
+// local stands in for the network. A version that does not resolve is
+// retried after [InitialBackoff], doubling each time, until the timeout,
+// counted from the start of the run, passes; it then fails with
+// [CodeUnresolved].
+//
+// The hashes the download reports are compared with the go.sum lines of the
+// version in every workspace module that depends on the target, read at the
+// target's release commit. A dependent whose go.sum has no line for the
+// version is not compared. A differing hash marks the target as not matching,
+// which [Verification.Err] reports.
+//
+// With o.Build, once every target matches, every target that requires
+// another target is built with `go build ./...` in its directory of the
+// working tree, outside any workspace, from its origin alone and with a new
+// empty module cache of its own; a failing build fails with [CodeBuild].
+func Verify(d VerifyDeps, targets []Target, o VerifyOptions) (Verification, error) {
+	out := Verification{Verified: []Verified{}, OK: true}
+	if len(targets) == 0 {
+		return out, nil
+	}
+	root, err := d.TempDir()
+	if err != nil {
+		return Verification{}, &output.Error{Code: CodeVerify, Message: fmt.Sprintf("create a temporary module: %v", err)}
+	}
+	defer func() { _ = os.RemoveAll(root) }()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module "+verifyModule+"\n"), 0o600); err != nil {
+		return Verification{}, &output.Error{Code: CodeVerify, Message: fmt.Sprintf("create a temporary module: %v", err)}
+	}
+
+	timeout := cmp.Or(o.Timeout, DefaultTimeout)
+	deadline := d.Now().Add(timeout)
+	for _, t := range targets {
+		got, err := resolve(d, root, t, deadline, timeout)
+		if err != nil {
+			return Verification{}, err
+		}
+		problems, err := compare(d.Git, t, got)
+		if err != nil {
+			return Verification{}, err
+		}
+		out.Verified = append(out.Verified, Verified{
+			Tag: t.Tag, Sum: got.Sum, GoModSum: got.GoModSum, Matches: len(problems) == 0, problems: problems,
+		})
+		out.OK = out.OK && len(problems) == 0
+	}
+	if !o.Build || !out.OK {
+		return out, nil
+	}
+	if err := build(d, targets, o.Dir); err != nil {
+		return Verification{}, err
+	}
+	return out, nil
+}
+
+// resolve downloads t in the temporary module at root until it resolves or
+// deadline passes.
+func resolve(d VerifyDeps, root string, t Target, deadline time.Time, timeout time.Duration) (download, error) {
+	c := GoCmd{
+		Dir:  root,
+		Args: []string{"mod", "download", "-json", t.Module + "@" + t.Version},
+		Env: []string{
+			"GOWORK=off",
+			"GOFLAGS=-mod=mod -modcacherw",
+			"GOPROXY=direct",
+			"GONOSUMDB=" + t.Module,
+			"GOMODCACHE=" + filepath.Join(root, "cache"),
+		},
+	}
+	wait := InitialBackoff
+	for {
+		stdout, err := d.Go(c)
+		if err == nil {
+			var got download
+			if err := json.Unmarshal(stdout, &got); err != nil || got.Sum == "" || got.GoModSum == "" {
+				return download{}, &output.Error{Code: CodeVerify, Message: fmt.Sprintf(
+					"go mod download reported no hashes for %s@%s: %s", t.Module, t.Version, strings.TrimSpace(string(stdout)))}
+			}
+			return got, nil
+		}
+		left := deadline.Sub(d.Now())
+		if left <= 0 {
+			return download{}, &output.Error{Code: CodeUnresolved, Message: fmt.Sprintf(
+				"%s@%s (%s) did not resolve from its origin within %s: %s", t.Module, t.Version, t.Tag, timeout, reason(stdout, err))}
+		}
+		d.Sleep(min(wait, left))
+		wait *= 2
+	}
+}
+
+// reason is why a download failed: the error `go mod download -json` reports
+// in its output, or the failure of the run when it reports none.
+func reason(stdout []byte, err error) string {
+	var got download
+	if json.Unmarshal(stdout, &got) == nil && got.Error != "" {
+		return got.Error
+	}
+	return err.Error()
+}
+
+// compare describes every go.sum line of t's version in a workspace dependent
+// of t at its release commit whose hash differs from got.
+func compare(g git.Git, t Target, got download) ([]string, error) {
+	var problems []string
+	for _, dep := range t.Workspace.Dependents(t.Workspace.Module(t.Path)) {
+		name := path.Join(dep.Dir, "go.sum")
+		data, err := g.ShowFile(t.Commit, name)
+		if err != nil {
+			return nil, &output.Error{Code: CodeGit, Message: fmt.Sprintf("read %s at %s: %v", name, t.Commit, err)}
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			f := strings.Fields(line)
+			if len(f) != 3 || f[0] != t.Module {
+				continue
+			}
+			want := ""
+			switch f[1] {
+			case t.Version:
+				want = got.Sum
+			case t.Version + "/go.mod":
+				want = got.GoModSum
+			default:
+				continue
+			}
+			if f[2] != want {
+				problems = append(problems, fmt.Sprintf("%s %s: %s has %s, the origin serves %s", t.Module, f[1], name, f[2], want))
+			}
+		}
+	}
+	return problems, nil
+}
+
+// build builds every target that requires another target, each with a new
+// empty module cache.
+func build(d VerifyDeps, targets []Target, dir string) error {
+	released := map[string]bool{}
+	var modules []string
+	for _, t := range targets {
+		released[t.Module] = true
+		modules = append(modules, t.Module)
+	}
+	slices.Sort(modules)
+	modules = slices.Compact(modules)
+	isReleased := func(m *workspace.Module) bool { return released[m.Path] }
+	for _, t := range targets {
+		if !slices.ContainsFunc(t.Workspace.Dependencies(t.Workspace.Module(t.Path)), isReleased) {
+			continue
+		}
+		if err := buildOne(d, filepath.Join(dir, filepath.FromSlash(t.Path)), t.Path, modules); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// buildOne builds the module in moduleDir, the directory of the module at
+// rel, from origins alone with a new empty module cache, skipping the
+// checksum database for modules.
+func buildOne(d VerifyDeps, moduleDir, rel string, modules []string) error {
+	cache, err := d.TempDir()
+	if err != nil {
+		return &output.Error{Code: CodeVerify, Message: fmt.Sprintf("create a module cache: %v", err)}
+	}
+	defer func() { _ = os.RemoveAll(cache) }()
+	_, err = d.Go(GoCmd{
+		Dir:  moduleDir,
+		Args: []string{"build", "./..."},
+		Env: []string{
+			"GOWORK=off",
+			"GOFLAGS=-mod=readonly -modcacherw",
+			"GOPROXY=direct",
+			"GONOSUMDB=" + strings.Join(modules, ","),
+			"GOMODCACHE=" + cache,
+		},
+	})
+	if err != nil {
+		return &output.Error{Code: CodeBuild, Message: fmt.Sprintf("%s does not build against the released versions: %v", rel, err)}
+	}
+	return nil
+}
+
+// Err is a [CodeMismatch] error naming every differing go.sum line, or nil
+// when every target matches or v is nil.
+func (v *Verification) Err() error {
+	if v == nil {
+		return nil
+	}
+	var problems []string
+	for _, r := range v.Verified {
+		problems = append(problems, r.problems...)
+	}
+	if len(problems) == 0 {
+		return nil
+	}
+	return &output.Error{Code: CodeMismatch, Message: "released versions differ from the go.sum lines of their release commit: " +
+		strings.Join(problems, "; ")}
+}
+
+// lines writes one line per target: "verified" with its hashes, or
+// "mismatch" with every differing go.sum line.
+func (v *Verification) lines(b *strings.Builder) {
+	for _, r := range v.Verified {
+		if r.Matches {
+			fmt.Fprintf(b, "verified %s: %s %s\n", r.Tag, r.Sum, r.GoModSum)
+		} else {
+			fmt.Fprintf(b, "mismatch %s: %s\n", r.Tag, strings.Join(r.problems, "; "))
+		}
+	}
+}
+
+// human prints one line per target.
+func (v *Verification) human(w io.Writer) error {
+	var b strings.Builder
+	v.lines(&b)
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+// targetsOf returns the target of every tag, at the commit the tag points
+// to.
+func targetsOf(g git.Git, tags []string) ([]Target, error) {
+	loaded := map[string]*workspace.Workspace{}
+	var out []Target
+	for _, tag := range tags {
+		commit, err := g.ResolveRev(tag)
+		if err != nil {
+			return nil, gitError(err)
+		}
+		ws, ok := loaded[commit]
+		if !ok {
+			if _, ws, err = loadAt(g, commit); err != nil {
+				return nil, err
+			}
+			loaded[commit] = ws
+		}
+		m, version := moduleOfTag(ws, tag)
+		if m == nil {
+			return nil, &output.Error{Code: CodeUsage, Message: fmt.Sprintf("%s names a version of no workspace module at %s", tag, commit)}
+		}
+		out = append(out, Target{
+			Release:   Release{Path: m.Dir, Module: m.Path, Version: version, Tag: tag},
+			Commit:    commit,
+			Workspace: ws,
+		})
+	}
+	return out, nil
+}
+
+// moduleOfTag returns the module of ws whose tag prefix leaves a canonical
+// semantic version of tag, and that version, or nil when there is none. At
+// most one prefix can: a tag prefix is empty or ends in "/", so of two
+// prefixes of the same tag, what the shorter leaves holds the "/" that ends
+// the longer, which a version never does.
+func moduleOfTag(ws *workspace.Workspace, tag string) (*workspace.Module, string) {
+	for _, m := range ws.Modules {
+		v, ok := strings.CutPrefix(tag, m.Config.TagPrefix)
+		if ok && semver.IsValid(v) && semver.Canonical(v) == v {
+			return m, v
+		}
+	}
+	return nil, ""
+}
