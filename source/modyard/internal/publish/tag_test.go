@@ -327,3 +327,24 @@ func TestPublishReportsAFailingDryRunWriter(t *testing.T) {
 type failWriter struct{}
 
 func (failWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
+
+func TestReleaseNotesReturnNoBodyWithAnError(t *testing.T) {
+	rel := Release{Path: "libs/a", Version: "v0.2.0"}
+	tests := map[string]func(r repo){
+		"unreadable changelog": func(r repo) { r.git.FailNext("ShowFile", errors.New("no such path")) },
+		"missing section": func(r repo) {
+			r.git.SetFile(r.merged, "libs/a/CHANGELOG.md", []byte("# Changelog\n\n## v0.1.0\n"))
+		},
+	}
+	for name, setup := range tests {
+		t.Run(name, func(t *testing.T) {
+			r := withChangelogs()
+			setup(r)
+			body, err := releaseNotes(r.git, r.merged, rel)
+			wantCode(t, err, CodeNotes, "libs/a/CHANGELOG.md")
+			if body != "" {
+				t.Errorf("body = %q, want empty", body)
+			}
+		})
+	}
+}

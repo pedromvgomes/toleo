@@ -237,3 +237,36 @@ func TestWorkspaceAtTheReleaseCommitMustLoad(t *testing.T) {
 		})
 	}
 }
+
+// A plan file is valid in any order, so Determine orders its releases itself.
+func TestReleasesAreOrderedByLevelThenPathWhateverOrderThePlanListsThem(t *testing.T) {
+	g := gittest.NewFake()
+	cfg := "version: 1\nmodules:\n  - path: libs/a\n    tag_prefix: libs/a/\n  - path: libs/b\n    tag_prefix: libs/b/\n  - path: libs/c\n    tag_prefix: libs/c/\n"
+	merged := g.AddCommit("chore: release", "", ".modyard.yaml", planfile.FileName, "libs/a/go.mod", "libs/b/go.mod", "libs/c/go.mod")
+	g.SetFile(merged, ".modyard.yaml", []byte(cfg))
+	g.SetFile(merged, "libs/a/go.mod", []byte(goModA))
+	g.SetFile(merged, "libs/b/go.mod", []byte(goModB))
+	g.SetFile(merged, "libs/c/go.mod", []byte("module example.com/c\n\ngo 1.22\n"))
+	for _, tag := range []string{"libs/a/v0.2.0", "libs/b/v0.2.0", "libs/c/v0.2.0"} {
+		g.AddTag(tag, merged)
+	}
+	// b is level 1 and listed first; c and a share level 0 and are listed
+	// out of path order.
+	yaml := `version: 1
+releases:
+  - {path: libs/b, module: example.com/b, version: v0.2.0, level: 1, tree: tree-b, reason: cascade}
+  - {path: libs/c, module: example.com/c, version: v0.2.0, level: 0, tree: tree-c, reason: changed}
+  - {path: libs/a, module: example.com/a, version: v0.2.0, level: 0, tree: tree-a, reason: changed}
+`
+	res, err := Determine(Deps{FS: fstest.MapFS{planfile.FileName: {Data: []byte(yaml)}}, Git: g}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range res.Releases {
+		got = append(got, r.Path)
+	}
+	if want := []string{"libs/a", "libs/c", "libs/b"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("release order = %v, want %v", got, want)
+	}
+}
