@@ -315,7 +315,7 @@ func reportOf(ps []Published) []ReportRelease {
 func floatsOf(fs []Floated) []ReportFloat {
 	out := []ReportFloat{}
 	for _, f := range fs {
-		out = append(out, ReportFloat{Tag: f.Tag, Commit: f.Commit})
+		out = append(out, ReportFloat(f))
 	}
 	return out
 }
