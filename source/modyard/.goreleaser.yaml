@@ -1,0 +1,36 @@
+# GoReleaser v2.6 or later: modyard's release binaries, built by
+# .github/workflows/modyard-release.yml in this directory with
+# `goreleaser release --clean --skip=publish --config .goreleaser.yaml`.
+#
+# version, project_name, builds, archives and checksum hold what go.vipengele.org/update/goreleaser
+# renders from modyard's update.Config: the archive, checksum and binary names are the ones
+# `modyard update` and the action at the repository root select, verify and extract. The build
+# also sets -trimpath, as the action's source build does.
+#
+# goreleaser signs nothing and uploads nothing. The workflow signs checksums.txt with minisign and
+# then uploads the archives, checksums.txt and checksums.txt.minisig together to the GitHub Release
+# modyard's publish created, so the release never holds a checksums file without its signature.
+# The changelog and release blocks keep any run that does publish from rewriting that release:
+# it appends to the release's assets and leaves its notes alone.
+version: 2
+project_name: "modyard"
+builds:
+  - binary: "modyard"
+    main: "./cmd/modyard"
+    env: ["CGO_ENABLED=0"]
+    flags: ["-trimpath"]
+    ldflags: ["-s -w", "-X go.vipengele.org/cli/core/buildinfo.version={{ .Tag }}", "-X go.vipengele.org/cli/core/buildinfo.commit={{ .FullCommit }}", "-X go.vipengele.org/cli/core/buildinfo.date={{ .Date }}"]
+    goos: ["linux", "darwin"]
+    goarch: ["amd64", "arm64"]
+    ignore: []
+archives:
+  - name_template: "modyard_{{ .Os }}_{{ .Arch }}"
+    formats: ["tar.gz"]
+checksum:
+  name_template: "checksums.txt"
+  algorithm: sha256
+changelog:
+  disable: true
+release:
+  mode: append
+  replace_existing_artifacts: true

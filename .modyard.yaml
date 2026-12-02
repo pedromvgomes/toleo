@@ -1,0 +1,13 @@
+# modyard releases itself: .github/workflows/modyard-release.yml runs modyard's own release
+# workflow, building modyard from source at the merge commit.
+version: 1
+exclude:
+  - docs/spikes
+modules:
+  # The module path is the repository, not this directory, so its tags are bare vX.Y.Z and the
+  # floating v1 follows the latest v1.x.y. The go command cannot fetch a module whose path is not
+  # the directory that holds it, so publish does not try.
+  - path: source/modyard
+    tag_prefix: ""
+    float_major: true
+    fetchable: false
