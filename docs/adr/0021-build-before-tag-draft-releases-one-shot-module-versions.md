@@ -1,6 +1,6 @@
 # 0021. Build before tag, draft releases, one-shot module versions
 
-Status: accepted.
+Status: accepted, superseded in part by [0022](0022-a-polyglot-release-pipeline-for-any-forge-and-ci.md): the tool is no longer Go-only.
 
 Date: 2026-12-03
 
