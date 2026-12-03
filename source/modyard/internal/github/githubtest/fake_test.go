@@ -45,8 +45,8 @@ func TestPullRequests(t *testing.T) {
 
 func TestReleases(t *testing.T) {
 	f := NewFake()
-	if _, err := f.GetReleaseByTag("v1"); !errors.Is(err, github.ErrNotFound) {
-		t.Fatalf("GetReleaseByTag unknown = %v", err)
+	if _, err := f.FindRelease("v1"); !errors.Is(err, github.ErrNotFound) {
+		t.Fatalf("FindRelease unknown = %v", err)
 	}
 	r, err := f.CreateRelease("v1", "c1", "one", "notes", false)
 	if err != nil || r.TagName != "v1" || r.ID == 0 {
@@ -59,23 +59,20 @@ func TestReleases(t *testing.T) {
 	if r2.ID == r.ID {
 		t.Fatal("release IDs collide")
 	}
-	got, err := f.GetReleaseByTag("v1")
+	got, err := f.FindRelease("v1")
 	if err != nil || !reflect.DeepEqual(got, r) {
-		t.Fatalf("GetReleaseByTag = %+v, %v", got, err)
+		t.Fatalf("FindRelease = %+v, %v", got, err)
 	}
 	if _, err := f.CreateRelease("v1", "c1", "dup", "", false); err == nil {
 		t.Fatal("CreateRelease for an existing tag succeeded")
 	}
 }
 
-func TestDraftIsFoundButHiddenFromTheTagLookup(t *testing.T) {
+func TestDraftIsFoundAndPublished(t *testing.T) {
 	f := NewFake()
 	d, err := f.CreateRelease("v1", "c1", "one", "notes", true)
 	if err != nil || !d.Draft || !strings.HasSuffix(d.UploadURL, "/releases/1/assets{?name,label}") {
 		t.Fatalf("CreateRelease draft = %+v, %v", d, err)
-	}
-	if _, err := f.GetReleaseByTag("v1"); !errors.Is(err, github.ErrNotFound) {
-		t.Fatalf("GetReleaseByTag of a draft = %v, want ErrNotFound", err)
 	}
 	got, err := f.FindRelease("v1")
 	if err != nil || !reflect.DeepEqual(got, d) {
@@ -91,8 +88,8 @@ func TestDraftIsFoundButHiddenFromTheTagLookup(t *testing.T) {
 	if err != nil || pub.Draft || pub.TagName != "v1" {
 		t.Fatalf("PublishRelease = %+v, %v", pub, err)
 	}
-	if got, err := f.GetReleaseByTag("v1"); err != nil || got.Draft {
-		t.Fatalf("GetReleaseByTag after publishing = %+v, %v", got, err)
+	if got, err := f.FindRelease("v1"); err != nil || got.Draft {
+		t.Fatalf("FindRelease after publishing = %+v, %v", got, err)
 	}
 	if _, err := f.PublishRelease(99); !errors.Is(err, github.ErrNotFound) {
 		t.Fatalf("PublishRelease unknown = %v", err)
@@ -189,12 +186,11 @@ func TestReleasesListsInCreationOrder(t *testing.T) {
 
 func TestFailInjection(t *testing.T) {
 	calls := map[string]func(f *Fake) error{
-		"FindOpenPR":      func(f *Fake) error { _, err := f.FindOpenPR("h", "b"); return err },
-		"CreatePR":        func(f *Fake) error { _, err := f.CreatePR("h", "b", "t", ""); return err },
-		"UpdatePR":        func(f *Fake) error { _, err := f.UpdatePR(1, "t", ""); return err },
-		"GetReleaseByTag": func(f *Fake) error { _, err := f.GetReleaseByTag("v1"); return err },
-		"CreateRelease":   func(f *Fake) error { _, err := f.CreateRelease("v1", "c1", "n", "", false); return err },
-		"FindRelease":     func(f *Fake) error { _, err := f.FindRelease("v1"); return err },
+		"FindOpenPR":    func(f *Fake) error { _, err := f.FindOpenPR("h", "b"); return err },
+		"CreatePR":      func(f *Fake) error { _, err := f.CreatePR("h", "b", "t", ""); return err },
+		"UpdatePR":      func(f *Fake) error { _, err := f.UpdatePR(1, "t", ""); return err },
+		"CreateRelease": func(f *Fake) error { _, err := f.CreateRelease("v1", "c1", "n", "", false); return err },
+		"FindRelease":   func(f *Fake) error { _, err := f.FindRelease("v1"); return err },
 		"UploadAsset": func(f *Fake) error {
 			return f.UploadAsset(github.Release{ID: 1}, "a.zip", strings.NewReader("x"), "application/zip")
 		},
@@ -227,17 +223,17 @@ func TestCallRecording(t *testing.T) {
 	if _, err := f.CreatePR("h", "b", "t", "x"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.GetReleaseByTag("v1"); err == nil {
-		t.Fatal("GetReleaseByTag of a missing tag succeeded")
+	if _, err := f.FindRelease("v1"); err == nil {
+		t.Fatal("FindRelease of a missing tag succeeded")
 	}
 	want := []Call{
 		{"CreatePR", []any{"h", "b", "t", "x"}},
-		{"GetReleaseByTag", []any{"v1"}},
+		{"FindRelease", []any{"v1"}},
 	}
 	if got := f.Calls(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Calls = %+v", got)
 	}
-	if got := f.CallsTo("GetReleaseByTag"); len(got) != 1 {
+	if got := f.CallsTo("FindRelease"); len(got) != 1 {
 		t.Fatalf("CallsTo = %+v", got)
 	}
 }

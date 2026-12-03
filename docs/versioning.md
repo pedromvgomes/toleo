@@ -121,13 +121,14 @@ a path ending in `/vN` takes only `vN` tags, and a path with no suffix takes `v0
 
 A module with `float_major: true` in `.modyard.yaml` keeps a floating major tag, `<prefix>vN`
 (`vN` for an empty prefix), pointing at its latest release of that major, such as `libs/foo/v1`.
-`modyard publish` moves it to the release commit with a force-push of that one tag, after the
-version tags are pushed.
+`modyard publish` moves it to the release commit with a force-push of that one tag when the release
+is published: after the version tags are pushed in a bare run, and after the draft Release is
+published under `--finalize`. `--assets` publishes nothing, so it moves no floating tag.
 
 - It floats only from `v1.0.0` on and never for a pre-release: a `v0` release does not move a
   floating tag.
-- Only releases published by the run float. A run that finds every tag already created moves
-  nothing.
+- Only releases published by the run float: those whose tags a bare run creates, and those whose
+  Releases `--finalize` publishes. A run that finds every one of them done moves nothing.
 - A failure moving the floating tag leaves the version tags pushed, and the next run does not retry
   it; the error says which tags to move by hand.
 - The moved tags are the `floated` field of `modyard publish --json`.

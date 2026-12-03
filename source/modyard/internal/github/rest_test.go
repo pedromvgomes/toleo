@@ -167,7 +167,7 @@ func TestNextPageRefusalReturnsNoTarget(t *testing.T) {
 
 func TestSuccessStatusUpperBound(t *testing.T) {
 	c, _ := serve(t, reply(299, relJSON))
-	rel, err := c.GetReleaseByTag("v1")
+	rel, err := c.PublishRelease(9)
 	if err != nil || rel == nil || rel.ID != 9 {
 		t.Errorf("got %+v %v", rel, err)
 	}
@@ -227,28 +227,6 @@ func wantRelease(t *testing.T, rel *Release) {
 	}
 }
 
-func TestGetReleaseByTag(t *testing.T) {
-	c, reqs := serve(t, reply(200, relJSON))
-	rel, err := c.GetReleaseByTag("mod/v1.0.0+x")
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantRelease(t, rel)
-	s := (*reqs)[0]
-	if s.method != "GET" || s.path != "/repos/own/rep/releases/tags/mod%2Fv1.0.0+x" {
-		t.Errorf("request = %s %s", s.method, s.path)
-	}
-	checkHeaders(t, s, false)
-}
-
-func TestGetReleaseByTagNotFound(t *testing.T) {
-	c, _ := serve(t, reply(404, `{"message":"Not Found"}`))
-	rel, err := c.GetReleaseByTag("v1")
-	if rel != nil || !errors.Is(err, ErrNotFound) {
-		t.Errorf("got %+v, %v", rel, err)
-	}
-}
-
 func TestCreateRelease(t *testing.T) {
 	c, reqs := serve(t, reply(201, relJSON))
 	rel, err := c.CreateRelease("v1", "abc123", "N", "B", false)
@@ -290,14 +268,14 @@ func TestStatusMapping(t *testing.T) {
 				w.WriteHeader(tt.status)
 				_, _ = io.WriteString(w, `{"message":"Bad credentials"}`)
 			})
-			_, err := c.GetReleaseByTag("v1")
+			_, err := c.PublishRelease(9)
 			if err == nil {
 				t.Fatal("want error")
 			}
 			if tt.is != nil && !errors.Is(err, tt.is) {
 				t.Errorf("err = %v, want %v", err, tt.is)
 			}
-			for _, want := range []string{"GET", "/repos/own/rep/releases/tags/v1", tt.text} {
+			for _, want := range []string{"PATCH", "/repos/own/rep/releases/9", tt.text} {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("err %q lacks %q", err, want)
 				}
@@ -345,7 +323,7 @@ func TestRateLimit(t *testing.T) {
 				w.WriteHeader(tt.status)
 				_, _ = io.WriteString(w, `{"message":"slow down"}`)
 			})
-			_, err := c.GetReleaseByTag("v1")
+			_, err := c.PublishRelease(9)
 			var rl *RateLimitError
 			if !errors.As(err, &rl) {
 				t.Fatalf("err = %v", err)
@@ -367,14 +345,14 @@ func TestRateLimitErrorWithReset(t *testing.T) {
 
 func TestMalformedJSON(t *testing.T) {
 	c, _ := serve(t, reply(200, "{not json"))
-	if _, err := c.GetReleaseByTag("v1"); err == nil || !strings.Contains(err.Error(), "decode") {
+	if _, err := c.PublishRelease(9); err == nil || !strings.Contains(err.Error(), "decode") {
 		t.Errorf("err = %v", err)
 	}
 }
 
 func TestMalformedErrorBody(t *testing.T) {
 	c, _ := serve(t, reply(502, "<html>"))
-	if _, err := c.GetReleaseByTag("v1"); err == nil || !strings.Contains(err.Error(), "status 502") {
+	if _, err := c.PublishRelease(9); err == nil || !strings.Contains(err.Error(), "status 502") {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -387,7 +365,7 @@ func (failingTransport) RoundTrip(*http.Request) (*http.Response, error) {
 
 func TestTransportFailure(t *testing.T) {
 	c := NewREST(Repo{Owner: "o", Name: "r"}, testToken, &http.Client{Transport: failingTransport{}}, "http://example.invalid")
-	_, err := c.GetReleaseByTag("v1")
+	_, err := c.PublishRelease(9)
 	if err == nil || !strings.Contains(err.Error(), "connection refused") || strings.Contains(err.Error(), testToken) {
 		t.Errorf("err = %v", err)
 	}
@@ -406,7 +384,7 @@ func (brokenBodyTransport) RoundTrip(*http.Request) (*http.Response, error) {
 
 func TestBodyReadFailure(t *testing.T) {
 	c := NewREST(Repo{Owner: "o", Name: "r"}, testToken, &http.Client{Transport: brokenBodyTransport{}}, "http://example.invalid")
-	_, err := c.GetReleaseByTag("v1")
+	_, err := c.PublishRelease(9)
 	if err == nil || !strings.Contains(err.Error(), "read") {
 		t.Errorf("err = %v", err)
 	}
@@ -414,7 +392,7 @@ func TestBodyReadFailure(t *testing.T) {
 
 func TestInvalidBaseURL(t *testing.T) {
 	c := NewREST(Repo{Owner: "o", Name: "r"}, testToken, nil, "http://[::1")
-	_, err := c.GetReleaseByTag("v1")
+	_, err := c.PublishRelease(9)
 	if err == nil || !strings.Contains(err.Error(), "build") || strings.Contains(err.Error(), testToken) {
 		t.Errorf("err = %v", err)
 	}

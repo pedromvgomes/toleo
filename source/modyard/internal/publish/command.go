@@ -1,11 +1,16 @@
 package publish
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
+	"testing/fstest"
 	"time"
 
 	"go.vipengele.org/cli/spec"
@@ -27,13 +32,19 @@ var (
 	VerifyFlag = spec.BoolFlag("verify", "verify that every version this run released resolves and matches the go.sum lines of its release")
 	// VerifyOnlyFlag verifies the versions of --tags and publishes nothing.
 	VerifyOnlyFlag = spec.BoolFlag("verify-only", "publish nothing and verify the versions of --tags")
-	// TagsFlag names the tags --verify-only verifies.
-	TagsFlag = spec.StringFlag("tags", "the tags --verify-only verifies, separated by commas")
+	// TagsFlag names the tags --verify-only verifies or --finalize publishes.
+	TagsFlag = spec.StringFlag("tags", "the tags --verify-only verifies or --finalize publishes, separated by commas")
 	// TimeoutFlag bounds how long verifying waits for the versions to resolve,
 	// how long each download may run, and how long each --build build may run.
 	TimeoutFlag = spec.StringFlag("timeout", "how long verifying waits for the versions to resolve; no single download or --build build runs longer", spec.Default(DefaultTimeout.String()))
 	// BuildFlag builds the released dependents when verifying.
 	BuildFlag = spec.BoolFlag("build", "when verifying, also build every released dependent with a clean module cache; needs HEAD checked out at the release commit of every tag")
+	// PlanFlag reports what publishing has left to do and changes nothing.
+	PlanFlag = spec.BoolFlag("plan", "change nothing and list the planned tags that are pending, and those tagged whose release is a draft or missing")
+	// AssetsFlag names the directory of the files to attach to draft releases.
+	AssetsFlag = spec.StringFlag("assets", "tag the pending versions and attach the files of <dir>/<tag>/ to each pending or unfinished tag's draft release, publishing none")
+	// FinalizeFlag publishes the draft or missing releases of tagged versions.
+	FinalizeFlag = spec.BoolFlag("finalize", "publish the release of every tag whose release is a draft or missing, or of --tags, then move the floating tags")
 )
 
 // Report is the data of "modyard publish" in its JSON envelope.
@@ -42,8 +53,15 @@ type Report struct {
 	// never null, when none was.
 	Released []ReportRelease `json:"released"`
 	// Swept are the tags that existed without a GitHub Release and got one
-	// this run, in level order. It is empty, never null, when none did.
+	// this run, in level order: a draft under --assets, else a published one.
+	// It is empty, never null, when none did.
 	Swept []ReportRelease `json:"swept"`
+	// Published are the tags whose draft GitHub Release this run published, in
+	// level order. It is empty, never null, when none was.
+	Published []ReportRelease `json:"published"`
+	// Drafts are the draft Releases --assets created or reused, with the files
+	// it attached, in level order. It is empty, never null, without --assets.
+	Drafts []ReportDraft `json:"drafts"`
 	// Floated are the floating major tags this run moved to the release
 	// commit, or in a dry run would move. It is empty, never null, when none
 	// did.
@@ -55,6 +73,40 @@ type Report struct {
 	// dryRun is true when nothing was changed. The changes a dry run would
 	// make are printed as it reaches them, so the human output adds nothing.
 	dryRun bool
+	// assets is true under --assets, whose releases are drafts.
+	assets bool
+}
+
+// ReportDraft is one draft GitHub Release and the files attached to it.
+type ReportDraft struct {
+	Tag string `json:"tag"`
+	// ReleaseURL is empty in a dry run that would create the draft.
+	ReleaseURL string `json:"release_url"`
+	// Assets are the names of the files attached, empty and never null when
+	// the tag has none.
+	Assets []string `json:"assets"`
+}
+
+// PlanReport is the data of "modyard publish --plan" in its JSON envelope.
+type PlanReport struct {
+	// Pending are the planned versions whose tag does not exist, in level
+	// order. It is empty, never null, when there are none.
+	Pending []PlanEntry `json:"pending"`
+	// Unfinished are the planned versions whose tag exists and whose GitHub
+	// Release is a draft or missing, in level order. It is empty, never null,
+	// when there are none.
+	Unfinished []PlanEntry `json:"unfinished"`
+}
+
+// PlanEntry is one planned version and the release commit its tag points to,
+// or is to point to.
+type PlanEntry struct {
+	Tag     string `json:"tag"`
+	Module  string `json:"module"`
+	Path    string `json:"path"`
+	Version string `json:"version"`
+	Level   int    `json:"level"`
+	Commit  string `json:"commit"`
 }
 
 // ReportRelease is one tag and the GitHub Release created for it.
@@ -119,13 +171,14 @@ func Command(d CommandDeps) *spec.Command {
 		Description: "Tag every version the release plan at HEAD calls for on the commit that merged\n" +
 			"the plan, which --branch must reach, in dependency order, and push the tags to\n" +
 			"origin in one atomic push. Then create the GitHub Release of every planned tag\n" +
-			"that has none, with the version's section of the module's CHANGELOG.md as its\n" +
-			"notes, as the user GH_TOKEN, GITHUB_TOKEN or `gh auth token` authenticates.\n" +
+			"that has none, and publish every draft one, with the version's section of the\n" +
+			"module's CHANGELOG.md as its notes, as the user GH_TOKEN, GITHUB_TOKEN or\n" +
+			"`gh auth token` authenticates.\n" +
 			"A module whose tree moved since it was planned, or whose go.mod breaks a\n" +
 			"guardrail, refuses the whole release and nothing is tagged. A tag that cannot\n" +
 			"be created or pushed deletes the tags the run created, so nothing reaches\n" +
-			"origin. A failure after the push leaves tags without Releases, which the next\n" +
-			"run creates.\n" +
+			"origin. A failure after the push leaves tags without published Releases, which\n" +
+			"the next run finishes.\n" +
 			"A module that sets float_major then has its floating major tag, <prefix>vN, or\n" +
 			"vN for an empty prefix, moved to the release commit and force-pushed alone, when\n" +
 			"the version it releases is v1.0.0 or later and not a pre-release. A failure moving\n" +
@@ -138,16 +191,33 @@ func Command(d CommandDeps) *spec.Command {
 			"tree, so it refuses a tag whose commit is not HEAD, and stops each build still\n" +
 			"running after --timeout. A verification that fails still prints what the run\n" +
 			"released before the failure. A dry run releases nothing, so it verifies\n" +
-			"nothing. --verify-only publishes nothing and verifies the versions --tags names.",
-		Flags: []spec.Flag{BranchFlag, VerifyFlag, VerifyOnlyFlag, TagsFlag, TimeoutFlag, BuildFlag, output.DryRunFlag, output.JSONFlag},
+			"nothing. --verify-only publishes nothing and verifies the versions --tags names.\n" +
+			"A release can also be published in phases, so its artifacts are built before the\n" +
+			"tag exists and attached before the Release is public. --plan changes nothing and\n" +
+			"lists the pending versions, whose tag does not exist, and the unfinished ones,\n" +
+			"whose tag exists and whose Release is a draft or missing, each with its release\n" +
+			"commit. --assets <dir> tags and pushes the pending versions, then gives every\n" +
+			"pending and unfinished tag a draft Release and attaches the files of\n" +
+			"<dir>/<tag>/, replacing an asset of the same name; it publishes nothing. A\n" +
+			"directory for any other tag is refused. --finalize publishes the release of every\n" +
+			"unfinished tag, or of the tags --tags names, then moves their floating tags and,\n" +
+			"with --verify, verifies them. Running it again does nothing.",
+		Flags: []spec.Flag{BranchFlag, PlanFlag, AssetsFlag, FinalizeFlag, VerifyFlag, VerifyOnlyFlag, TagsFlag, TimeoutFlag, BuildFlag, output.DryRunFlag, output.JSONFlag},
 		Run: func(ctx context.Context, inv *spec.Invocation) error {
 			p := output.PrinterFor(inv)
-			vo, err := verifyOptionsOf(inv)
+			o, err := optionsOf(inv)
 			if err != nil {
 				return p.PrintError(Name, err)
 			}
-			if vo.only {
-				v, err := verifyOnly(ctx, d, inv, vo)
+			switch {
+			case o.plan:
+				rep, err := planOf(d, inv)
+				if err != nil {
+					return p.PrintError(Name, err)
+				}
+				return p.Print(Name, rep, rep.human)
+			case o.only:
+				v, err := verifyOnly(ctx, d, inv, o)
 				if err != nil {
 					return p.PrintError(Name, err)
 				}
@@ -156,7 +226,7 @@ func Command(d CommandDeps) *spec.Command {
 				}
 				return v.Err()
 			}
-			rep, err := run(ctx, d, inv, vo)
+			rep, err := run(ctx, d, inv, o)
 			if err != nil {
 				return p.PrintError(Name, err)
 			}
@@ -168,32 +238,51 @@ func Command(d CommandDeps) *spec.Command {
 	}
 }
 
-// verifyOptions are the verification flags of one run.
-type verifyOptions struct {
+// options are the flags of one run that choose what it does.
+type options struct {
 	// verify and only are --verify and --verify-only.
 	verify, only bool
-	tags         []string
-	opts         VerifyOptions
+	// plan and finalize are --plan and --finalize.
+	plan, finalize bool
+	// assets is the directory --assets names, "" without it.
+	assets string
+	tags   []string
+	opts   VerifyOptions
 }
 
-// verifyOptionsOf reads the verification flags of inv. --verify with
-// --verify-only, --tags without --verify-only, --verify-only without --tags,
-// --build without verifying and a --timeout that is not a positive duration
-// are usage errors.
-func verifyOptionsOf(inv *spec.Invocation) (verifyOptions, error) {
-	o := verifyOptions{verify: VerifyFlag.Get(inv), only: VerifyOnlyFlag.Get(inv)}
+// optionsOf reads the flags of inv. More than one of --plan, --assets,
+// --finalize and --verify-only, --verify with --verify-only, --plan or
+// --assets, --tags without --verify-only or --finalize, --verify-only without
+// --tags, --build without verifying and a --timeout that is not a positive
+// duration are usage errors.
+func optionsOf(inv *spec.Invocation) (options, error) {
+	o := options{
+		verify: VerifyFlag.Get(inv), only: VerifyOnlyFlag.Get(inv),
+		plan: PlanFlag.Get(inv), finalize: FinalizeFlag.Get(inv), assets: AssetsFlag.Get(inv),
+	}
 	for _, t := range strings.Split(TagsFlag.Get(inv), ",") {
 		if t = strings.TrimSpace(t); t != "" {
 			o.tags = append(o.tags, t)
 		}
 	}
+	var modes []string
+	for _, m := range []struct {
+		name string
+		set  bool
+	}{{"--plan", o.plan}, {"--assets", o.assets != ""}, {"--finalize", o.finalize}, {"--verify-only", o.only}} {
+		if m.set {
+			modes = append(modes, m.name)
+		}
+	}
 	timeout, err := time.ParseDuration(TimeoutFlag.Get(inv))
 	var problem string
 	switch {
-	case o.verify && o.only:
-		problem = "--verify and --verify-only exclude each other"
-	case len(o.tags) > 0 && !o.only:
-		problem = "--tags needs --verify-only"
+	case len(modes) > 1:
+		problem = strings.Join(modes, " and ") + " exclude each other"
+	case o.verify && len(modes) == 1 && !o.finalize:
+		problem = "--verify and " + modes[0] + " exclude each other"
+	case len(o.tags) > 0 && !o.only && !o.finalize:
+		problem = "--tags needs --verify-only or --finalize"
 	case o.only && len(o.tags) == 0:
 		problem = "--verify-only needs --tags"
 	case BuildFlag.Get(inv) && !o.verify && !o.only:
@@ -202,7 +291,7 @@ func verifyOptionsOf(inv *spec.Invocation) (verifyOptions, error) {
 		problem = fmt.Sprintf("--timeout %q is not a positive duration such as 5m", TimeoutFlag.Get(inv))
 	}
 	if problem != "" {
-		return verifyOptions{}, &output.Error{Code: CodeUsage, Message: problem}
+		return options{}, &output.Error{Code: CodeUsage, Message: problem}
 	}
 	o.opts = VerifyOptions{Timeout: timeout, Build: BuildFlag.Get(inv), Dir: workDir(inv)}
 	return o, nil
@@ -214,15 +303,15 @@ func verifyDeps(d CommandDeps, g git.Git) VerifyDeps {
 	return VerifyDeps{Git: g, Go: d.Go, Now: d.Now, Sleep: d.Sleep, TempDir: d.TempDir}
 }
 
-// verifyOnly verifies the tags of vo in the repository in the working
+// verifyOnly verifies the tags of o in the repository in the working
 // directory of inv. Verifying changes nothing, so a dry run verifies too.
-func verifyOnly(ctx context.Context, d CommandDeps, inv *spec.Invocation, vo verifyOptions) (*Verification, error) {
+func verifyOnly(ctx context.Context, d CommandDeps, inv *spec.Invocation, o options) (*Verification, error) {
 	g := git.NewWithRunner(workDir(inv), d.Run)
-	targets, err := targetsOf(g, vo.tags)
+	targets, err := targetsOf(g, o.tags)
 	if err != nil {
 		return nil, err
 	}
-	v, err := Verify(ctx, verifyDeps(d, g), targets, vo.opts)
+	v, err := Verify(ctx, verifyDeps(d, g), targets, o.opts)
 	if err != nil {
 		return nil, err
 	}
@@ -238,51 +327,152 @@ func workDir(inv *spec.Invocation) string {
 	return inv.Env.WorkDir
 }
 
-// run publishes the release plan of the repository in the working directory
-// of inv and, under --verify and outside a dry run, verifies what it
-// released. A verification that fails once tags are pushed leaves the
-// report of what was released, with the failure in its Verification, so the
-// release is printed before the failure is returned.
-func run(ctx context.Context, d CommandDeps, inv *spec.Invocation, vo verifyOptions) (Report, error) {
-	dir := workDir(inv)
-	getenv := func(key string) string {
+// session is what every publishing run of one invocation shares: its git,
+// its release plan and its GitHub client, built at most once.
+type session struct {
+	dir    string
+	getenv func(string) string
+	git    git.Git
+	res    Result
+	client func() (github.Client, error)
+}
+
+// open determines the release plan of the repository in the working directory
+// of inv.
+func open(d CommandDeps, inv *spec.Invocation) (session, error) {
+	s := session{dir: workDir(inv)}
+	s.getenv = func(key string) string {
 		v, _ := inv.Env.LookupEnv(key)
 		return v
 	}
-	g := git.NewWithRunner(dir, d.Run)
-	res, err := Determine(Deps{FS: os.DirFS(dir), Git: g}, Options{Branch: BranchFlag.Get(inv)})
+	s.git = git.NewWithRunner(s.dir, d.Run)
+	s.client = sync.OnceValues(func() (github.Client, error) { return d.GitHub(s.dir, d.Run, s.getenv) })
+	res, err := Determine(Deps{FS: os.DirFS(s.dir), Git: s.git}, Options{Branch: BranchFlag.Get(inv)})
+	if err != nil {
+		return session{}, err
+	}
+	s.res = res
+	return s, nil
+}
+
+// planOf reports what publishing the release plan in the working directory of
+// inv has left to do. It changes nothing and does not need HEAD to be the
+// release commit.
+func planOf(d CommandDeps, inv *spec.Invocation) (PlanReport, error) {
+	s, err := open(d, inv)
+	if err != nil {
+		return PlanReport{}, err
+	}
+	st, err := Plan(s.client, s.res)
+	if err != nil {
+		return PlanReport{}, err
+	}
+	entries := func(rels []Release) []PlanEntry {
+		out := []PlanEntry{}
+		for _, r := range rels {
+			out = append(out, PlanEntry{Tag: r.Tag, Module: r.Module, Path: r.Path, Version: r.Version, Level: r.Level, Commit: s.res.Commit})
+		}
+		return out
+	}
+	return PlanReport{Pending: entries(st.Pending), Unfinished: entries(st.Unfinished)}, nil
+}
+
+// assetDir is the directory --assets names, relative to the working directory
+// of inv. A directory that does not exist is a usage error when st has a tag
+// to attach files to, and an empty directory otherwise.
+func assetDir(inv *spec.Invocation, name string, st Stages) (AssetDir, error) {
+	if !filepath.IsAbs(name) {
+		name = filepath.Join(workDir(inv), name)
+	}
+	info, err := os.Stat(name)
+	switch {
+	case err == nil && info.IsDir():
+		return AssetDir{FS: os.DirFS(name), Name: name}, nil
+	case len(st.Pending)+len(st.Unfinished) > 0:
+		return AssetDir{}, &output.Error{Code: CodeUsage, Message: fmt.Sprintf("--assets %s is not a directory", name)}
+	}
+	return AssetDir{FS: fstest.MapFS{}, Name: name}, nil
+}
+
+// run publishes the release plan of the repository in the working directory
+// of inv, in the phase o names, and, under --verify and outside a dry run,
+// verifies what it published. A verification that fails once tags are pushed
+// leaves the report of what was released, with the failure in its
+// Verification, so the release is printed before the failure is returned.
+func run(ctx context.Context, d CommandDeps, inv *spec.Invocation, o options) (Report, error) {
+	s, err := open(d, inv)
 	if err != nil {
 		return Report{}, err
 	}
 	fx := output.EffectsFor(inv)
 	_, dry := fx.(*output.DryRun)
-	if vo.verify && vo.opts.Build && !dry {
-		pending := res.Pending()
-		pre := make([]Target, len(pending))
-		for i, r := range pending {
-			pre[i] = Target{Release: r, Commit: res.Commit}
+	pd := PublishDeps{Git: s.git, GitHub: s.client, Effects: fx}
+	po := PublishOptions{RunURL: runURL(s.getenv)}
+	needHead := func(rels []Release) error {
+		if !o.verify || !o.opts.Build || dry {
+			return nil
 		}
-		if err := RequireHead(g, pre); err != nil {
+		pre := make([]Target, len(rels))
+		for i, r := range rels {
+			pre[i] = Target{Release: r, Commit: s.res.Commit}
+		}
+		return RequireHead(s.git, pre)
+	}
+
+	var out Outcome
+	var verified []Published
+	switch {
+	case o.assets != "":
+		st, err := Plan(s.client, s.res)
+		if err != nil {
 			return Report{}, err
 		}
+		dir, err := assetDir(inv, o.assets, st)
+		if err != nil {
+			return Report{}, err
+		}
+		if out, err = Assets(pd, s.res, st, dir, po); err != nil {
+			return Report{}, err
+		}
+	case o.finalize:
+		st, err := Plan(s.client, s.res)
+		if err == nil {
+			st, err = st.only(s.res, o.tags)
+		}
+		if err == nil {
+			err = needHead(st.Unfinished)
+		}
+		if err != nil {
+			return Report{}, err
+		}
+		if out, err = Finalize(pd, s.res, st, po); err != nil {
+			return Report{}, err
+		}
+		verified = slices.Concat(out.Swept, out.Published)
+		slices.SortStableFunc(verified, func(a, b Published) int {
+			return cmp.Or(cmp.Compare(a.Level, b.Level), cmp.Compare(a.Path, b.Path))
+		})
+	default:
+		if err := needHead(s.res.Pending()); err != nil {
+			return Report{}, err
+		}
+		if out, err = Publish(pd, s.res, po); err != nil {
+			return Report{}, err
+		}
+		verified = out.Released
 	}
-	out, err := Publish(PublishDeps{
-		Git:     g,
-		GitHub:  func() (github.Client, error) { return d.GitHub(dir, d.Run, getenv) },
-		Effects: fx,
-	}, res, PublishOptions{RunURL: runURL(getenv)})
-	if err != nil {
-		return Report{}, err
+	rep := Report{
+		Released: reportOf(out.Released), Swept: reportOf(out.Swept), Published: reportOf(out.Published),
+		Drafts: draftsOf(out.Drafts), Floated: floatsOf(out.Floated), dryRun: dry, assets: o.assets != "",
 	}
-	rep := Report{Released: reportOf(out.Released), Swept: reportOf(out.Swept), Floated: floatsOf(out.Floated), dryRun: dry}
-	if !vo.verify || dry {
+	if !o.verify || dry {
 		return rep, nil
 	}
-	targets := make([]Target, len(out.Released))
-	for i, p := range out.Released {
-		targets[i] = Target{Release: p.Release, Commit: res.Commit, Workspace: res.Workspace}
+	targets := make([]Target, len(verified))
+	for i, p := range verified {
+		targets[i] = Target{Release: p.Release, Commit: s.res.Commit, Workspace: s.res.Workspace}
 	}
-	v, err := Verify(ctx, verifyDeps(d, g), targets, vo.opts)
+	v, err := Verify(ctx, verifyDeps(d, s.git), targets, o.opts)
 	if err != nil {
 		v = failedVerification(err)
 	}
@@ -310,6 +500,16 @@ func reportOf(ps []Published) []ReportRelease {
 	return out
 }
 
+// draftsOf returns the report rows of ds, empty and never null when there are
+// none.
+func draftsOf(ds []Draft) []ReportDraft {
+	out := []ReportDraft{}
+	for _, d := range ds {
+		out = append(out, ReportDraft(d))
+	}
+	return out
+}
+
 // floatsOf returns the report rows of fs, empty and never null when there are
 // none.
 func floatsOf(fs []Floated) []ReportFloat {
@@ -320,16 +520,28 @@ func floatsOf(fs []Floated) []ReportFloat {
 	return out
 }
 
-// human prints every tag created and every Release created for an existing
-// tag and every floating tag moved, or "nothing to release" when there was
-// none, then one line for every version verified. A dry run has already
+// human prints every tag created, every Release created or published and
+// every floating tag moved, or under --assets every tag created and every
+// draft with its files, or "nothing to release" when the run did none of
+// that, then one line for every version verified. A dry run has already
 // printed what it would do, so it adds nothing more.
 func (r Report) human(w io.Writer) error {
 	var b strings.Builder
 	switch {
-	case len(r.Released) == 0 && len(r.Swept) == 0:
+	case len(r.Released)+len(r.Swept)+len(r.Published)+len(r.Drafts) == 0:
 		b.WriteString("nothing to release\n")
 	case r.dryRun:
+	case r.assets:
+		for _, rel := range r.Released {
+			fmt.Fprintf(&b, "tagged %s %s as %s\n", rel.Path, rel.Version, rel.Tag)
+		}
+		for _, d := range r.Drafts {
+			fmt.Fprintf(&b, "draft release of %s: %s", d.Tag, d.ReleaseURL)
+			if len(d.Assets) > 0 {
+				fmt.Fprintf(&b, " with %s", strings.Join(d.Assets, ", "))
+			}
+			b.WriteString("\n")
+		}
 	default:
 		for _, rel := range r.Released {
 			fmt.Fprintf(&b, "released %s %s as %s: %s\n", rel.Path, rel.Version, rel.Tag, rel.ReleaseURL)
@@ -337,12 +549,32 @@ func (r Report) human(w io.Writer) error {
 		for _, rel := range r.Swept {
 			fmt.Fprintf(&b, "created the missing release of %s: %s\n", rel.Tag, rel.ReleaseURL)
 		}
+		for _, rel := range r.Published {
+			fmt.Fprintf(&b, "published the draft release of %s: %s\n", rel.Tag, rel.ReleaseURL)
+		}
 		for _, f := range r.Floated {
 			fmt.Fprintf(&b, "moved the floating tag %s to %s\n", f.Tag, f.Commit)
 		}
 	}
 	if r.Verification != nil {
 		r.Verification.lines(&b)
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+// human prints one line per pending and per unfinished version, or "nothing
+// to release" when there is none.
+func (r PlanReport) human(w io.Writer) error {
+	var b strings.Builder
+	if len(r.Pending)+len(r.Unfinished) == 0 {
+		b.WriteString("nothing to release\n")
+	}
+	for _, e := range r.Pending {
+		fmt.Fprintf(&b, "pending %s: %s %s at %s\n", e.Tag, e.Path, e.Version, e.Commit)
+	}
+	for _, e := range r.Unfinished {
+		fmt.Fprintf(&b, "unfinished %s: %s %s at %s\n", e.Tag, e.Path, e.Version, e.Commit)
 	}
 	_, err := io.WriteString(w, b.String())
 	return err

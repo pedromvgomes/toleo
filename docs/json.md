@@ -255,17 +255,22 @@ Each result: `path` (the module's directory), `level`, `exit_code` (the command'
 ## `publish`
 
 Error codes: `plan`, `config`, `workspace`, `git`, `branch`, `drift`, `guard`, `tag-conflict`,
-`notes`, `github`, and for verification `usage`, `verify`, `unresolved`, `mismatch`, `build`.
+`notes`, `github`, `usage`, `assets` (an `--assets` directory that cannot be attached), and for
+verification `verify`, `unresolved`, `mismatch`, `build`.
 
 | Field | Type | Meaning |
 |---|---|---|
 | `released` | list of release | The tags this run created, in level order. |
-| `swept` | list of release | The tags that existed without a GitHub Release and got one this run, in level order. |
+| `swept` | list of release | The tags that existed without a GitHub Release and got one this run, in level order: a draft under `--assets`, else a published one. |
+| `published` | list of release | The tags whose draft GitHub Release this run published, in level order. |
+| `drafts` | list of draft | The draft Releases `--assets` created or reused and the files it attached, in level order. Empty without `--assets`. |
 | `floated` | list of float | The floating major tags this run moved to the release commit, or in a dry run would move. |
 | `verification` | object | What `--verify` found. Absent without `--verify` and in a dry run. |
 
 Each release has `path`, `module`, `version`, `tag`, `level` and `release_url` (empty in a dry
-run). Each float has `tag` and `commit`.
+run). Each draft has `tag`, `release_url` (empty in a dry run that would create it) and `assets`
+(the names of the files attached). Each float has `tag` and `commit`. Every list is present, and
+empty rather than null when it holds nothing.
 
 `verification` has:
 
@@ -280,3 +285,15 @@ Each verified version has `tag`, `sum` (the hash of the module zip), `gomod_sum`
 the release commit holds these hashes).
 
 With `--verify-only`, `data` is the `verification` object itself.
+
+With `--plan`, `data` is what publishing has left to do:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `pending` | list of entry | The planned versions whose tag does not exist, in level order. |
+| `unfinished` | list of entry | The planned versions whose tag exists and whose GitHub Release is a draft or missing, in level order. |
+
+Each entry has `tag`, `module`, `path`, `version`, `level` and `commit`, the release commit: the
+commit that merged the plan, which the tag points to or is to point to. Both lists are present and
+empty, not null, when there is nothing to do. A token that cannot see draft Releases reads a draft
+as missing, which is unfinished all the same.

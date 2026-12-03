@@ -148,15 +148,6 @@ func (r *REST) UpdatePR(number int, title, body string) (*PR, error) {
 	return w.pr(), nil
 }
 
-// GetReleaseByTag returns the release for tag, or ErrNotFound.
-func (r *REST) GetReleaseByTag(tag string) (*Release, error) {
-	var w wireRelease
-	if _, err := r.send(http.MethodGet, r.repoPath("/releases/tags/"+url.PathEscape(tag)), nil, &w); err != nil {
-		return nil, err
-	}
-	return w.release(), nil
-}
-
 // CreateRelease creates a release for tag, sending target as target_commitish so a tag
 // GitHub has to create lands on target. GitHub ignores target for a tag that exists.
 func (r *REST) CreateRelease(tag, target, name, body string, draft bool) (*Release, error) {

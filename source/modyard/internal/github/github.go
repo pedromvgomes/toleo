@@ -62,9 +62,6 @@ type Client interface {
 	// UpdatePR replaces the title and body of the pull request with the given number.
 	// It returns ErrNotFound when no such pull request exists.
 	UpdatePR(number int, title, body string) (*PR, error)
-	// GetReleaseByTag returns the published release for tag, or ErrNotFound when the tag
-	// has none. A draft release is never returned.
-	GetReleaseByTag(tag string) (*Release, error)
 	// CreateRelease creates a release for tag. target is the commit the tag must point
 	// to: GitHub creates a tag that does not exist at target, never at the head of the
 	// default branch. A draft release is created unpublished.

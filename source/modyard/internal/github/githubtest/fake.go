@@ -180,22 +180,6 @@ func (f *Fake) releaseByID(id int64) (string, bool) {
 	return "", false
 }
 
-// GetReleaseByTag returns the published release for tag, or github.ErrNotFound. A draft
-// reads as github.ErrNotFound, as it does from GitHub's tag endpoint.
-func (f *Fake) GetReleaseByTag(tag string) (*github.Release, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.begin("GetReleaseByTag", tag); err != nil {
-		return nil, err
-	}
-	r, ok := f.releases[tag]
-	if !ok || r.Draft {
-		return nil, github.ErrNotFound
-	}
-	r = cloneRelease(r)
-	return &r, nil
-}
-
 // FindRelease returns the release for tag, draft or published, or github.ErrNotFound.
 func (f *Fake) FindRelease(tag string) (*github.Release, error) {
 	f.mu.Lock()

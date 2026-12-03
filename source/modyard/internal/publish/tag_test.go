@@ -146,7 +146,7 @@ func TestPublishDryRunChangesNothing(t *testing.T) {
 		t.Errorf("tags %+v, pushes %+v: want none in a dry run", r.git.CreatedTags, r.git.PushedTags)
 	}
 	for _, c := range gh.Calls() {
-		if c.Method != "GetReleaseByTag" {
+		if c.Method != "FindRelease" {
 			t.Errorf("GitHub call %+v in a dry run, want reads only", c)
 		}
 	}
@@ -171,7 +171,7 @@ func TestPublishChangesNothingWhenALookupFails(t *testing.T) {
 		parts []string
 	}{
 		"release lookup": {
-			setup: func(_ repo, gh *githubtest.Fake) { gh.Fail("GetReleaseByTag", errors.New("rate limited")) },
+			setup: func(_ repo, gh *githubtest.Fake) { gh.Fail("FindRelease", errors.New("rate limited")) },
 			code:  CodeGitHub,
 			parts: []string{"libs/a/v0.2.0", "rate limited"},
 		},

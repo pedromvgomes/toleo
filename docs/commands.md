@@ -199,13 +199,14 @@ modyard exec --planned --dry-run -- go mod tidy
 
 The step after a release pull request merges. It tags every version the release plan at HEAD calls
 for on the commit that merged the plan, which `--branch` must reach, in dependency order, and pushes
-the tags to `origin` in one atomic push. Then it creates the GitHub Release of every planned tag
-that has none, with the version's section of the module's `CHANGELOG.md` as its notes.
+the tags to `origin` in one atomic push. Then it makes the GitHub Release of every planned tag
+published: it creates the Release of a tag that has none, with the version's section of the
+module's `CHANGELOG.md` as its notes, and publishes a draft one, so a draft is never duplicated.
 
 A module whose tree moved since it was planned, or whose `go.mod` breaks a guardrail, refuses the
 whole release and nothing is tagged. A tag that cannot be created or pushed deletes the tags the run
-created, so nothing reaches `origin`. A failure after the push leaves tags without Releases, which
-the next run creates.
+created, so nothing reaches `origin`. A failure after the push leaves tags without published
+Releases, which the next run finishes.
 
 A module that sets `float_major` then has its floating major tag moved to the release commit
 ([versioning](versioning.md#floating-major-tags)).
@@ -217,22 +218,65 @@ clean module cache; it builds the working tree, so it refuses a tag whose commit
 `--verify-only` publishes nothing and verifies the versions `--tags` names. A dry run releases
 nothing, so it verifies nothing.
 
+### Publishing in phases
+
+A repository that builds artifacts for its releases publishes in phases, so the artifacts are built
+before the tag exists and attached before the Release is public:
+
+1. `--plan` changes nothing. It lists the **pending** versions, whose tag does not exist, and the
+   **unfinished** ones, whose tag exists and whose Release is a draft or missing, each with its
+   release commit: the commit that merged the plan, which is not necessarily HEAD. A build checks
+   out that commit.
+2. `--assets <dir>` tags and pushes the pending versions, as a bare run does, then gives every
+   pending and unfinished tag a draft Release, with the changelog section as its notes, reusing a
+   draft that exists, and attaches the files of its directory. It publishes no Release and moves no
+   floating tag.
+3. `--finalize` publishes the Release of every unfinished tag, or only of the tags `--tags` names,
+   creating it published when a tag has none, then moves the floating tags of the releases it
+   published and, with `--verify`, verifies them. Running it again does nothing.
+
+The directory `--assets` reads holds one directory per tag, at the tag's name, holding that tag's
+files and nothing else:
+
+```text
+dist/
+  libs/foo/v1.2.3/
+    foo_linux_amd64.tar.gz
+    checksums.txt
+  v0.4.0/
+    checksums.txt
+```
+
+A file whose name the draft already has an asset under replaces that asset, so a re-run attaches
+the rebuilt files. A tag without a directory has nothing to attach. A directory for any other tag,
+such as one whose Release is published already, a subdirectory or anything but a regular file in a
+tag's directory, or a file outside one, refuses the run with the code `assets` before anything is
+tagged. A missing directory is a usage error while anything is pending or unfinished. A Release
+that is published already is never changed. `--plan`, `--assets`, `--finalize` and `--verify-only`
+exclude each other, and `--verify` goes with a bare run or `--finalize`.
+
 ```sh
 modyard publish
 modyard publish --dry-run --json
 modyard publish --verify --build --timeout 10m
 modyard publish --verify-only --tags libs/foo/v1.2.3,libs/bar/v0.4.0
+modyard publish --plan --json
+modyard publish --assets dist
+modyard publish --finalize --verify
 ```
 
 | Flag | Meaning |
 |---|---|
 | `--branch` | The branch the release commit must be on. Default `main`. |
+| `--plan` | Change nothing and list the pending versions and the tagged ones whose Release is a draft or missing. |
+| `--assets` | Tag the pending versions and attach the files of `<dir>/<tag>/` to each pending or unfinished tag's draft Release, publishing none. |
+| `--finalize` | Publish the Release of every tag whose Release is a draft or missing, or of `--tags`, then move the floating tags. |
 | `--verify` | Verify that every version this run released resolves and matches the `go.sum` lines of its release. |
 | `--build` | When verifying, also build every released dependent with a clean module cache. Needs HEAD checked out at the release commit of every tag. |
 | `--verify-only` | Publish nothing and verify the versions of `--tags`. |
-| `--tags` | The tags `--verify-only` verifies, separated by commas. |
+| `--tags` | The tags `--verify-only` verifies or `--finalize` publishes, separated by commas. |
 | `--timeout` | How long verifying waits for the versions to resolve; no single download or `--build` build runs longer. Default `5m0s`. |
-| `--dry-run` | Report the tags, releases and floating tags that would be created. |
+| `--dry-run` | Report the tags, releases, assets and floating tags that would be created. |
 | `--json` | Print the result as a JSON document. |
 
 ## modyard version
