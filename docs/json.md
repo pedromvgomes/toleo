@@ -10,7 +10,7 @@ A successful command prints:
 
 ```json
 {
-  "schema": 5,
+  "schema": 6,
   "command": "graph",
   "data": {}
 }
@@ -18,7 +18,7 @@ A successful command prints:
 
 | Field | Type | Meaning |
 |---|---|---|
-| `schema` | integer | The version of the JSON interface. Currently `5`. |
+| `schema` | integer | The version of the JSON interface. Currently `6`. |
 | `command` | string | The command's name: `init`, `graph`, `status`, `check`, `verify`, `release`, `exec` or `publish`. |
 | `data` | object | The command's result, described per command below. |
 
@@ -26,7 +26,7 @@ A failed command prints an error envelope in place of `data` and exits non-zero:
 
 ```json
 {
-  "schema": 5,
+  "schema": 6,
   "command": "publish",
   "error": {
     "message": "tag libs/foo/v1.2.3 already exists on another commit",
@@ -205,20 +205,6 @@ An action has `file` (relative to the repository root) and `change` (`create` or
 
 Each proxied version has `module`, `version`, `dir` (the module's directory) and `files` (the
 proxy's files for it, relative to the proxy directory).
-
-### `--app`
-
-`mode` is `app` or `app-dry-run`. The data never holds the App's private key.
-
-| Field | Type | Meaning |
-|---|---|---|
-| `mode` | string | `app` or `app-dry-run`. |
-| `repo` | string | The repository, as `owner/name`. |
-| `org` | string | The organization that owns the App. Absent when the signed-in user does. |
-| `app_id`, `app_slug`, `installation_id` | integer, string, integer | Identify the App and its installation. Absent in a dry run. |
-| `secrets` | list of string | The repository secrets that hold the App id and the private key, in that order. |
-| `manifest` | object | The App manifest posted to GitHub. Present in a dry run only. |
-| `steps` | list of string | The steps a run takes. Present in a dry run only. |
 
 ## `release`
 

@@ -38,23 +38,19 @@ a downloaded binary.
 
 ## Quickstart
 
-From nothing to an automated release, in six steps. Run them in a clone of your repository, with
+From nothing to an automated release, in five steps. Run them in a clone of your repository, with
 the `gh` CLI or a `GH_TOKEN` able to administer it.
 
 1. **Install modyard**, as above.
 2. **`modyard init`** writes `.modyard.yaml` listing every Go module, the `go.work` joining them,
    and the `/go.work` and `/go.work.sum` lines of `.gitignore`. Review `.modyard.yaml`, then commit
    it and the `.gitignore` change. Never commit `go.work` or `go.work.sum`.
-3. **`modyard init --app`** creates the GitHub App modyard releases with, opens your browser to
-   install it on the repository, and stores its id and private key as the repository secrets
-   `MODYARD_APP_ID` and `MODYARD_APP_PRIVATE_KEY`. Add `--org <ORG>` when an organization owns the
-   App.
-4. **Add the workflow.** Copy [`docs/examples/modyard.yml`](docs/examples/modyard.yml) to
+3. **Add the workflow.** Copy [`docs/examples/modyard.yml`](docs/examples/modyard.yml) to
    `.github/workflows/modyard.yml`, and commit and merge it. See [docs/ci.md](docs/ci.md) for its
    inputs and for branch protection.
-5. **`modyard release`**, on an up-to-date default branch, asks which modules to release and at
+4. **`modyard release`**, on an up-to-date default branch, asks which modules to release and at
    which versions, then opens the release pull request from the `modyard/release` branch.
-6. **Merge the release pull request.** The push to the default branch tags every module and
+5. **Merge the release pull request.** The push to the default branch tags every module and
    publishes its GitHub Release.
 
 ## How a release flows

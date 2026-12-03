@@ -218,12 +218,8 @@ func TestSelfReleaseCallsTheReleaseWorkflowAtThisCommitFromSource(t *testing.T) 
 	if !reflect.DeepEqual(job.With, want) {
 		t.Errorf("release job with = %v, want %v", job.With, want)
 	}
-	secrets := map[string]string{
-		"app-id":          "${{ secrets.MODYARD_APP_ID }}",
-		"app-private-key": "${{ secrets.MODYARD_APP_PRIVATE_KEY }}",
-	}
-	if !reflect.DeepEqual(job.Secrets, secrets) {
-		t.Errorf("release job secrets = %v", job.Secrets)
+	if len(job.Secrets) != 0 {
+		t.Errorf("release job secrets = %v, want none", job.Secrets)
 	}
 }
 
@@ -393,7 +389,7 @@ func TestSelfReleaseScriptsHoldNoExpressions(t *testing.T) {
 func TestSelfReleaseReadsOnlyItsOwnSecretsAndOnlyThroughEnv(t *testing.T) {
 	s, _, raw := loadSelfWorkflow(t)
 
-	want := []string{"MODYARD_APP_ID", "MODYARD_APP_PRIVATE_KEY", "MODYARD_MINISIGN_KEY", "MODYARD_MINISIGN_PASSWORD"}
+	want := []string{"MODYARD_MINISIGN_KEY", "MODYARD_MINISIGN_PASSWORD"}
 	if got := secretNames(raw); !slices.Equal(got, want) {
 		t.Errorf("modyard-release.yml refers to secrets %v, want %v", got, want)
 	}

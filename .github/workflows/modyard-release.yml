@@ -10,9 +10,6 @@
 #
 # Secrets, all of them repository secrets:
 #
-#   MODYARD_APP_ID, MODYARD_APP_PRIVATE_KEY
-#       The id and private key of modyard's GitHub App, which `modyard init --app` creates. Only
-#       release.yml's publish job, which runs on pushes to main, reads them.
 #   MODYARD_MINISIGN_KEY, MODYARD_MINISIGN_PASSWORD
 #       The minisign secret key, the whole of its key file, and its password. Their public half is
 #       source/modyard/internal/app/minisign.pub, the key every modyard binary trusts.
@@ -35,9 +32,6 @@ jobs:
     with:
       modyard-ref: ${{ github.sha }}
       version: source
-    secrets:
-      app-id: ${{ secrets.MODYARD_APP_ID }}
-      app-private-key: ${{ secrets.MODYARD_APP_PRIVATE_KEY }}
 
   binaries:
     needs: release

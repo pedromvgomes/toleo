@@ -22,9 +22,6 @@ jobs:
     uses: vipengele/modyard/.github/workflows/release.yml@v1
     permissions:
       contents: write
-    secrets:
-      app-id: ${{ secrets.MODYARD_APP_ID }}
-      app-private-key: ${{ secrets.MODYARD_APP_PRIVATE_KEY }}
 ```
 
 Exactly one of its jobs runs for each event:
@@ -42,7 +39,7 @@ A pull request from a fork whose branch is named like the release branch runs `c
 
 | Input | Type | Default | Meaning |
 |---|---|---|---|
-| `modyard-ref` | string | `v1` | The ref of `vipengele/modyard` whose action handles the App's private key and whose release binary is installed. A tag such as `v1` is a mutable ref; a caller who pins `release.yml` by commit SHA sets this to that same SHA. |
+| `modyard-ref` | string | `v1` | The ref of `vipengele/modyard` whose action runs and whose release binary is installed. A tag such as `v1` is a mutable ref; a caller who pins `release.yml` by commit SHA sets this to that same SHA. |
 | `version` | string | empty | The modyard release to install, as the action's `version` input takes it. Empty means the highest `vX.Y.Z` release tag `modyard-ref` points at; a branch or commit no release tag points at fails until this is set. `source` builds from the checkout of `modyard-ref`. |
 | `go-version` | string | empty | The Go version to set up. Empty means the highest `go` directive among the workspace modules. |
 | `build-command` | string | `go build ./...` | Builds one module, run in every module's directory. Split on whitespace and run without a shell: quotes, pipes and variables are not interpreted. |
@@ -54,14 +51,19 @@ A pull request from a fork whose branch is named like the release branch runs `c
 
 | Secret | Required | Meaning |
 |---|---|---|
-| `app-id` | yes | The id of the repository's GitHub App. |
-| `app-private-key` | yes | The private key of the repository's GitHub App. |
+| `token` | no | A token the `publish` job tags, pushes and creates Releases with. Defaults to the workflow's own `GITHUB_TOKEN`. |
 
-`modyard init --app` creates the App with `contents: write` and `pull_requests: write` and stores
-its id and key as the repository secrets `MODYARD_APP_ID` and `MODYARD_APP_PRIVATE_KEY`
-(`--app-id-secret` and `--private-key-secret` rename them). Only the `publish` job reads them. It
-acts as the App so that the tags it pushes trigger the workflows that listen for tags, which a
-push made with the default `GITHUB_TOKEN` would not.
+Tags and Releases pushed with the default `GITHUB_TOKEN` do not start other workflows, so a
+workflow that listens for tags does not run on a tag `publish` created. A repository that needs
+that creates a token itself, with `contents: write` on the repository, stores it as a secret and
+passes it:
+
+```yaml
+    secrets:
+      token: ${{ secrets.RELEASE_TOKEN }}
+```
+
+Only the `publish` job reads it.
 
 ### Outputs
 
@@ -85,9 +87,6 @@ jobs:
     uses: vipengele/modyard/.github/workflows/release.yml@v1
     permissions:
       contents: write
-    secrets:
-      app-id: ${{ secrets.MODYARD_APP_ID }}
-      app-private-key: ${{ secrets.MODYARD_APP_PRIVATE_KEY }}
 
   announce:
     needs: release
@@ -139,8 +138,7 @@ elsewhere.
 | `args` | no | empty | Further arguments appended to `command`, split the same way. |
 | `version` | no | empty | The release to install: `1.4.2`, `v1.4.2` or `latest`. Empty means the release matching the ref the action is used at when that is a version tag or a major tag such as `v1`, and the latest release otherwise. A commit SHA names no release and requires an explicit version. `source` builds `source/modyard` of the checkout at `source-path`. |
 | `source-path` | no | `.` | With `version: source`, the directory holding a checkout of `vipengele/modyard`. Checking it out is the caller's step. |
-| `app-id` | no | empty | The id of the GitHub App. With `private-key`, the action mints an installation token and exports it as `GH_TOKEN` to every later step of the job. |
-| `private-key` | no | empty | The private key of the App named by `app-id`. |
+| `token` | no | empty | A GitHub token. When set, the action masks it and exports it as `GH_TOKEN` to every later step of the job. |
 | `go-version` | no | empty | The Go version to set up. Empty means the highest `go` directive among the modules `modyard graph` reports; a workspace modyard cannot read yet sets up no Go. |
 | `working-directory` | no | `.` | The directory the command runs in. |
 
@@ -149,9 +147,8 @@ elsewhere.
 | Output | Meaning |
 |---|---|
 | `json` | The standard output of the command when it runs with `--json`, and empty otherwise. It is set even when the command fails. |
-| `token` | The App installation token, when `app-id` and `private-key` are set. Masked. |
 
-The action takes no secret other than `private-key`, and no input is ever expanded into a script.
+The action takes no secret other than `token`, and no input is ever expanded into a script.
 
 ## Troubleshooting
 
@@ -176,5 +173,5 @@ The action takes no secret other than `private-key`, and no input is ever expand
 - **`modyard-ref points at no vX.Y.Z release tag`.** `modyard-ref` is a branch or a commit; set
   `version` to the release to install, or `source`.
 - **`publish` does not run the workflows that listen for tags.** The tags were pushed with
-  `GITHUB_TOKEN`; the `app-id` and `app-private-key` secrets must be set so `publish` acts as the
-  App.
+  `GITHUB_TOKEN`, whose pushes start no other workflow; set the `token` secret to a token you
+  created so `publish` pushes with it.

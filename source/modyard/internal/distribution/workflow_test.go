@@ -294,14 +294,24 @@ func TestWorkflowDeclaresItsInputsWithTheirDefaults(t *testing.T) {
 	}
 }
 
-func TestWorkflowRequiresTheAppSecretsAndDeclaresItsOutput(t *testing.T) {
+func TestWorkflowTakesAnOptionalTokenAndDeclaresItsOutput(t *testing.T) {
 	w, _ := loadWorkflow(t, workflowPath)
 	c := loadCall(t, w)
 
-	for _, name := range []string{"app-id", "app-private-key"} {
-		if s, ok := c.Secrets[name]; !ok || !s.Required {
-			t.Errorf("secret %q is not declared as required", name)
+	if s, ok := c.Secrets["token"]; !ok || s.Required {
+		t.Errorf("secret token is declared = %v, required = %v, want declared and optional", ok, s.Required)
+	}
+	if len(c.Secrets) != 1 {
+		t.Errorf("workflow declares secrets %v, want only token", c.Secrets)
+	}
+	var passed []string
+	for _, s := range w.Jobs["publish"].Steps {
+		if s.ID == "publish" {
+			passed = append(passed, s.With["token"])
 		}
+	}
+	if want := []string{"${{ secrets.token || github.token }}"}; !slices.Equal(passed, want) {
+		t.Errorf("publish passes token %q, want %q", passed, want)
 	}
 	if _, ok := c.Outputs["released"]; !ok {
 		t.Error("output released is not declared")
@@ -506,10 +516,8 @@ func TestExampleCallsTheReleaseWorkflowOnPullRequestsAndMain(t *testing.T) {
 	if job.Permissions["contents"] != "write" {
 		t.Errorf("example permissions = %v", job.Permissions)
 	}
-	if len(job.Secrets) != 2 ||
-		job.Secrets["app-id"] != "${{ secrets.MODYARD_APP_ID }}" ||
-		job.Secrets["app-private-key"] != "${{ secrets.MODYARD_APP_PRIVATE_KEY }}" {
-		t.Errorf("example secrets = %v", job.Secrets)
+	if len(job.Secrets) != 0 {
+		t.Errorf("example secrets = %v, want none", job.Secrets)
 	}
 	for _, manual := range []string{"git tag", "gh release"} {
 		if strings.Contains(raw, manual) {

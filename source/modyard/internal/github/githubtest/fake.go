@@ -15,35 +15,24 @@ type Call struct {
 	Args   []any
 }
 
-// Secret is a repository Actions secret as stored: the key it was sealed to and the
-// sealed bytes.
-type Secret struct {
-	KeyID  string
-	Sealed []byte
-}
-
 // Fake is an in-memory github.Client for one repository. Its methods follow the
 // github.Client contract. Every call is recorded, and Fail makes a method return a chosen
 // error. It is safe for concurrent use.
 type Fake struct {
-	mu            sync.Mutex
-	prs           []github.PR
-	releases      map[string]github.Release
-	keyID, key    string
-	secrets       map[string]Secret
-	installations []github.Installation
-	calls         []Call
-	failures      map[string]error
-	nextRelease   int64
+	mu          sync.Mutex
+	prs         []github.PR
+	releases    map[string]github.Release
+	calls       []Call
+	failures    map[string]error
+	nextRelease int64
 }
 
 var _ github.Client = (*Fake)(nil)
 
-// NewFake returns an empty Fake with no pull requests, releases, secrets or installations.
+// NewFake returns an empty Fake with no pull requests, or releases.
 func NewFake() *Fake {
 	return &Fake{
 		releases: map[string]github.Release{},
-		secrets:  map[string]Secret{},
 		failures: map[string]error{},
 	}
 }
@@ -78,29 +67,6 @@ func (f *Fake) CallsTo(method string) []Call {
 		}
 	}
 	return out
-}
-
-// SetPublicKey sets what RepoPublicKey returns.
-func (f *Fake) SetPublicKey(keyID, key string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.keyID, f.key = keyID, key
-}
-
-// SetInstallations sets what RepoInstallations returns.
-func (f *Fake) SetInstallations(installations ...github.Installation) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.installations = slices.Clone(installations)
-}
-
-// Secret returns the stored secret called name and whether it exists.
-func (f *Fake) Secret(name string) (Secret, bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	s, ok := f.secrets[name]
-	s.Sealed = slices.Clone(s.Sealed)
-	return s, ok
 }
 
 // PRs returns a copy of every pull request in creation order.
@@ -203,37 +169,4 @@ func (f *Fake) CreateRelease(tag, target, name, body string) (*github.Release, e
 	}
 	f.releases[tag] = r
 	return &r, nil
-}
-
-// RepoPublicKey returns the key set with SetPublicKey.
-func (f *Fake) RepoPublicKey() (keyID, key string, err error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.begin("RepoPublicKey"); err != nil {
-		return "", "", err
-	}
-	return f.keyID, f.key, nil
-}
-
-// SetRepoSecret stores the secret, replacing any with the same name.
-func (f *Fake) SetRepoSecret(name, keyID string, sealed []byte) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.begin("SetRepoSecret", name, keyID, slices.Clone(sealed)); err != nil {
-		return err
-	}
-	f.secrets[name] = Secret{KeyID: keyID, Sealed: slices.Clone(sealed)}
-	return nil
-}
-
-// RepoInstallations returns the installations set with SetInstallations, standing for the
-// Apps installed on the repository's owner account. A failure injected for it models
-// ErrNotFound for an owner that is not an organisation.
-func (f *Fake) RepoInstallations() ([]github.Installation, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.begin("RepoInstallations"); err != nil {
-		return nil, err
-	}
-	return slices.Clone(f.installations), nil
 }

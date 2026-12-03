@@ -33,13 +33,6 @@ type Release struct {
 	URL     string `json:"url"`
 }
 
-// Installation is a GitHub App installed on the repository.
-type Installation struct {
-	ID      int64  `json:"id"`
-	AppSlug string `json:"app_slug"`
-	AppID   int64  `json:"app_id"`
-}
-
 // Client is the set of GitHub operations modyard performs against one repository.
 type Client interface {
 	// FindOpenPR returns the open pull request from head into base, or nil, nil when
@@ -56,13 +49,4 @@ type Client interface {
 	// to: GitHub creates a tag that does not exist at target, never at the head of the
 	// default branch.
 	CreateRelease(tag, target, name, body string) (*Release, error)
-	// RepoPublicKey returns the repository's Actions secrets public key and its ID.
-	RepoPublicKey() (keyID, key string, err error)
-	// SetRepoSecret stores a repository Actions secret. sealed is the value already
-	// encrypted to the key identified by keyID.
-	SetRepoSecret(name, keyID string, sealed []byte) error
-	// RepoInstallations lists the GitHub Apps installed on the repository's owner account.
-	// The listing is organisation-wide, so a listed App may not have access to this
-	// repository. It returns ErrNotFound when the owner is not an organisation.
-	RepoInstallations() ([]Installation, error)
 }

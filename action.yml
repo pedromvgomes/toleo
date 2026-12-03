@@ -12,7 +12,7 @@
 name: modyard
 description: >-
   Install modyard, a release tool for multi-module Go monorepos, and run one of its commands,
-  optionally authenticated as the repository's GitHub App.
+  optionally authenticating its GitHub calls with a token the caller supplies.
 author: vipengele
 
 inputs:
@@ -42,14 +42,10 @@ inputs:
       vipengele/modyard. Checking it out is the caller's step; the action only builds from it.
     required: false
     default: "."
-  app-id:
+  token:
     description: >-
-      The id of the repository's GitHub App. With `private-key`, the action mints an installation
-      token, exports it as GH_TOKEN to every later step of the job and exposes it as `token`.
-    required: false
-    default: ""
-  private-key:
-    description: The private key of the GitHub App named by `app-id`.
+      A GitHub token the action exports, masked, as GH_TOKEN to every later step of the job. Empty
+      leaves GH_TOKEN as the job has it.
     required: false
     default: ""
   go-version:
@@ -67,28 +63,18 @@ outputs:
   json:
     description: The standard output of the command when it runs with `--json`, and empty otherwise.
     value: ${{ steps.run.outputs.json }}
-  token:
-    description: The GitHub App installation token, when `app-id` and `private-key` are set. Masked.
-    value: ${{ steps.app-token.outputs.token }}
 
 runs:
   using: composite
   steps:
-    - id: app-token
-      if: inputs.app-id != '' && inputs.private-key != ''
-      uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
-      with:
-        app-id: ${{ inputs.app-id }}
-        private-key: ${{ inputs.private-key }}
-
-    - name: Export the App token
-      if: steps.app-token.outputs.token != ''
+    - name: Export the token
+      if: inputs.token != ''
       shell: bash
       env:
-        APP_TOKEN: ${{ steps.app-token.outputs.token }}
+        TOKEN: ${{ inputs.token }}
       run: |
-        echo "::add-mask::${APP_TOKEN}"
-        echo "GH_TOKEN=${APP_TOKEN}" >> "$GITHUB_ENV"
+        echo "::add-mask::${TOKEN}"
+        echo "GH_TOKEN=${TOKEN}" >> "$GITHUB_ENV"
 
     # minisign 0.12 from its upstream release, pinned by the SHA-256 of each archive.
     - id: install-minisign

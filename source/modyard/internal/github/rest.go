@@ -2,7 +2,6 @@ package github
 
 import (
 	"bytes"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -155,55 +154,6 @@ func (r *REST) CreateRelease(tag, target, name, body string) (*Release, error) {
 		return nil, err
 	}
 	return w.release(), nil
-}
-
-// RepoPublicKey returns the repository's Actions secrets public key and its ID.
-func (r *REST) RepoPublicKey() (keyID, key string, err error) {
-	var out struct {
-		KeyID string `json:"key_id"`
-		Key   string `json:"key"`
-	}
-	if _, err := r.send(http.MethodGet, r.repoPath("/actions/secrets/public-key"), nil, &out); err != nil {
-		return "", "", err
-	}
-	return out.KeyID, out.Key, nil
-}
-
-// SetRepoSecret stores a repository Actions secret. sealed is sent base64-encoded.
-func (r *REST) SetRepoSecret(name, keyID string, sealed []byte) error {
-	in := map[string]string{"encrypted_value": base64.StdEncoding.EncodeToString(sealed), "key_id": keyID}
-	_, err := r.send(http.MethodPut, r.repoPath("/actions/secrets/"+url.PathEscape(name)), in, nil)
-	return err
-}
-
-// RepoInstallations lists the GitHub Apps installed on the repository's owner account, as
-// GET /orgs/{owner}/installations reports them. The listing is organisation-wide, so a
-// listed App may not have access to this repository. A personal-account owner yields
-// ErrNotFound.
-func (r *REST) RepoInstallations() ([]Installation, error) {
-	var all []Installation
-	target := "/orgs/" + url.PathEscape(r.repo.Owner) + "/installations?per_page=100"
-	err := getAll(r, target, func(page struct {
-		Installations []Installation `json:"installations"`
-	}) {
-		all = append(all, page.Installations...)
-	})
-	if err != nil {
-		return nil, err
-	}
-	return all, nil
-}
-
-// RepoInstallation returns the installation of the GitHub App that authenticates the REST
-// value on the repository, as GET /repos/{owner}/{repo}/installation reports it. The token
-// must be the App's JWT, not an installation or user token. It returns ErrNotFound while
-// the App is not installed on the repository.
-func (r *REST) RepoInstallation() (*Installation, error) {
-	var out Installation
-	if _, err := r.send(http.MethodGet, r.repoPath("/installation"), nil, &out); err != nil {
-		return nil, err
-	}
-	return &out, nil
 }
 
 // getAll fetches target and every page its Link headers announce, decoding each page into

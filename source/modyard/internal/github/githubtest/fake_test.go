@@ -66,50 +66,13 @@ func TestReleases(t *testing.T) {
 	}
 }
 
-func TestKeyAndSecrets(t *testing.T) {
-	f := NewFake()
-	f.SetPublicKey("kid", "key")
-	id, key, err := f.RepoPublicKey()
-	if err != nil || id != "kid" || key != "key" {
-		t.Fatalf("RepoPublicKey = %q, %q, %v", id, key, err)
-	}
-	if _, ok := f.Secret("S"); ok {
-		t.Fatal("unset secret found")
-	}
-	sealed := []byte{1, 2}
-	if err := f.SetRepoSecret("S", "kid", sealed); err != nil {
-		t.Fatal(err)
-	}
-	sealed[0] = 9
-	s, ok := f.Secret("S")
-	if !ok || s.KeyID != "kid" || !reflect.DeepEqual(s.Sealed, []byte{1, 2}) {
-		t.Fatalf("Secret = %+v, %v", s, ok)
-	}
-}
-
-func TestInstallations(t *testing.T) {
-	f := NewFake()
-	if got, err := f.RepoInstallations(); err != nil || len(got) != 0 {
-		t.Fatalf("RepoInstallations empty = %v, %v", got, err)
-	}
-	want := github.Installation{ID: 1, AppSlug: "app", AppID: 2}
-	f.SetInstallations(want)
-	got, err := f.RepoInstallations()
-	if err != nil || !reflect.DeepEqual(got, []github.Installation{want}) {
-		t.Fatalf("RepoInstallations = %v, %v", got, err)
-	}
-}
-
 func TestFailInjection(t *testing.T) {
 	calls := map[string]func(f *Fake) error{
-		"FindOpenPR":        func(f *Fake) error { _, err := f.FindOpenPR("h", "b"); return err },
-		"CreatePR":          func(f *Fake) error { _, err := f.CreatePR("h", "b", "t", ""); return err },
-		"UpdatePR":          func(f *Fake) error { _, err := f.UpdatePR(1, "t", ""); return err },
-		"GetReleaseByTag":   func(f *Fake) error { _, err := f.GetReleaseByTag("v1"); return err },
-		"CreateRelease":     func(f *Fake) error { _, err := f.CreateRelease("v1", "c1", "n", ""); return err },
-		"RepoPublicKey":     func(f *Fake) error { _, _, err := f.RepoPublicKey(); return err },
-		"SetRepoSecret":     func(f *Fake) error { return f.SetRepoSecret("S", "k", nil) },
-		"RepoInstallations": func(f *Fake) error { _, err := f.RepoInstallations(); return err },
+		"FindOpenPR":      func(f *Fake) error { _, err := f.FindOpenPR("h", "b"); return err },
+		"CreatePR":        func(f *Fake) error { _, err := f.CreatePR("h", "b", "t", ""); return err },
+		"UpdatePR":        func(f *Fake) error { _, err := f.UpdatePR(1, "t", ""); return err },
+		"GetReleaseByTag": func(f *Fake) error { _, err := f.GetReleaseByTag("v1"); return err },
+		"CreateRelease":   func(f *Fake) error { _, err := f.CreateRelease("v1", "c1", "n", ""); return err },
 	}
 	for method, call := range calls {
 		t.Run(method, func(t *testing.T) {
@@ -132,36 +95,22 @@ func TestFailInjection(t *testing.T) {
 	}
 }
 
-func TestRepoPublicKeyFailureReturnsZeroValues(t *testing.T) {
-	f := NewFake()
-	f.SetPublicKey("kid", "key")
-	f.Fail("RepoPublicKey", github.ErrUnauthorized)
-	id, key, err := f.RepoPublicKey()
-	if !errors.Is(err, github.ErrUnauthorized) || id != "" || key != "" {
-		t.Fatalf("got %q %q %v", id, key, err)
-	}
-}
-
 func TestCallRecording(t *testing.T) {
 	f := NewFake()
 	if _, err := f.CreatePR("h", "b", "t", "x"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := f.RepoPublicKey(); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.SetRepoSecret("S", "k", []byte{1}); err != nil {
-		t.Fatal(err)
+	if _, err := f.GetReleaseByTag("v1"); err == nil {
+		t.Fatal("GetReleaseByTag of a missing tag succeeded")
 	}
 	want := []Call{
 		{"CreatePR", []any{"h", "b", "t", "x"}},
-		{"RepoPublicKey", nil},
-		{"SetRepoSecret", []any{"S", "k", []byte{1}}},
+		{"GetReleaseByTag", []any{"v1"}},
 	}
 	if got := f.Calls(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Calls = %+v", got)
 	}
-	if got := f.CallsTo("RepoPublicKey"); len(got) != 1 {
+	if got := f.CallsTo("GetReleaseByTag"); len(got) != 1 {
 		t.Fatalf("CallsTo = %+v", got)
 	}
 }

@@ -39,15 +39,6 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   writes none of that: it sets `GOWORK=off`, seeds a file-based module proxy with the planned
   versions of `.modyard/release.yaml` through `gosum.SeedProxy`, and emits `GOFLAGS`, `GOPROXY` and
   `GONOSUMDB` by appending to the file `GITHUB_ENV` names, or as `export` lines when it is unset.
-  `--app` also writes none of the workspace files: it creates the GitHub App modyard releases with
-  through `internal/appsetup`, waits for its installation on the repository (`--timeout`), and
-  stores its id and private key as Actions secrets (`--app-id-secret`, `--private-key-secret`);
-  `--org` names the owning organization.
-- `internal/appsetup` is the GitHub App manifest flow behind `modyard init --app`: a loopback server
-  serves the browser the form that posts the manifest to GitHub and receives the one-time code
-  GitHub redirects back with, which is exchanged for the App's id, slug and private key. The
-  private key is held only in memory. It then polls for the installation with an App JWT and seals
-  the secrets for the Actions secrets API.
 - `internal/graphcmd` is `modyard graph`: a read-only view of the workspace built with
   `internal/workspace` — each module's path, `go` version, tag prefix, level and direct
   requirements (with `bump_on`), plus the modules grouped by level — in human and `--json` form.
@@ -117,7 +108,7 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   versions, editing only the version so comments and formatting survive, and `Apply` writes them
   through `output.Effects` to a `WritableFS`, so `--dry-run` changes nothing.
 - `internal/github` is how modyard reaches the GitHub REST API: a `Client` interface (pull requests,
-  releases, Actions secrets, App installations) with `ErrNotFound` and `ErrUnauthorized`. `NewREST`
+  releases) with `ErrNotFound` and `ErrUnauthorized`. `NewREST`
   is the `net/http` implementation; `ResolveRepo` (`GITHUB_REPOSITORY`, else the origin remote) and
   `ResolveToken` (`GH_TOKEN`, `GITHUB_TOKEN`, else `gh auth token`) take their environment as
   arguments. Callers depend on the interface; tests use `internal/github/githubtest`, an in-memory
@@ -170,8 +161,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   action, and `docs/agents.md` adopting the modyard agentic-toolkit stack.
 - `action.yml` at the repository root is modyard as a composite GitHub Action: it installs a release
   binary only after `checksums.txt` verifies against the minisign key and the archive matches its
-  listed SHA-256 (or builds from source with `version: source`), optionally mints a GitHub App
-  token, and runs one modyard command. `internal/distribution` holds the tests that guard it
+  listed SHA-256 (or builds from source with `version: source`), optionally exports a caller-supplied
+  token as `GH_TOKEN`, and runs one modyard command. `internal/distribution` holds the tests that guard it
   statically: the key it trusts is the one `internal/app/minisign.pub` embeds, and its steps are
   pinned and ordered so verification precedes execution. `ci-test.yml` lints the workflows and
   `action.yml` with actionlint.

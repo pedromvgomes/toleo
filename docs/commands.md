@@ -59,25 +59,6 @@ modyard init --release --proxy-dir "$RUNNER_TEMP/modyard-proxy"
 | `--release` | Set up the environment that builds modules as consumers will: no workspace, planned versions served by a local module proxy. |
 | `--proxy-dir` | The module proxy directory `--release` seeds. `$RUNNER_TEMP/modyard-proxy` when `RUNNER_TEMP` is set, a new temporary directory otherwise. |
 
-`modyard init --app` creates the GitHub App modyard releases with, and writes none of the workspace
-files. modyard opens GitHub in the browser to create the App, then to install it on the
-repository, and stores the App id and private key as repository secrets. The private key stays in
-memory and reaches GitHub sealed. With `--dry-run` it prints the App manifest and the steps and
-contacts nothing.
-
-```sh
-modyard init --app --org my-org
-modyard init --app --dry-run
-```
-
-| Flag | Meaning |
-|---|---|
-| `--app` | Create the GitHub App, install it on the repository and store its credentials as repository secrets. |
-| `--org` | The organization that owns the App. The repository owner when that is an organization, your account otherwise. |
-| `--app-id-secret` | The repository secret that holds the App id. Default `MODYARD_APP_ID`. |
-| `--private-key-secret` | The repository secret that holds the App private key. Default `MODYARD_APP_PRIVATE_KEY`. |
-| `--timeout` | How long `--app` waits for the App to be installed, as a duration such as `90s` or `10m`. Default `10m`. |
-
 ## modyard graph
 
 A read-only view of the workspace: every module of `.modyard.yaml` with its module path, `go`
