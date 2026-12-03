@@ -29,6 +29,38 @@ const (
 	// DefaultReleaseBranch is the branch release pull requests are made from,
 	// unless the file says otherwise.
 	DefaultReleaseBranch = "modyard/release"
+
+	// DefaultPipelineSource is where the generated workflow takes modyard and
+	// its reusable workflows from, unless the file says otherwise.
+	DefaultPipelineSource = PipelineSourceRelease
+
+	// DefaultPipelineBranch is the branch the generated workflow publishes
+	// from, unless the file says otherwise.
+	DefaultPipelineBranch = "main"
+
+	// DefaultBuildCommand builds every package of a module, unless the file
+	// says otherwise.
+	DefaultBuildCommand = "go build ./..."
+
+	// DefaultTestCommand tests every package of a module, unless the file says
+	// otherwise.
+	DefaultTestCommand = "go test ./..."
+)
+
+// The values of pipeline.source.
+const (
+	// PipelineSourceRelease runs a released modyard and calls the reusable
+	// workflows of its repository at a released ref.
+	PipelineSourceRelease = "release"
+	// PipelineSourceLocal builds modyard from source and calls the reusable
+	// workflows of this repository.
+	PipelineSourceLocal = "local"
+)
+
+// The values of a pipeline permission.
+const (
+	PermissionRead  = "read"
+	PermissionWrite = "write"
 )
 
 // Config is a validated .modyard.yaml with every default applied.
@@ -36,6 +68,7 @@ type Config struct {
 	Version  int
 	Defaults Defaults
 	Release  Release
+	Pipeline Pipeline
 	// Exclude lists directories whose go.mod files are not workspace modules.
 	Exclude []string
 	Modules []Module
@@ -50,6 +83,46 @@ type Defaults struct {
 // Release configures the release pull request.
 type Release struct {
 	Branch string
+}
+
+// Pipeline configures the CI workflow generated for the repository, with every
+// default applied.
+type Pipeline struct {
+	// Source is [PipelineSourceRelease] or [PipelineSourceLocal].
+	Source string
+	// DefaultBranch is the branch whose pushes publish releases.
+	DefaultBranch string
+	// GoVersion is the Go version the workflow sets up. It is empty when the
+	// highest go directive among the workspace modules applies.
+	GoVersion string
+	// BuildCommand and TestCommand run in each module's directory.
+	BuildCommand string
+	TestCommand  string
+	Build        Stage
+	Ship         Stage
+}
+
+// Stage is one stage of the pipeline.
+type Stage struct {
+	// Permissions are the GitHub permissions the stage holds beyond its
+	// baseline, by name. It is nil when the stage adds none.
+	Permissions map[string]string
+}
+
+// StageBaseline is the permission every stage holds before its own additions.
+var StageBaseline = map[string]string{"contents": PermissionRead}
+
+// Resolved returns every permission the stage holds: the baseline with the
+// stage's additions applied. The map is a copy the caller may change.
+func (s Stage) Resolved() map[string]string {
+	out := make(map[string]string, len(StageBaseline)+len(s.Permissions))
+	for k, v := range StageBaseline {
+		out[k] = v
+	}
+	for k, v := range s.Permissions {
+		out[k] = v
+	}
+	return out
 }
 
 // BumpOn says which dependencies force a patch release of a module when they

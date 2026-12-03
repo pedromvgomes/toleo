@@ -1,0 +1,6 @@
+version: 1
+pipeline:
+  stages:
+    ship:
+      permissions:
+        contents-write: write

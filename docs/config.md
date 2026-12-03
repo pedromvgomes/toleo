@@ -16,6 +16,17 @@ defaults:
   initial_version: v0.1.0
 release:
   branch: modyard/release
+pipeline:
+  source: release
+  default_branch: main
+  go_version: ""
+  build_command: go build ./...
+  test_command: go test ./...
+  stages:
+    build:
+      permissions: {}
+    ship:
+      permissions: {}
 exclude:
   - examples/demo
 modules:
@@ -47,6 +58,7 @@ modules:
 | `version` | integer | none, required | The schema version. Must be `1`. |
 | `defaults` | mapping | `bump_on` unset, `initial_version: v0.1.0` | Values a module takes when it sets none. |
 | `release` | mapping | `branch: modyard/release` | Settings of the release pull request. |
+| `pipeline` | mapping | the defaults of [`pipeline`](#pipeline) | Settings of the generated CI workflow. |
 | `exclude` | list of paths | empty | Directories whose `go.mod` files are not workspace modules. |
 | `modules` | list of mappings | empty | The workspace modules. |
 
@@ -83,6 +95,46 @@ release:
 ```
 
 `modyard check` runs the release-branch checks when this branch is checked out.
+
+### `pipeline`
+
+Optional, and additive at `version: 1`: a file without it takes every default below.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `pipeline.source` | `release` or `local` | `release` | Where the generated workflow takes modyard from. `local` calls this repository's own reusable workflows and builds modyard from source. |
+| `pipeline.default_branch` | non-empty string | `main` | The branch whose pushes publish releases. |
+| `pipeline.go_version` | string | `""`: the highest `go` directive among the workspace modules | The Go version the workflow sets up. |
+| `pipeline.build_command` | non-empty string | `go build ./...` | Builds a module, run in its directory. |
+| `pipeline.test_command` | non-empty string | `go test ./...` | Tests a module, run in its directory. |
+| `pipeline.stages.build.permissions` | mapping of permission to `read` or `write` | empty | GitHub permissions the build stage holds beyond `contents: read`. |
+| `pipeline.stages.ship.permissions` | mapping of permission to `read` or `write` | empty | GitHub permissions the ship stage holds beyond `contents: read`. |
+
+```yaml
+pipeline:
+  source: local
+  default_branch: trunk
+  go_version: "1.24"
+  build_command: go build -v ./...
+  test_command: go test -race ./...
+  stages:
+    build:
+      permissions:
+        packages: read
+    ship:
+      permissions:
+        id-token: write
+```
+
+Only the stages `build` and `ship` exist. A permission name is one of the GitHub Actions
+`permissions` keys: `actions`, `attestations`, `checks`, `contents`, `deployments`, `discussions`,
+`id-token`, `issues`, `models`, `packages`, `pages`, `pull-requests`, `repository-projects`,
+`security-events` and `statuses`.
+
+Permissions are additive only. Every stage holds `contents: read` as its baseline, and the listed
+permissions are added to it, so a stage can raise a permission but never narrow the baseline:
+`none` is not a value. The build stage is credential-free, so none of its permissions may be
+`write`.
 
 ### `exclude`
 
@@ -200,3 +252,9 @@ A problem is reported with the line it is on. Examples of messages:
 | `modules[0].float_major: must be true or false` | A value of the wrong type. |
 | `modules[0].bootstrap_sha: must be a hexadecimal commit id, not "main"` | A branch name instead of a commit. |
 | `defaults.initial_version: invalid semver "1.0"` | A version without the leading `v`. |
+| `pipeline.source: must be "release" or "local", not "remote"` | An unknown pipeline source. |
+| `pipeline.stages.deploy: unknown key` | A stage other than `build` and `ship`. |
+| `pipeline.stages.ship.permissions.contents-write: unknown key` | Not a GitHub permission name. |
+| `pipeline.stages.ship.permissions.contents: must be "read" or "write", not "none": ...` | A permission value that would narrow the baseline. |
+| `pipeline.stages.build.permissions.contents: the stage is credential-free and may not write` | A write permission on the build stage. |
+| `pipeline.build_command: must not be empty` | An empty command or branch. |

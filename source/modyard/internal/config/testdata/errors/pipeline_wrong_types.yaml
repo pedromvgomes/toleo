@@ -1,0 +1,8 @@
+version: 1
+pipeline:
+  source: [release]
+  default_branch: 7
+  go_version: [1.24]
+  build_command: {a: b}
+  test_command: null
+  stages: true

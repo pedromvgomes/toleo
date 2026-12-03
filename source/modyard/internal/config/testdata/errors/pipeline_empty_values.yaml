@@ -1,0 +1,5 @@
+version: 1
+pipeline:
+  default_branch: ""
+  build_command: "  "
+  test_command: ""

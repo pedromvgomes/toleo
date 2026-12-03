@@ -1,0 +1,7 @@
+version: 1
+pipeline:
+  stages:
+    build:
+      permissions:
+        contents: write
+        packages: read
