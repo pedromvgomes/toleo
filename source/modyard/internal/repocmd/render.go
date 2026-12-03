@@ -49,7 +49,7 @@ const (
 	ManagedMarker = "Managed by modyard"
 	// TokenSecret is the optional repository secret the generated workflow hands plan, tag and
 	// announce as their token.
-	TokenSecret = "MODYARD_TOKEN"
+	TokenSecret = "MODYARD_TOKEN" // #nosec G101 -- the name of a secret, not a credential
 	// CodeDevBuild is the error code of a run that must pin modyard's reusable workflows at a
 	// release while the running modyard is not one.
 	CodeDevBuild = "dev-build"

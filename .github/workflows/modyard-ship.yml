@@ -23,7 +23,7 @@
 #
 # Secrets, all of them secrets of the `release` environment, read only by the sign step:
 #
-#   MODYARD_MINISIGN_KEY
+#   MINISIGN_KEY
 #       The minisign secret key, the whole of its key file, generated without a password. Its public
 #       half is source/modyard/internal/app/minisign.pub, the key every modyard binary trusts.
 #
@@ -111,7 +111,7 @@ jobs:
         name: Sign checksums.txt
         env:
           MINISIGN: ${{ steps.install-minisign.outputs.path }}
-          MINISIGN_KEY: ${{ secrets.MODYARD_MINISIGN_KEY }}
+          MINISIGN_KEY: ${{ secrets.MINISIGN_KEY }}
           ROOT: ${{ steps.download.outputs.dir }}
           TAGS: ${{ steps.tags.outputs.tags }}
         run: |

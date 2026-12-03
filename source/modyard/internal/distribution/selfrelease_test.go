@@ -563,7 +563,7 @@ func TestSelfReleaseScriptsHoldNoExpressions(t *testing.T) {
 
 func TestSelfReleaseReadsOnlyTheMinisignSecretsAndOnlyToSign(t *testing.T) {
 	_, _, raw := loadStage(t, shipPath)
-	want := []string{"MODYARD_MINISIGN_KEY"}
+	want := []string{"MINISIGN_KEY"}
 	if got := secretNames(raw); !slices.Equal(got, want) {
 		t.Errorf("modyard-ship.yml refers to secrets %v, want %v", got, want)
 	}
