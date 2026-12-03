@@ -1,6 +1,7 @@
 package distribution
 
 import (
+	"maps"
 	"os"
 	"reflect"
 	"regexp"
@@ -14,16 +15,29 @@ import (
 
 	"github.com/vipengele/modyard/internal/app"
 	"github.com/vipengele/modyard/internal/config"
+	"github.com/vipengele/modyard/internal/repocmd"
 )
 
 const (
-	repoRoot           = "../../../.."
-	selfWorkflowPath   = "../../../../.github/workflows/modyard-release.yml"
-	goreleaserPath     = "../../.goreleaser.yaml"
-	releaseWorkflowUse = "./.github/workflows/release.yml"
+	repoRoot       = "../../../.."
+	goreleaserPath = "../../.goreleaser.yaml"
+	assetsArtifact = "modyard-assets"
+	minisignPub    = "source/modyard/internal/app/minisign.pub"
 )
 
-// selfStep is a step of modyard-release.yml with the keys the tests read beyond [workflowStep].
+var (
+	orchestratorPath = repoRoot + "/" + repocmd.OrchestratorPath
+	buildPath        = repoRoot + "/" + repocmd.BuildPath
+	shipPath         = repoRoot + "/" + repocmd.ShipPath
+)
+
+// stages are this repository's own stages of the pipeline, by path, each with the one job it runs.
+var stages = map[string]string{
+	buildPath: "build",
+	shipPath:  "ship",
+}
+
+// selfStep is a step of a stage with the keys the tests read beyond [workflowStep].
 type selfStep struct {
 	ID   string            `yaml:"id"`
 	Uses string            `yaml:"uses"`
@@ -32,30 +46,50 @@ type selfStep struct {
 	Env  map[string]string `yaml:"env"`
 }
 
+// selfJob is a job of a stage or of modyard.yml. Secrets is either a mapping or `inherit`.
 type selfJob struct {
 	If          string             `yaml:"if"`
 	Uses        string             `yaml:"uses"`
-	Needs       string             `yaml:"needs"`
 	RunsOn      string             `yaml:"runs-on"`
 	Permissions *map[string]string `yaml:"permissions"`
 	With        map[string]string  `yaml:"with"`
-	Secrets     map[string]string  `yaml:"secrets"`
+	Secrets     any                `yaml:"secrets"`
 	Steps       []selfStep         `yaml:"steps"`
 }
 
 type selfWorkflow struct {
-	Permissions *map[string]string `yaml:"permissions"`
-	Jobs        map[string]selfJob `yaml:"jobs"`
+	On          map[string]yaml.Node `yaml:"on"`
+	Permissions *map[string]string   `yaml:"permissions"`
+	Jobs        map[string]selfJob   `yaml:"jobs"`
 }
 
-func loadSelfWorkflow(t *testing.T) (selfWorkflow, rawWorkflow, string) {
+// loadSelfWorkflow loads the workflow at path as a [selfWorkflow] and its text.
+func loadSelfWorkflow(t *testing.T, path string) (selfWorkflow, string) {
 	t.Helper()
-	w, raw := loadWorkflow(t, selfWorkflowPath)
+	raw := readFile(t, path)
 	var s selfWorkflow
 	if err := yaml.Unmarshal([]byte(raw), &s); err != nil {
 		t.Fatal(err)
 	}
-	return s, w, raw
+	return s, raw
+}
+
+// loadStage loads a stage, its one job and its text.
+func loadStage(t *testing.T, path string) (selfWorkflow, selfJob, string) {
+	t.Helper()
+	s, raw := loadSelfWorkflow(t, path)
+	if len(s.Jobs) != 1 {
+		t.Fatalf("%s has %d jobs, want 1", path, len(s.Jobs))
+	}
+	job, ok := s.Jobs[stages[path]]
+	if !ok {
+		t.Fatalf("%s has no job %q", path, stages[path])
+	}
+	return s, job, raw
+}
+
+func stagePaths() []string {
+	return slices.Sorted(maps.Keys(stages))
 }
 
 func selfStepIDs(job selfJob) []string {
@@ -75,6 +109,17 @@ func findSelfStep(t *testing.T, job selfJob, id string) selfStep {
 	}
 	t.Fatalf("no step with id %q", id)
 	return selfStep{}
+}
+
+// checkouts returns the steps of job that use actions/checkout.
+func checkouts(job selfJob) []selfStep {
+	var out []selfStep
+	for _, s := range job.Steps {
+		if strings.HasPrefix(s.Uses, "actions/checkout@") {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // externalUses counts the `uses:` lines of a workflow that name another repository's action, and
@@ -142,7 +187,7 @@ func TestExternalUsesSkipsFilesOfThisRepository(t *testing.T) {
 	raw := strings.Join([]string{
 		"jobs:",
 		"  a:",
-		"    uses: ./.github/workflows/release.yml",
+		"    uses: ./.github/workflows/modyard-build.yml",
 		"    steps:",
 		"      - uses: actions/checkout@" + sha + " # v7.0.1",
 		"      - uses: ./.modyard-action",
@@ -162,12 +207,15 @@ func TestSecretNamesAreDistinctAndSorted(t *testing.T) {
 }
 
 func TestFindSelfStepReturnsTheStepWithTheID(t *testing.T) {
-	job := selfJob{Steps: []selfStep{{ID: "one"}, {ID: "two", Run: "x"}}}
+	job := selfJob{Steps: []selfStep{{ID: "one"}, {ID: "two", Run: "x"}, {Uses: "actions/checkout@x"}}}
 	if got := findSelfStep(t, job, "two"); got.Run != "x" {
 		t.Errorf("findSelfStep = %+v", got)
 	}
-	if got := selfStepIDs(job); !slices.Equal(got, []string{"one", "two"}) {
+	if got := selfStepIDs(job); !slices.Equal(got, []string{"one", "two", ""}) {
 		t.Errorf("selfStepIDs = %v", got)
+	}
+	if got := checkouts(job); len(got) != 1 || got[0].Uses != "actions/checkout@x" {
+		t.Errorf("checkouts = %v", got)
 	}
 }
 
@@ -188,82 +236,228 @@ func TestSelfReleaseConfigReleasesModyardWithBareFloatingTags(t *testing.T) {
 	}
 }
 
-func TestSelfReleaseRunsOnPullRequestsAndPushesToMain(t *testing.T) {
-	_, w, raw := loadSelfWorkflow(t)
+func TestSelfReleaseConfigRunsItsOwnPipelineFromSource(t *testing.T) {
+	cfg, err := config.Load(os.DirFS(repoRoot))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pl := cfg.Pipeline
+	if pl.Source != config.PipelineSourceLocal {
+		t.Errorf("pipeline.source = %q, want %q", pl.Source, config.PipelineSourceLocal)
+	}
+	if got := pl.Build.Resolved(); !reflect.DeepEqual(got, map[string]string{"contents": "read"}) {
+		t.Errorf("the build stage holds %v, want contents: read only", got)
+	}
+	if got := pl.Ship.Resolved(); !reflect.DeepEqual(got, map[string]string{"contents": "write"}) {
+		t.Errorf("the ship stage holds %v, want contents: write only", got)
+	}
+}
 
-	if got := triggerNames(w); !slices.Equal(got, []string{"pull_request", "push"}) {
-		t.Errorf("modyard-release.yml triggers = %v", got)
+// The committed pipeline is what `modyard repo sync` writes, so `modyard repo check` passes and
+// modyard.yml cannot drift from .modyard.yaml.
+func TestSelfReleasePipelineIsWhatRepoSyncRenders(t *testing.T) {
+	fsys := os.DirFS(repoRoot)
+	cfg, err := config.Load(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := repocmd.Render(repocmd.Input{Config: cfg, Version: "(devel)"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	results, err := repocmd.Diff(fsys, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, r := range results {
+		paths = append(paths, r.Path)
+		if r.Status != repocmd.StatusOK {
+			t.Errorf("%s (%s) is %s", r.Path, r.Mode, r.Status)
+		}
+	}
+	want := []string{repocmd.BuildPath, repocmd.ShipPath, repocmd.OrchestratorPath}
+	if !slices.Equal(paths, want) {
+		t.Errorf("repo sync renders %v, want %v", paths, want)
+	}
+}
+
+func TestSelfReleasePipelineStartsOnTheReleasePlanOfMain(t *testing.T) {
+	s, _ := loadSelfWorkflow(t, orchestratorPath)
+
+	names := slices.Sorted(maps.Keys(s.On))
+	if want := []string{"pull_request", "push", "workflow_dispatch"}; !slices.Equal(names, want) {
+		t.Errorf("modyard.yml triggers = %v, want %v", names, want)
 	}
 	var push trigger
-	node := w.On["push"]
+	node := s.On["push"]
 	if err := node.Decode(&push); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(push.Branches, []string{"main"}) {
-		t.Errorf("push branches = %v", push.Branches)
+		t.Errorf("modyard.yml push branches = %v", push.Branches)
+	}
+}
+
+func TestSelfReleasePipelineGrantsTheStagesWhatTheConfigAdds(t *testing.T) {
+	s, raw := loadSelfWorkflow(t, orchestratorPath)
+
+	for name, want := range map[string]string{"build": "read", "ship": "write"} {
+		job := s.Jobs[name]
+		if job.Permissions == nil || !reflect.DeepEqual(*job.Permissions, map[string]string{"contents": want}) {
+			t.Errorf("modyard.yml job %s permissions = %v, want contents: %s", name, job.Permissions, want)
+		}
+	}
+	if s.Jobs["build"].Secrets != nil {
+		t.Errorf("modyard.yml passes build secrets %v, want none", s.Jobs["build"].Secrets)
+	}
+	if s.Jobs["ship"].Secrets != "inherit" {
+		t.Errorf("modyard.yml passes ship secrets %v, want inherit", s.Jobs["ship"].Secrets)
 	}
 	if strings.Contains(raw, "pull_request_target") {
-		t.Error("modyard-release.yml mentions pull_request_target")
+		t.Error("modyard.yml mentions pull_request_target")
 	}
 }
 
-func TestSelfReleaseCallsTheReleaseWorkflowAtThisCommitFromSource(t *testing.T) {
-	s, _, _ := loadSelfWorkflow(t)
-
-	job := s.Jobs["release"]
-	if job.Uses != releaseWorkflowUse {
-		t.Errorf("release job calls %q", job.Uses)
-	}
-	want := map[string]string{"modyard-ref": "${{ github.sha }}", "version": "source"}
-	if !reflect.DeepEqual(job.With, want) {
-		t.Errorf("release job with = %v, want %v", job.With, want)
-	}
-	if len(job.Secrets) != 0 {
-		t.Errorf("release job secrets = %v, want none", job.Secrets)
-	}
-}
-
-func TestSelfReleaseGrantsExplicitPermissions(t *testing.T) {
-	s, _, _ := loadSelfWorkflow(t)
-
-	if s.Permissions == nil || len(*s.Permissions) != 0 {
-		t.Errorf("workflow-level permissions = %v, want {}", s.Permissions)
-	}
-	if len(s.Jobs) != 2 {
-		t.Errorf("modyard-release.yml has %d jobs, want 2", len(s.Jobs))
-	}
-	for name, job := range s.Jobs {
-		if job.Permissions == nil || !reflect.DeepEqual(*job.Permissions, map[string]string{"contents": "write"}) {
-			t.Errorf("job %s permissions = %v, want contents: write", name, job.Permissions)
+func TestSelfReleaseStagesAreCallableWithThePlan(t *testing.T) {
+	for _, path := range stagePaths() {
+		w, _ := loadWorkflow(t, path)
+		if got := triggerNames(w); !slices.Equal(got, []string{"workflow_call"}) {
+			t.Errorf("%s triggers = %v", path, got)
+		}
+		c := loadCall(t, w)
+		if got := slices.Sorted(maps.Keys(c.Inputs)); !slices.Equal(got, []string{"pending", "unfinished"}) {
+			t.Errorf("%s declares inputs %v", path, got)
+		}
+		for name, in := range c.Inputs {
+			if in.Default == nil || *in.Default != "[]" {
+				t.Errorf("%s input %q has default %v, want []", path, name, in.Default)
+			}
 		}
 	}
 }
 
-func TestSelfReleaseBuildsBinariesOnlyForAPublishedRelease(t *testing.T) {
-	s, _, _ := loadSelfWorkflow(t)
-
-	job := s.Jobs["binaries"]
-	if job.Needs != "release" {
-		t.Errorf("binaries needs %q", job.Needs)
-	}
-	want := "github.event_name == 'push' && needs.release.outputs.released != '' && " +
-		"needs.release.outputs.released != '[]'"
-	if got := normaliseIf(job.If); got != want {
-		t.Errorf("binaries if = %q, want %q", got, want)
-	}
-	if job.RunsOn != "ubuntu-latest" {
-		t.Errorf("binaries runs on %q", job.RunsOn)
+// A stage that declares permissions narrows or widens what modyard.yml grants it from
+// .modyard.yaml, so neither the workflow nor its job declares any.
+func TestSelfReleaseStagesDeclareNoPermissions(t *testing.T) {
+	for _, path := range stagePaths() {
+		s, job, raw := loadStage(t, path)
+		if s.Permissions != nil || strings.Contains(raw, "\npermissions:") {
+			t.Errorf("%s declares workflow permissions %v", path, s.Permissions)
+		}
+		if job.Permissions != nil {
+			t.Errorf("%s job permissions = %v, want none", path, *job.Permissions)
+		}
+		if job.RunsOn != "ubuntu-latest" {
+			t.Errorf("%s runs on %q", path, job.RunsOn)
+		}
 	}
 }
 
-func TestSelfReleaseSignsChecksumsBeforeUploadingThem(t *testing.T) {
-	s, _, _ := loadSelfWorkflow(t)
-	job := s.Jobs["binaries"]
+func TestSelfReleaseBuildIsCredentialFree(t *testing.T) {
+	_, job, raw := loadStage(t, buildPath)
+
+	if got := secretNames(raw); len(got) != 0 {
+		t.Errorf("modyard-build.yml refers to secrets %v", got)
+	}
+	if strings.Contains(raw, "github.token") {
+		t.Error("modyard-build.yml reads github.token")
+	}
+	for _, st := range job.Steps {
+		for k := range st.Env {
+			if strings.Contains(strings.ToLower(k), "token") {
+				t.Errorf("build step %q sets %s", st.ID, k)
+			}
+		}
+		if strings.Contains(st.Run, "git push") || strings.Contains(st.Run, "gh ") {
+			t.Errorf("build step %q reaches the remote: %q", st.ID, st.Run)
+		}
+	}
+}
+
+func TestSelfReleaseBuildsTheReleaseCommitBeforeItsTag(t *testing.T) {
+	_, job, _ := loadStage(t, buildPath)
 	ids := selfStepIDs(job)
 
 	for _, order := range [][2]string{
+		{"entry", "tag"},
 		{"tag", "goreleaser"},
-		{"goreleaser", "sign"},
+		{"goreleaser", "stage"},
+		{"stage", "upload"},
+	} {
+		if err := checkOrder(ids, order[0], order[1]); err != nil {
+			t.Error(err)
+		}
+	}
+
+	entry := findSelfStep(t, job, "entry")
+	if entry.Env["PENDING"] != "${{ inputs.pending }}" || entry.Env["UNFINISHED"] != "${{ inputs.unfinished }}" {
+		t.Errorf("entry step reads %v", entry.Env)
+	}
+	for _, part := range []string{`^v[0-9]+\.[0-9]+\.[0-9]+$`, `-ne 1`, `"tag=${tag}"`, `"commit=${commit}"`} {
+		if !strings.Contains(entry.Run, part) {
+			t.Errorf("entry step does not hold %q", part)
+		}
+	}
+
+	cs := checkouts(job)
+	if len(cs) != 1 {
+		t.Fatalf("build has %d checkouts, want 1", len(cs))
+	}
+	if w := cs[0].With; w["ref"] != "${{ steps.entry.outputs.commit }}" || w["fetch-depth"] != "0" {
+		t.Errorf("build checks out %v, want the release commit with its history", w)
+	}
+
+	tag := findSelfStep(t, job, "tag")
+	if tag.Env["TAG"] != "${{ steps.entry.outputs.tag }}" || !strings.Contains(tag.Run, `git tag "$TAG"`) {
+		t.Errorf("tag step = %+v, want a local tag of the release", tag)
+	}
+
+	g := findSelfStep(t, job, "goreleaser")
+	if g.Env["GORELEASER_CURRENT_TAG"] != "${{ steps.entry.outputs.tag }}" {
+		t.Errorf("goreleaser releases %q", g.Env["GORELEASER_CURRENT_TAG"])
+	}
+	if !regexp.MustCompile(`^v\d+\.\d+\.\d+$`).MatchString(g.With["version"]) {
+		t.Errorf("goreleaser version %q is not pinned", g.With["version"])
+	}
+	// goreleaser publishing on its own would put checksums.txt on a release before its signature.
+	args := strings.Fields(g.With["args"])
+	if g.With["workdir"] != "source/modyard" || !slices.Contains(args, "--skip=publish") ||
+		!strings.Contains(g.With["args"], "--config .goreleaser.yaml") {
+		t.Errorf("goreleaser runs with %v", g.With)
+	}
+}
+
+func TestSelfReleaseBuildUploadsTheAssetsTheTagStageAttaches(t *testing.T) {
+	_, job, _ := loadStage(t, buildPath)
+
+	stage := findSelfStep(t, job, "stage")
+	for _, part := range []string{`"${root}/${TAG}"`, "modyard_*.tar.gz", "checksums.txt", `"dir=${root}"`} {
+		if !strings.Contains(stage.Run, part) {
+			t.Errorf("stage step does not hold %q", part)
+		}
+	}
+
+	upload := findSelfStep(t, job, "upload")
+	if !strings.HasPrefix(upload.Uses, "actions/upload-artifact@") {
+		t.Errorf("upload uses %q", upload.Uses)
+	}
+	if upload.With["name"] != assetsArtifact || upload.With["path"] != "${{ steps.stage.outputs.dir }}/" {
+		t.Errorf("upload with = %v", upload.With)
+	}
+	w, _ := loadWorkflow(t, workflowsDir+"tag.yml")
+	if def := loadCall(t, w).Inputs["assets-artifact"].Default; def == nil || *def != assetsArtifact {
+		t.Errorf("tag.yml downloads artifact %v, the build uploads %q", def, assetsArtifact)
+	}
+}
+
+func TestSelfReleaseShipSignsChecksumsBeforeUploadingThem(t *testing.T) {
+	_, job, _ := loadStage(t, shipPath)
+	ids := selfStepIDs(job)
+
+	for _, order := range [][2]string{
+		{"tags", "download"},
+		{"download", "sign"},
 		{"install-minisign", "sign"},
 		{"sign", "upload"},
 	} {
@@ -272,140 +466,122 @@ func TestSelfReleaseSignsChecksumsBeforeUploadingThem(t *testing.T) {
 		}
 	}
 
-	// goreleaser publishing on its own would put checksums.txt on the release before its signature.
-	if args := strings.Fields(findSelfStep(t, job, "goreleaser").With["args"]); !slices.Contains(args, "--skip=publish") {
-		t.Errorf("goreleaser args = %v, want --skip=publish", args)
+	tags := findSelfStep(t, job, "tags")
+	if tags.Env["PENDING"] != "${{ inputs.pending }}" || tags.Env["UNFINISHED"] != "${{ inputs.unfinished }}" {
+		t.Errorf("tags step reads %v", tags.Env)
 	}
-	for _, s := range job.Steps {
-		if s.ID != "upload" && strings.Contains(s.Run, "gh release") {
-			t.Errorf("step %q touches the release", s.ID)
-		}
+	if !strings.Contains(tags.Run, `^v[0-9]+\.[0-9]+\.[0-9]+$`) {
+		t.Error("tags step does not check each tag is vX.Y.Z")
 	}
 
-	upload := findSelfStep(t, job, "upload").Run
-	for _, part := range []string{"--clobber", "modyard_*.tar.gz", "checksums.txt", "checksums.txt.minisig"} {
-		if !strings.Contains(upload, part) {
-			t.Errorf("upload step does not upload %q", part)
+	for _, st := range job.Steps {
+		if st.ID != "download" && st.ID != "upload" && strings.Contains(st.Run, "gh release") {
+			t.Errorf("step %q touches the release", st.ID)
+		}
+		if strings.Contains(st.Run, "gh release edit") || strings.Contains(st.Run, "--draft") {
+			t.Errorf("step %q publishes the release", st.ID)
 		}
 	}
+	download := findSelfStep(t, job, "download").Run
+	if !strings.Contains(download, "gh release download") || !strings.Contains(download, "--pattern checksums.txt") {
+		t.Errorf("download step does not download checksums.txt: %q", download)
+	}
+	upload := findSelfStep(t, job, "upload").Run
+	if !strings.Contains(upload, "gh release upload") || !strings.Contains(upload, "--clobber") ||
+		!strings.Contains(upload, "checksums.txt.minisig") {
+		t.Errorf("upload step does not replace checksums.txt.minisig: %q", upload)
+	}
+
 	sign := findSelfStep(t, job, "sign").Run
-	if !strings.Contains(sign, "-S ") || !strings.Contains(sign, "-x \"${dist}/checksums.txt.minisig\"") {
+	if !strings.Contains(sign, "-S ") || !strings.Contains(sign, `-x "${dir}/checksums.txt.minisig"`) {
 		t.Errorf("sign step does not write checksums.txt.minisig: %q", sign)
 	}
-	if !strings.Contains(sign, "-V -p source/modyard/internal/app/minisign.pub") {
+	if !strings.Contains(sign, "-V -p "+minisignPub) {
 		t.Error("sign step does not verify the signature with the key the binaries embed")
 	}
-}
-
-func TestSelfReleaseBuildsTheReleasedTag(t *testing.T) {
-	s, _, _ := loadSelfWorkflow(t)
-	job := s.Jobs["binaries"]
-
-	tag := findSelfStep(t, job, "tag")
-	if tag.Env["RELEASED"] != "${{ needs.release.outputs.released }}" {
-		t.Errorf("tag step reads %q", tag.Env["RELEASED"])
+	if !strings.Contains(sign, `chmod 0600 "$key"`) || !strings.Contains(sign, `printf '%s\n' "$MINISIGN_PASSWORD" |`) {
+		t.Error("sign step does not keep the key in a private file and the password on stdin")
 	}
-	if !strings.Contains(tag.Run, `^v[0-9]+\.[0-9]+\.[0-9]+$`) {
-		t.Error("tag step does not check the tag is vX.Y.Z")
-	}
-
-	var checkouts int
-	for _, st := range job.Steps {
-		if !strings.HasPrefix(st.Uses, "actions/checkout@") {
-			continue
-		}
-		checkouts++
-		if st.With["ref"] != "refs/tags/${{ steps.tag.outputs.tag }}" {
-			t.Errorf("binaries checks out %q", st.With["ref"])
-		}
-	}
-	if checkouts != 1 {
-		t.Errorf("binaries has %d checkouts, want 1", checkouts)
-	}
-
-	g := findSelfStep(t, job, "goreleaser")
-	if g.Env["GORELEASER_CURRENT_TAG"] != "${{ steps.tag.outputs.tag }}" {
-		t.Errorf("goreleaser releases %q", g.Env["GORELEASER_CURRENT_TAG"])
-	}
-	if !regexp.MustCompile(`^v\d+\.\d+\.\d+$`).MatchString(g.With["version"]) {
-		t.Errorf("goreleaser version %q is not pinned", g.With["version"])
-	}
-	if g.With["workdir"] != "source/modyard" || !strings.Contains(g.With["args"], "--config .goreleaser.yaml") {
-		t.Errorf("goreleaser runs with %v", g.With)
+	if cs := checkouts(job); len(cs) != 1 {
+		t.Errorf("ship has %d checkouts, want 1 for %s", len(cs), minisignPub)
 	}
 }
 
 func TestSelfReleaseInstallsTheMinisignTheActionPins(t *testing.T) {
-	s, _, _ := loadSelfWorkflow(t)
+	_, job, _ := loadStage(t, shipPath)
 	a, _ := loadAction(t)
 
-	got := findSelfStep(t, s.Jobs["binaries"], "install-minisign").Env
+	got := findSelfStep(t, job, "install-minisign").Env
 	want := findStep(t, a, "install-minisign").Env
 	if got["MINISIGN_URL"] != want["MINISIGN_LINUX_URL"] || got["MINISIGN_SHA256"] != want["MINISIGN_LINUX_SHA256"] {
-		t.Errorf("modyard-release.yml installs %v, the action pins %s at %s",
+		t.Errorf("modyard-ship.yml installs %v, the action pins %s at %s",
 			got, want["MINISIGN_LINUX_URL"], want["MINISIGN_LINUX_SHA256"])
 	}
 }
 
 func TestSelfReleaseChecksOutWithoutCredentials(t *testing.T) {
-	s, _, _ := loadSelfWorkflow(t)
-
-	for name, job := range s.Jobs {
-		for _, st := range job.Steps {
-			if strings.HasPrefix(st.Uses, "actions/checkout@") && st.With["persist-credentials"] != "false" {
-				t.Errorf("job %s has a checkout that persists credentials", name)
+	for _, path := range stagePaths() {
+		_, job, _ := loadStage(t, path)
+		for _, st := range checkouts(job) {
+			if st.With["persist-credentials"] != "false" {
+				t.Errorf("%s has a checkout that persists credentials", path)
 			}
 		}
 	}
 }
 
 func TestSelfReleaseUsesArePinnedToACommitWithAVersionComment(t *testing.T) {
-	s, _, raw := loadSelfWorkflow(t)
-
-	var parsed int
-	for _, job := range s.Jobs {
+	for _, path := range stagePaths() {
+		_, job, raw := loadStage(t, path)
+		var parsed int
 		for _, st := range job.Steps {
 			if st.Uses != "" && !strings.HasPrefix(st.Uses, "./") {
 				parsed++
 			}
 		}
-	}
-	pinned, errs := externalUses(raw)
-	for _, err := range errs {
-		t.Error(err)
-	}
-	if parsed == 0 || pinned != parsed {
-		t.Errorf("found %d pinned uses lines but %d uses steps", pinned, parsed)
+		pinned, errs := externalUses(raw)
+		for _, err := range errs {
+			t.Errorf("%s: %v", path, err)
+		}
+		if parsed == 0 || pinned != parsed {
+			t.Errorf("%s: found %d pinned uses lines but %d uses steps", path, pinned, parsed)
+		}
 	}
 }
 
 func TestSelfReleaseScriptsHoldNoExpressions(t *testing.T) {
-	_, w, _ := loadSelfWorkflow(t)
-	if got := expressionsInRun(w); len(got) != 0 {
-		t.Errorf("run scripts hold expressions: %v", got)
+	for _, path := range stagePaths() {
+		w, raw := loadWorkflow(t, path)
+		if got := expressionsInRun(w); len(got) != 0 {
+			t.Errorf("%s run scripts hold expressions: %v", path, got)
+		}
+		if strings.Contains(raw, "pull_request_target") {
+			t.Errorf("%s mentions pull_request_target", path)
+		}
 	}
 }
 
-func TestSelfReleaseReadsOnlyItsOwnSecretsAndOnlyThroughEnv(t *testing.T) {
-	s, _, raw := loadSelfWorkflow(t)
-
+func TestSelfReleaseReadsOnlyTheMinisignSecretsAndOnlyToSign(t *testing.T) {
+	_, _, raw := loadStage(t, shipPath)
 	want := []string{"MODYARD_MINISIGN_KEY", "MODYARD_MINISIGN_PASSWORD"}
 	if got := secretNames(raw); !slices.Equal(got, want) {
-		t.Errorf("modyard-release.yml refers to secrets %v, want %v", got, want)
+		t.Errorf("modyard-ship.yml refers to secrets %v, want %v", got, want)
 	}
-	for name, job := range s.Jobs {
+
+	for _, path := range stagePaths() {
+		_, job, _ := loadStage(t, path)
 		for _, st := range job.Steps {
 			for k, v := range st.With {
 				if strings.Contains(v, "secrets.") {
-					t.Errorf("job %s step %q passes a secret as with.%s", name, st.ID, k)
+					t.Errorf("%s step %q passes a secret as with.%s", path, st.ID, k)
 				}
 			}
 			for k, v := range st.Env {
 				if strings.Contains(v, "secrets.") && st.ID != "sign" {
-					t.Errorf("job %s step %q reads a secret into %s", name, st.ID, k)
+					t.Errorf("%s step %q reads a secret into %s", path, st.ID, k)
 				}
 				if strings.Contains(strings.ToLower(k), "token") && v != "${{ github.token }}" {
-					t.Errorf("job %s step %q sets %s to %q, not github.token", name, st.ID, k, v)
+					t.Errorf("%s step %q sets %s to %q, not github.token", path, st.ID, k, v)
 				}
 			}
 		}
@@ -434,7 +610,7 @@ func TestGoreleaserBuildsWhatModyardUpdateSelects(t *testing.T) {
 		}
 	}
 	if _, ok := got["signs"]; ok {
-		t.Error(".goreleaser.yaml signs; the workflow signs checksums.txt with minisign")
+		t.Error(".goreleaser.yaml signs; the ship stage signs checksums.txt with minisign")
 	}
 }
 
@@ -477,13 +653,22 @@ func TestReleaseAssetNamesMatchTheActionAndUpdate(t *testing.T) {
 		}
 	}
 
+	_, build, _ := loadStage(t, buildPath)
+	if stage := findSelfStep(t, build, "stage").Run; !strings.Contains(stage, `"${dist}"/modyard_*.tar.gz "${dist}/checksums.txt"`) {
+		t.Errorf("the build stages %q, not the archives and checksums.txt", stage)
+	}
+	_, ship, _ := loadStage(t, shipPath)
+	if upload := findSelfStep(t, ship, "upload").Run; !strings.Contains(upload, "/checksums.txt.minisig") {
+		t.Errorf("the ship stage uploads %q, not checksums.txt.minisig", upload)
+	}
+
 	builds, _ := got["builds"].([]any)
 	if len(builds) != 1 {
 		t.Fatalf(".goreleaser.yaml has %d builds, want 1", len(builds))
 	}
-	build, _ := builds[0].(map[string]any)
-	goos, _ := build["goos"].([]any)
-	goarch, _ := build["goarch"].([]any)
+	b, _ := builds[0].(map[string]any)
+	goos, _ := b["goos"].([]any)
+	goarch, _ := b["goarch"].([]any)
 	for _, os := range []string{"linux", "darwin"} {
 		if !slices.Contains(goos, any(os)) {
 			t.Errorf(".goreleaser.yaml builds for no %s", os)
