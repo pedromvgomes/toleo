@@ -21,7 +21,7 @@
 #   unfinished release again: each run signs the checksums.txt the Release holds and replaces its
 #   signature.
 #
-# Secrets, all of them repository secrets, read only by the sign step:
+# Secrets, all of them secrets of the `release` environment, read only by the sign step:
 #
 #   MODYARD_MINISIGN_KEY, MODYARD_MINISIGN_PASSWORD
 #       The minisign secret key, the whole of its key file, and its password. Their public half is
@@ -45,6 +45,8 @@ on:
 jobs:
   ship:
     runs-on: ubuntu-latest
+    # The minisign secrets live in the `release` environment, which only the default branch may use.
+    environment: release
     steps:
       - id: tags
         name: Read the releases to sign

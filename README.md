@@ -23,7 +23,7 @@ its [minisign](https://jedisct1.github.io/minisign/) signature. To verify by han
 signature with modyard's public key, then the archive against the checksum list:
 
 ```sh
-minisign -V -P RWRMQyTJ3+9FEWzwCqoO1GAdxkPkGhapxVK3Q5C+2b336T0k7lnFrysy \
+minisign -V -P RWSuder7AXeLxaLFBGGYsDp3yk7CvbXLGB0LjYNMIbXHPHfMp1c0q/J9 \
   -m checksums.txt -x checksums.txt.minisig
 sha256sum --check --ignore-missing checksums.txt
 ```

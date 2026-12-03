@@ -206,7 +206,7 @@ runs:
       env:
         MINISIGN: ${{ steps.install-minisign.outputs.path }}
         RELEASE_DIR: ${{ steps.download.outputs.dir }}
-        MODYARD_PUBLIC_KEY: RWRMQyTJ3+9FEWzwCqoO1GAdxkPkGhapxVK3Q5C+2b336T0k7lnFrysy
+        MODYARD_PUBLIC_KEY: RWSuder7AXeLxaLFBGGYsDp3yk7CvbXLGB0LjYNMIbXHPHfMp1c0q/J9
       run: |
         "$MINISIGN" -V -P "$MODYARD_PUBLIC_KEY" \
           -m "${RELEASE_DIR}/checksums.txt" -x "${RELEASE_DIR}/checksums.txt.minisig"
