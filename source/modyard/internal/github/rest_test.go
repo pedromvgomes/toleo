@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -18,6 +19,8 @@ type seen struct {
 	method, path, rawQuery string
 	header                 http.Header
 	body                   string
+	contentLength          int64
+	transferEncoding       []string
 }
 
 // serve starts a server that records each request and answers with handler.
@@ -26,7 +29,7 @@ func serve(t *testing.T, handler func(w http.ResponseWriter, r *http.Request, n 
 	var reqs []seen
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
-		reqs = append(reqs, seen{r.Method, r.URL.EscapedPath(), r.URL.RawQuery, r.Header.Clone(), string(b)})
+		reqs = append(reqs, seen{r.Method, r.URL.EscapedPath(), r.URL.RawQuery, r.Header.Clone(), string(b), r.ContentLength, r.TransferEncoding})
 		handler(w, r, len(reqs))
 	}))
 	t.Cleanup(srv.Close)
@@ -62,19 +65,14 @@ func checkHeaders(t *testing.T, s seen, hasBody bool) {
 	}
 }
 
-func checkJSON(t *testing.T, got string, want map[string]string) {
+func checkJSON(t *testing.T, got string, want map[string]any) {
 	t.Helper()
-	var m map[string]string
+	var m map[string]any
 	if err := json.Unmarshal([]byte(got), &m); err != nil {
 		t.Fatalf("body %q: %v", got, err)
 	}
-	if len(m) != len(want) {
+	if !reflect.DeepEqual(m, want) {
 		t.Errorf("body = %v, want %v", m, want)
-	}
-	for k, v := range want {
-		if m[k] != v {
-			t.Errorf("body[%s] = %q, want %q", k, m[k], v)
-		}
 	}
 }
 
@@ -186,7 +184,7 @@ func TestCreatePR(t *testing.T) {
 	if s.method != "POST" || s.path != "/repos/own/rep/pulls" {
 		t.Errorf("request = %s %s", s.method, s.path)
 	}
-	checkJSON(t, s.body, map[string]string{"title": "T", "head": "h", "base": "b", "body": "B"})
+	checkJSON(t, s.body, map[string]any{"title": "T", "head": "h", "base": "b", "body": "B"})
 	checkHeaders(t, s, true)
 }
 
@@ -201,7 +199,7 @@ func TestUpdatePR(t *testing.T) {
 	if s.method != "PATCH" || s.path != "/repos/own/rep/pulls/7" {
 		t.Errorf("request = %s %s", s.method, s.path)
 	}
-	checkJSON(t, s.body, map[string]string{"title": "T", "body": "B"})
+	checkJSON(t, s.body, map[string]any{"title": "T", "body": "B"})
 	checkHeaders(t, s, true)
 }
 
@@ -224,7 +222,7 @@ const relJSON = `{"id":9,"tag_name":"v1","name":"N","body":"B","html_url":"https
 func wantRelease(t *testing.T, rel *Release) {
 	t.Helper()
 	want := Release{ID: 9, TagName: "v1", Name: "N", Body: "B", URL: "https://x/rel/9"}
-	if rel == nil || *rel != want {
+	if !reflect.DeepEqual(rel, &want) {
 		t.Errorf("release = %+v, want %+v", rel, want)
 	}
 }
@@ -253,7 +251,7 @@ func TestGetReleaseByTagNotFound(t *testing.T) {
 
 func TestCreateRelease(t *testing.T) {
 	c, reqs := serve(t, reply(201, relJSON))
-	rel, err := c.CreateRelease("v1", "abc123", "N", "B")
+	rel, err := c.CreateRelease("v1", "abc123", "N", "B", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,13 +260,13 @@ func TestCreateRelease(t *testing.T) {
 	if s.method != "POST" || s.path != "/repos/own/rep/releases" {
 		t.Errorf("request = %s %s", s.method, s.path)
 	}
-	checkJSON(t, s.body, map[string]string{"tag_name": "v1", "target_commitish": "abc123", "name": "N", "body": "B"})
+	checkJSON(t, s.body, map[string]any{"tag_name": "v1", "target_commitish": "abc123", "name": "N", "body": "B", "draft": false})
 	checkHeaders(t, s, true)
 }
 
 func TestCreateReleaseError(t *testing.T) {
 	c, _ := serve(t, reply(500, ""))
-	if _, err := c.CreateRelease("v1", "abc123", "N", "B"); err == nil {
+	if _, err := c.CreateRelease("v1", "abc123", "N", "B", false); err == nil {
 		t.Error("want error")
 	}
 }

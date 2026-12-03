@@ -125,7 +125,7 @@ func Publish(d PublishDeps, res Result, o PublishOptions) (Outcome, error) {
 		p := Published{Release: r}
 		name := releaseName(r, res)
 		err := d.Effects.Do(fmt.Sprintf("create release %q for %s", name, r.Tag), func() error {
-			rel, err := gh.CreateRelease(r.Tag, res.Commit, name, bodies[r.Tag])
+			rel, err := gh.CreateRelease(r.Tag, res.Commit, name, bodies[r.Tag], false)
 			if err != nil {
 				return err
 			}

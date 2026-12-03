@@ -2,7 +2,9 @@ package githubtest
 
 import (
 	"errors"
+	"io"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 
@@ -46,23 +48,142 @@ func TestReleases(t *testing.T) {
 	if _, err := f.GetReleaseByTag("v1"); !errors.Is(err, github.ErrNotFound) {
 		t.Fatalf("GetReleaseByTag unknown = %v", err)
 	}
-	r, err := f.CreateRelease("v1", "c1", "one", "notes")
+	r, err := f.CreateRelease("v1", "c1", "one", "notes", false)
 	if err != nil || r.TagName != "v1" || r.ID == 0 {
 		t.Fatalf("CreateRelease = %+v, %v", r, err)
 	}
-	if got := f.CallsTo("CreateRelease"); len(got) != 1 || !reflect.DeepEqual(got[0].Args, []any{"v1", "c1", "one", "notes"}) {
+	if got := f.CallsTo("CreateRelease"); len(got) != 1 || !reflect.DeepEqual(got[0].Args, []any{"v1", "c1", "one", "notes", false}) {
 		t.Fatalf("CreateRelease calls = %+v, want the target recorded", got)
 	}
-	r2, _ := f.CreateRelease("v2", "c2", "two", "")
+	r2, _ := f.CreateRelease("v2", "c2", "two", "", false)
 	if r2.ID == r.ID {
 		t.Fatal("release IDs collide")
 	}
 	got, err := f.GetReleaseByTag("v1")
-	if err != nil || *got != *r {
+	if err != nil || !reflect.DeepEqual(got, r) {
 		t.Fatalf("GetReleaseByTag = %+v, %v", got, err)
 	}
-	if _, err := f.CreateRelease("v1", "c1", "dup", ""); err == nil {
+	if _, err := f.CreateRelease("v1", "c1", "dup", "", false); err == nil {
 		t.Fatal("CreateRelease for an existing tag succeeded")
+	}
+}
+
+func TestDraftIsFoundButHiddenFromTheTagLookup(t *testing.T) {
+	f := NewFake()
+	d, err := f.CreateRelease("v1", "c1", "one", "notes", true)
+	if err != nil || !d.Draft || !strings.HasSuffix(d.UploadURL, "/releases/1/assets{?name,label}") {
+		t.Fatalf("CreateRelease draft = %+v, %v", d, err)
+	}
+	if _, err := f.GetReleaseByTag("v1"); !errors.Is(err, github.ErrNotFound) {
+		t.Fatalf("GetReleaseByTag of a draft = %v, want ErrNotFound", err)
+	}
+	got, err := f.FindRelease("v1")
+	if err != nil || !reflect.DeepEqual(got, d) {
+		t.Fatalf("FindRelease = %+v, %v, want the draft", got, err)
+	}
+	if _, err := f.FindRelease("v2"); !errors.Is(err, github.ErrNotFound) {
+		t.Fatalf("FindRelease unknown = %v", err)
+	}
+	if _, err := f.CreateRelease("v1", "c1", "dup", "", false); err == nil {
+		t.Fatal("CreateRelease for a tag with a draft succeeded")
+	}
+	pub, err := f.PublishRelease(d.ID)
+	if err != nil || pub.Draft || pub.TagName != "v1" {
+		t.Fatalf("PublishRelease = %+v, %v", pub, err)
+	}
+	if got, err := f.GetReleaseByTag("v1"); err != nil || got.Draft {
+		t.Fatalf("GetReleaseByTag after publishing = %+v, %v", got, err)
+	}
+	if _, err := f.PublishRelease(99); !errors.Is(err, github.ErrNotFound) {
+		t.Fatalf("PublishRelease unknown = %v", err)
+	}
+}
+
+func TestAssetsUploadReplaceAndDelete(t *testing.T) {
+	f := NewFake()
+	rel, _ := f.CreateRelease("v1", "c1", "one", "", true)
+	if err := f.UploadAsset(*rel, "my file.tar.gz", strings.NewReader("one"), "application/gzip"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.CallsTo("UploadAsset"); len(got) != 1 || !reflect.DeepEqual(got[0].Args, []any{rel.ID, "my file.tar.gz", "application/gzip"}) {
+		t.Fatalf("UploadAsset calls = %+v", got)
+	}
+	if b, ok := f.Asset("v1", "my.file.tar.gz"); !ok || string(b) != "one" {
+		t.Fatalf("Asset = %q, %v, want it stored under the normalised name", b, ok)
+	}
+	err := f.UploadAsset(*rel, "my.file.tar.gz", strings.NewReader("two"), "application/gzip")
+	if err == nil || !strings.Contains(err.Error(), "422") {
+		t.Fatalf("second upload of the same name = %v, want a 422", err)
+	}
+	found, _ := f.FindRelease("v1")
+	if len(found.Assets) != 1 || found.Assets[0].Name != "my.file.tar.gz" {
+		t.Fatalf("assets = %+v", found.Assets)
+	}
+	if err := f.DeleteAsset(found.Assets[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.Asset("v1", "my.file.tar.gz"); ok {
+		t.Fatal("deleted asset still readable")
+	}
+	if err := f.DeleteAsset(found.Assets[0].ID); !errors.Is(err, github.ErrNotFound) {
+		t.Fatalf("DeleteAsset of a deleted asset = %v", err)
+	}
+	// A reader left at its end is read again from the start.
+	body := strings.NewReader("two")
+	_, _ = io.ReadAll(body)
+	if err := f.UploadAsset(*rel, "my file.tar.gz", body, "application/gzip"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := f.Asset("v1", "my.file.tar.gz"); string(b) != "two" {
+		t.Fatalf("replaced asset = %q", b)
+	}
+	if rels := f.Releases(); len(rels) != 1 || len(rels[0].Assets) != 1 || rels[0].Assets[0].ID == found.Assets[0].ID {
+		t.Fatalf("Releases = %+v", rels)
+	}
+}
+
+func TestUploadAssetFailures(t *testing.T) {
+	f := NewFake()
+	if err := f.UploadAsset(github.Release{ID: 7}, "a", strings.NewReader("x"), "text/plain"); !errors.Is(err, github.ErrNotFound) {
+		t.Fatalf("upload to an unknown release = %v", err)
+	}
+	rel, _ := f.CreateRelease("v1", "c1", "one", "", true)
+	if err := f.UploadAsset(*rel, "a", badSeeker{}, "text/plain"); err == nil || !strings.Contains(err.Error(), "seek") {
+		t.Fatalf("upload of an unseekable body = %v", err)
+	}
+	if err := f.UploadAsset(*rel, "a", badReader{}, "text/plain"); err == nil || !strings.Contains(err.Error(), "read") {
+		t.Fatalf("upload of an unreadable body = %v", err)
+	}
+	if _, ok := f.Asset("v1", "a"); ok {
+		t.Fatal("a failed upload stored an asset")
+	}
+	if _, ok := f.Asset("v9", "a"); ok {
+		t.Fatal("Asset of an unknown tag found one")
+	}
+}
+
+type badSeeker struct{ io.Reader }
+
+func (badSeeker) Seek(int64, int) (int64, error) { return 0, errors.New("seek refused") }
+
+type badReader struct{}
+
+func (badReader) Read([]byte) (int, error)       { return 0, errors.New("read refused") }
+func (badReader) Seek(int64, int) (int64, error) { return 0, nil }
+
+func TestReleasesListsInCreationOrder(t *testing.T) {
+	f := NewFake()
+	for _, tag := range []string{"z", "a", "m"} {
+		if _, err := f.CreateRelease(tag, "c", tag, "", tag == "a"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var tags []string
+	for _, r := range f.Releases() {
+		tags = append(tags, r.TagName)
+	}
+	if !reflect.DeepEqual(tags, []string{"z", "a", "m"}) {
+		t.Fatalf("Releases tags = %v", tags)
 	}
 }
 
@@ -72,7 +193,13 @@ func TestFailInjection(t *testing.T) {
 		"CreatePR":        func(f *Fake) error { _, err := f.CreatePR("h", "b", "t", ""); return err },
 		"UpdatePR":        func(f *Fake) error { _, err := f.UpdatePR(1, "t", ""); return err },
 		"GetReleaseByTag": func(f *Fake) error { _, err := f.GetReleaseByTag("v1"); return err },
-		"CreateRelease":   func(f *Fake) error { _, err := f.CreateRelease("v1", "c1", "n", ""); return err },
+		"CreateRelease":   func(f *Fake) error { _, err := f.CreateRelease("v1", "c1", "n", "", false); return err },
+		"FindRelease":     func(f *Fake) error { _, err := f.FindRelease("v1"); return err },
+		"UploadAsset": func(f *Fake) error {
+			return f.UploadAsset(github.Release{ID: 1}, "a.zip", strings.NewReader("x"), "application/zip")
+		},
+		"DeleteAsset":    func(f *Fake) error { return f.DeleteAsset(1) },
+		"PublishRelease": func(f *Fake) error { _, err := f.PublishRelease(1); return err },
 	}
 	for method, call := range calls {
 		t.Run(method, func(t *testing.T) {
@@ -84,7 +211,7 @@ func TestFailInjection(t *testing.T) {
 			if len(f.CallsTo(method)) != 1 {
 				t.Fatal("failed call not recorded")
 			}
-			if len(f.PRs()) != 0 {
+			if len(f.PRs()) != 0 || len(f.Releases()) != 0 {
 				t.Fatal("failed call changed state")
 			}
 			f.Fail(method, nil)

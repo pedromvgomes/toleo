@@ -2,7 +2,9 @@
 package githubtest
 
 import (
+	"cmp"
 	"fmt"
+	"io"
 	"slices"
 	"sync"
 
@@ -25,15 +27,19 @@ type Fake struct {
 	calls       []Call
 	failures    map[string]error
 	nextRelease int64
+	// assets holds each uploaded asset's bytes by asset id.
+	assets    map[int64][]byte
+	nextAsset int64
 }
 
 var _ github.Client = (*Fake)(nil)
 
-// NewFake returns an empty Fake with no pull requests, or releases.
+// NewFake returns an empty Fake with no pull requests or releases.
 func NewFake() *Fake {
 	return &Fake{
 		releases: map[string]github.Release{},
 		failures: map[string]error{},
+		assets:   map[int64][]byte{},
 	}
 }
 
@@ -134,7 +140,48 @@ func (f *Fake) UpdatePR(number int, title, body string) (*github.PR, error) {
 	return nil, github.ErrNotFound
 }
 
-// GetReleaseByTag returns the release for tag, or github.ErrNotFound.
+// Releases returns a copy of every release, drafts included, in creation order.
+func (f *Fake) Releases() []github.Release {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]github.Release, 0, len(f.releases))
+	for _, r := range f.releases {
+		out = append(out, cloneRelease(r))
+	}
+	slices.SortFunc(out, func(a, b github.Release) int { return cmp.Compare(a.ID, b.ID) })
+	return out
+}
+
+// Asset returns the bytes of the asset stored as name on the release for tag, and
+// whether there is one. name is matched as stored, after github.AssetName.
+func (f *Fake) Asset(tag, name string) ([]byte, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, a := range f.releases[tag].Assets {
+		if a.Name == name {
+			return slices.Clone(f.assets[a.ID]), true
+		}
+	}
+	return nil, false
+}
+
+func cloneRelease(r github.Release) github.Release {
+	r.Assets = slices.Clone(r.Assets)
+	return r
+}
+
+// releaseByID returns the tag of the release with id. The caller holds mu.
+func (f *Fake) releaseByID(id int64) (string, bool) {
+	for tag, r := range f.releases {
+		if r.ID == id {
+			return tag, true
+		}
+	}
+	return "", false
+}
+
+// GetReleaseByTag returns the published release for tag, or github.ErrNotFound. A draft
+// reads as github.ErrNotFound, as it does from GitHub's tag endpoint.
 func (f *Fake) GetReleaseByTag(tag string) (*github.Release, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -142,18 +189,34 @@ func (f *Fake) GetReleaseByTag(tag string) (*github.Release, error) {
 		return nil, err
 	}
 	r, ok := f.releases[tag]
-	if !ok {
+	if !ok || r.Draft {
 		return nil, github.ErrNotFound
 	}
+	r = cloneRelease(r)
 	return &r, nil
 }
 
-// CreateRelease creates the release for tag, and errors when tag already has one. The
-// Fake holds no tags, so target is only recorded.
-func (f *Fake) CreateRelease(tag, target, name, body string) (*github.Release, error) {
+// FindRelease returns the release for tag, draft or published, or github.ErrNotFound.
+func (f *Fake) FindRelease(tag string) (*github.Release, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if err := f.begin("CreateRelease", tag, target, name, body); err != nil {
+	if err := f.begin("FindRelease", tag); err != nil {
+		return nil, err
+	}
+	r, ok := f.releases[tag]
+	if !ok {
+		return nil, github.ErrNotFound
+	}
+	r = cloneRelease(r)
+	return &r, nil
+}
+
+// CreateRelease creates the release for tag, and errors when tag already has one, draft
+// or published. The Fake holds no tags, so target is only recorded.
+func (f *Fake) CreateRelease(tag, target, name, body string, draft bool) (*github.Release, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.begin("CreateRelease", tag, target, name, body, draft); err != nil {
 		return nil, err
 	}
 	if _, ok := f.releases[tag]; ok {
@@ -161,12 +224,87 @@ func (f *Fake) CreateRelease(tag, target, name, body string) (*github.Release, e
 	}
 	f.nextRelease++
 	r := github.Release{
-		ID:      f.nextRelease,
-		TagName: tag,
-		Name:    name,
-		Body:    body,
-		URL:     "https://github.com/fake/repo/releases/tag/" + tag,
+		ID:        f.nextRelease,
+		TagName:   tag,
+		Name:      name,
+		Body:      body,
+		URL:       "https://github.com/fake/repo/releases/tag/" + tag,
+		Draft:     draft,
+		UploadURL: fmt.Sprintf("https://uploads.github.com/repos/fake/repo/releases/%d/assets{?name,label}", f.nextRelease),
 	}
 	f.releases[tag] = r
+	r = cloneRelease(r)
+	return &r, nil
+}
+
+// UploadAsset stores body as an asset of rel under github.AssetName(name). It returns
+// github.ErrNotFound when rel does not exist, and a 422 error, as GitHub does, when the
+// release already has an asset of that name. Only the call's name and content type are
+// recorded, not the bytes.
+func (f *Fake) UploadAsset(rel github.Release, name string, body io.ReadSeeker, contentType string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.begin("UploadAsset", rel.ID, name, contentType); err != nil {
+		return err
+	}
+	tag, ok := f.releaseByID(rel.ID)
+	if !ok {
+		return github.ErrNotFound
+	}
+	stored := github.AssetName(name)
+	r := f.releases[tag]
+	for _, a := range r.Assets {
+		if a.Name == stored {
+			return fmt.Errorf("githubtest: upload %s to release %d: status 422: asset already_exists", stored, rel.ID)
+		}
+	}
+	if _, err := body.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	data, err := io.ReadAll(body)
+	if err != nil {
+		return err
+	}
+	f.nextAsset++
+	f.assets[f.nextAsset] = data
+	r.Assets = append(slices.Clone(r.Assets), github.Asset{ID: f.nextAsset, Name: stored})
+	f.releases[tag] = r
+	return nil
+}
+
+// DeleteAsset deletes the asset with id from its release, or returns github.ErrNotFound.
+func (f *Fake) DeleteAsset(id int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.begin("DeleteAsset", id); err != nil {
+		return err
+	}
+	for tag, r := range f.releases {
+		i := slices.IndexFunc(r.Assets, func(a github.Asset) bool { return a.ID == id })
+		if i >= 0 {
+			r.Assets = slices.Delete(slices.Clone(r.Assets), i, i+1)
+			f.releases[tag] = r
+			delete(f.assets, id)
+			return nil
+		}
+	}
+	return github.ErrNotFound
+}
+
+// PublishRelease clears Draft on the release with id, or returns github.ErrNotFound.
+func (f *Fake) PublishRelease(id int64) (*github.Release, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.begin("PublishRelease", id); err != nil {
+		return nil, err
+	}
+	tag, ok := f.releaseByID(id)
+	if !ok {
+		return nil, github.ErrNotFound
+	}
+	r := f.releases[tag]
+	r.Draft = false
+	f.releases[tag] = r
+	r = cloneRelease(r)
 	return &r, nil
 }

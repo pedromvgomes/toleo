@@ -81,15 +81,27 @@ func (w wirePR) pr() *PR {
 }
 
 type wireRelease struct {
-	ID      int64  `json:"id"`
-	TagName string `json:"tag_name"`
-	Name    string `json:"name"`
-	Body    string `json:"body"`
-	HTMLURL string `json:"html_url"`
+	ID        int64       `json:"id"`
+	TagName   string      `json:"tag_name"`
+	Name      string      `json:"name"`
+	Body      string      `json:"body"`
+	HTMLURL   string      `json:"html_url"`
+	Draft     bool        `json:"draft"`
+	UploadURL string      `json:"upload_url"`
+	Assets    []wireAsset `json:"assets"`
+}
+
+type wireAsset struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
 }
 
 func (w wireRelease) release() *Release {
-	return &Release{ID: w.ID, TagName: w.TagName, Name: w.Name, Body: w.Body, URL: w.HTMLURL}
+	rel := &Release{ID: w.ID, TagName: w.TagName, Name: w.Name, Body: w.Body, URL: w.HTMLURL, Draft: w.Draft, UploadURL: w.UploadURL}
+	for _, a := range w.Assets {
+		rel.Assets = append(rel.Assets, Asset(a))
+	}
+	return rel
 }
 
 // repoPath returns the escaped API path of the repository followed by suffix.
@@ -147,10 +159,79 @@ func (r *REST) GetReleaseByTag(tag string) (*Release, error) {
 
 // CreateRelease creates a release for tag, sending target as target_commitish so a tag
 // GitHub has to create lands on target. GitHub ignores target for a tag that exists.
-func (r *REST) CreateRelease(tag, target, name, body string) (*Release, error) {
+func (r *REST) CreateRelease(tag, target, name, body string, draft bool) (*Release, error) {
 	var w wireRelease
-	in := map[string]string{"tag_name": tag, "target_commitish": target, "name": name, "body": body}
+	in := map[string]any{"tag_name": tag, "target_commitish": target, "name": name, "body": body, "draft": draft}
 	if _, err := r.send(http.MethodPost, r.repoPath("/releases"), in, &w); err != nil {
+		return nil, err
+	}
+	return w.release(), nil
+}
+
+// FindRelease lists the repository's releases and returns the first whose tag_name is
+// tag. GET /releases/tags/{tag} never returns a draft, so the list is the only way to
+// find one.
+func (r *REST) FindRelease(tag string) (*Release, error) {
+	var found *Release
+	err := getAll(r, r.repoPath("/releases?per_page=100"), func(page []wireRelease) {
+		for _, w := range page {
+			if found == nil && w.TagName == tag {
+				found = w.release()
+			}
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	if found == nil {
+		return nil, fmt.Errorf("github: release for tag %q: %w", tag, ErrNotFound)
+	}
+	return found, nil
+}
+
+// UploadAsset posts body to rel's upload URL as asset name. The upload URL is used as
+// GitHub returned it, because its host is not the API's (uploads.github.com, or
+// /api/uploads on GitHub Enterprise Server); a URL that is not http or https is refused.
+// The body is sent with an explicit Content-Length, never chunked, which the upload
+// endpoint requires.
+func (r *REST) UploadAsset(rel Release, name string, body io.ReadSeeker, contentType string) error {
+	template, _, _ := strings.Cut(rel.UploadURL, "{")
+	u, err := url.Parse(template)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("github: release %d has upload URL %q, want an http or https URL", rel.ID, rel.UploadURL)
+	}
+	u.RawQuery = url.Values{"name": {name}}.Encode()
+	size, err := body.Seek(0, io.SeekEnd)
+	if err == nil {
+		_, err = body.Seek(0, io.SeekStart)
+	}
+	if err != nil {
+		return fmt.Errorf("github: upload %s to release %d: %w", name, rel.ID, err)
+	}
+	// The request takes no ownership of body: closing it is the caller's business.
+	var content io.Reader = io.NopCloser(body)
+	if size == 0 {
+		content = http.NoBody
+	}
+	// u is an absolute http(s) URL parsed above, so building the request cannot fail.
+	req, _ := http.NewRequest(http.MethodPost, u.String(), content)
+	req.ContentLength = size
+	req.Header.Set("Content-Type", contentType)
+	_, err = r.do(req, nil)
+	return err
+}
+
+// DeleteAsset deletes the release asset with id.
+func (r *REST) DeleteAsset(id int64) error {
+	_, err := r.send(http.MethodDelete, r.repoPath("/releases/assets/"+strconv.FormatInt(id, 10)), nil, nil)
+	return err
+}
+
+// PublishRelease sets draft to false on the release with id.
+func (r *REST) PublishRelease(id int64) (*Release, error) {
+	var w wireRelease
+	in := map[string]any{"draft": false}
+	if _, err := r.send(http.MethodPatch, r.repoPath("/releases/"+strconv.FormatInt(id, 10)), in, &w); err != nil {
 		return nil, err
 	}
 	return w.release(), nil
@@ -192,12 +273,12 @@ func (r *REST) nextPage(links []string) (string, error) {
 	return "", nil
 }
 
-// send performs one request. target is the escaped path and query below the API base.
-// A non-nil in is sent as JSON; a non-nil out receives the decoded response.
+// send performs one JSON request. target is the escaped path and query below the API
+// base. A non-nil in is sent as JSON; a non-nil out receives the decoded response.
 func (r *REST) send(method, target string, in, out any) (http.Header, error) {
 	var body io.Reader
 	if in != nil {
-		// Every body is a map of strings, which always marshals.
+		// Every body is a map of strings and booleans, which always marshals.
 		raw, _ := json.Marshal(in)
 		body = bytes.NewReader(raw)
 	}
@@ -205,13 +286,20 @@ func (r *REST) send(method, target string, in, out any) (http.Header, error) {
 	if err != nil {
 		return nil, fmt.Errorf("github: build %s %s: %w", method, target, err)
 	}
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return r.do(req, out)
+}
+
+// do authenticates req, performs it and maps a non-2xx response to an error. A non-nil
+// out receives the decoded response.
+func (r *REST) do(req *http.Request, out any) (http.Header, error) {
+	method := req.Method
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("Authorization", "Bearer "+r.token)
 	req.Header.Set("X-GitHub-Api-Version", apiVersion)
 	req.Header.Set("User-Agent", userAgent)
-	if in != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
 	resp, err := r.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("github: %s %s: %w", method, req.URL.Path, err)

@@ -1,0 +1,271 @@
+package github
+
+import (
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+const draftJSON = `{"id":9,"tag_name":"v1","name":"N","body":"B","html_url":"https://x/rel/9","draft":true,` +
+	`"upload_url":"https://uploads.example/repos/own/rep/releases/9/assets{?name,label}",` +
+	`"assets":[{"id":3,"name":"a.zip"},{"id":4,"name":"b.tar.gz"}]}`
+
+var draft = Release{
+	ID: 9, TagName: "v1", Name: "N", Body: "B", URL: "https://x/rel/9", Draft: true,
+	UploadURL: "https://uploads.example/repos/own/rep/releases/9/assets{?name,label}",
+	Assets:    []Asset{{ID: 3, Name: "a.zip"}, {ID: 4, Name: "b.tar.gz"}},
+}
+
+func TestCreateDraftRelease(t *testing.T) {
+	c, reqs := serve(t, reply(201, draftJSON))
+	rel, err := c.CreateRelease("v1", "abc123", "N", "B", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(rel, &draft) {
+		t.Errorf("release = %+v, want %+v", rel, draft)
+	}
+	checkJSON(t, (*reqs)[0].body, map[string]any{"tag_name": "v1", "target_commitish": "abc123", "name": "N", "body": "B", "draft": true})
+}
+
+func TestFindReleaseFindsADraftOnALaterPage(t *testing.T) {
+	var base string
+	c, reqs := serve(t, func(w http.ResponseWriter, _ *http.Request, n int) {
+		if n == 1 {
+			w.Header().Add("Link", `<`+base+`/repos/own/rep/releases?per_page=100&page=2>; rel="next"`)
+			_, _ = io.WriteString(w, `[{"id":1,"tag_name":"v0"}]`)
+			return
+		}
+		_, _ = io.WriteString(w, `[{"id":2,"tag_name":"v2"},`+draftJSON+`]`)
+	})
+	base = c.base
+	rel, err := c.FindRelease("v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(rel, &draft) {
+		t.Errorf("release = %+v, want %+v", rel, draft)
+	}
+	if len(*reqs) != 2 {
+		t.Fatalf("requests = %+v, want two pages", *reqs)
+	}
+	first, second := (*reqs)[0], (*reqs)[1]
+	if first.method != "GET" || first.path != "/repos/own/rep/releases" || first.rawQuery != "per_page=100" {
+		t.Errorf("first request = %s %s?%s", first.method, first.path, first.rawQuery)
+	}
+	if second.rawQuery != "per_page=100&page=2" {
+		t.Errorf("second query = %q", second.rawQuery)
+	}
+	checkHeaders(t, first, false)
+}
+
+func TestFindReleaseReturnsTheFirstMatch(t *testing.T) {
+	c, _ := serve(t, reply(200, `[{"id":5,"tag_name":"v1","draft":true},{"id":6,"tag_name":"v1"}]`))
+	rel, err := c.FindRelease("v1")
+	if err != nil || rel.ID != 5 || !rel.Draft || rel.Assets != nil {
+		t.Errorf("got %+v, %v", rel, err)
+	}
+}
+
+func TestFindReleaseWithoutAMatchIsNotFound(t *testing.T) {
+	c, _ := serve(t, reply(200, `[{"id":1,"tag_name":"v0"}]`))
+	rel, err := c.FindRelease("mod/v1.0.0")
+	if rel != nil || !errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), `"mod/v1.0.0"`) {
+		t.Errorf("got %+v, %v", rel, err)
+	}
+}
+
+func TestFindReleaseMalformedJSON(t *testing.T) {
+	c, _ := serve(t, reply(200, `{"id":1}`))
+	if _, err := c.FindRelease("v1"); err == nil || !strings.Contains(err.Error(), "decode") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestUploadAssetPostsTheRawBodyWithItsLength(t *testing.T) {
+	c, reqs := serve(t, reply(201, `{"id":3,"name":"my.file.tar.gz"}`))
+	path := filepath.Join(t.TempDir(), "asset")
+	if err := os.WriteFile(path, []byte("archive bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	_, _ = io.ReadAll(f)
+
+	rel := Release{ID: 9, UploadURL: c.base + "/api/uploads/repos/own/rep/releases/9/assets{?name,label}"}
+	if err := c.UploadAsset(rel, "my file.tar.gz", f, "application/gzip"); err != nil {
+		t.Fatal(err)
+	}
+	s := (*reqs)[0]
+	if s.method != "POST" || s.path != "/api/uploads/repos/own/rep/releases/9/assets" || s.rawQuery != "name=my+file.tar.gz" {
+		t.Errorf("request = %s %s?%s", s.method, s.path, s.rawQuery)
+	}
+	if s.body != "archive bytes" || s.contentLength != int64(len("archive bytes")) || len(s.transferEncoding) != 0 {
+		t.Errorf("body %q, length %d, transfer encoding %v; want the whole file with its length", s.body, s.contentLength, s.transferEncoding)
+	}
+	if ct := s.header.Get("Content-Type"); ct != "application/gzip" {
+		t.Errorf("Content-Type = %q", ct)
+	}
+	for k, v := range map[string]string{
+		"Authorization":        "Bearer " + testToken,
+		"Accept":               "application/vnd.github+json",
+		"X-GitHub-Api-Version": "2022-11-28",
+		"User-Agent":           "modyard",
+	} {
+		if got := s.header.Get(k); got != v {
+			t.Errorf("%s = %q, want %q", k, got, v)
+		}
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		t.Errorf("the body was closed by the upload: %v", err)
+	}
+}
+
+func TestUploadAssetOfAnEmptyBodySendsAZeroLength(t *testing.T) {
+	c, reqs := serve(t, reply(201, `{}`))
+	rel := Release{ID: 9, UploadURL: c.base + "/repos/own/rep/releases/9/assets"}
+	if err := c.UploadAsset(rel, "empty", strings.NewReader(""), "text/plain"); err != nil {
+		t.Fatal(err)
+	}
+	s := (*reqs)[0]
+	if s.contentLength != 0 || len(s.transferEncoding) != 0 || s.rawQuery != "name=empty" {
+		t.Errorf("length %d, transfer encoding %v, query %q", s.contentLength, s.transferEncoding, s.rawQuery)
+	}
+}
+
+func TestUploadAssetRefusesAnUploadURLThatIsNotHTTP(t *testing.T) {
+	for _, u := range []string{"", "/repos/own/rep/releases/9/assets{?name,label}", "ftp://uploads.example/assets{?name}", "http://[::1{?name}"} {
+		t.Run(u, func(t *testing.T) {
+			c, reqs := serve(t, reply(201, `{}`))
+			err := c.UploadAsset(Release{ID: 9, UploadURL: u}, "a", strings.NewReader("x"), "text/plain")
+			if err == nil || !strings.Contains(err.Error(), "want an http or https URL") || strings.Contains(err.Error(), testToken) {
+				t.Errorf("err = %v", err)
+			}
+			if len(*reqs) != 0 {
+				t.Errorf("requests = %+v, want none", *reqs)
+			}
+		})
+	}
+}
+
+type unseekable struct{ io.Reader }
+
+func (unseekable) Seek(int64, int) (int64, error) { return 0, errors.New("not seekable") }
+
+func TestUploadAssetOfAnUnseekableBodyFails(t *testing.T) {
+	c, reqs := serve(t, reply(201, `{}`))
+	rel := Release{ID: 9, UploadURL: c.base + "/assets"}
+	err := c.UploadAsset(rel, "a", unseekable{strings.NewReader("x")}, "text/plain")
+	if err == nil || !strings.Contains(err.Error(), "not seekable") || len(*reqs) != 0 {
+		t.Errorf("err = %v, requests = %d", err, len(*reqs))
+	}
+}
+
+func TestDeleteAsset(t *testing.T) {
+	c, reqs := serve(t, reply(204, ""))
+	if err := c.DeleteAsset(5); err != nil {
+		t.Fatal(err)
+	}
+	s := (*reqs)[0]
+	if s.method != "DELETE" || s.path != "/repos/own/rep/releases/assets/5" || s.body != "" {
+		t.Errorf("request = %s %s %q", s.method, s.path, s.body)
+	}
+	checkHeaders(t, s, false)
+}
+
+func TestPublishRelease(t *testing.T) {
+	c, reqs := serve(t, reply(200, relJSON))
+	rel, err := c.PublishRelease(9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRelease(t, rel)
+	s := (*reqs)[0]
+	if s.method != "PATCH" || s.path != "/repos/own/rep/releases/9" {
+		t.Errorf("request = %s %s", s.method, s.path)
+	}
+	checkJSON(t, s.body, map[string]any{"draft": false})
+	checkHeaders(t, s, true)
+}
+
+func TestPublishReleaseMalformedJSON(t *testing.T) {
+	c, _ := serve(t, reply(200, "{not json"))
+	if _, err := c.PublishRelease(9); err == nil || !strings.Contains(err.Error(), "decode") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestReleaseEndpointsMapErrors(t *testing.T) {
+	calls := map[string]struct {
+		path string
+		call func(c *REST) error
+	}{
+		"CreateRelease": {"/repos/own/rep/releases", func(c *REST) error { _, err := c.CreateRelease("v1", "c", "n", "", true); return err }},
+		"FindRelease":   {"/repos/own/rep/releases", func(c *REST) error { _, err := c.FindRelease("v1"); return err }},
+		"UploadAsset": {"/uploads/9/assets", func(c *REST) error {
+			return c.UploadAsset(Release{ID: 9, UploadURL: c.base + "/uploads/9/assets{?name,label}"}, "a", strings.NewReader("x"), "text/plain")
+		}},
+		"DeleteAsset":    {"/repos/own/rep/releases/assets/5", func(c *REST) error { return c.DeleteAsset(5) }},
+		"PublishRelease": {"/repos/own/rep/releases/9", func(c *REST) error { _, err := c.PublishRelease(9); return err }},
+	}
+	statuses := []struct {
+		status int
+		is     error
+		text   string
+	}{
+		{401, ErrUnauthorized, "Bad things"},
+		{403, ErrUnauthorized, "Bad things"},
+		{404, ErrNotFound, "Bad things"},
+		{422, nil, "status 422: Bad things"},
+		{500, nil, "status 500: Bad things"},
+	}
+	for name, tc := range calls {
+		for _, st := range statuses {
+			t.Run(name+"/"+http.StatusText(st.status), func(t *testing.T) {
+				c, _ := serve(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+					w.WriteHeader(st.status)
+					_, _ = io.WriteString(w, `{"message":"Bad things"}`)
+				})
+				err := tc.call(c)
+				if err == nil {
+					t.Fatal("want error")
+				}
+				if st.is != nil && !errors.Is(err, st.is) {
+					t.Errorf("err = %v, want %v", err, st.is)
+				}
+				for _, want := range []string{tc.path, st.text} {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("err %q lacks %q", err, want)
+					}
+				}
+				if strings.Contains(err.Error(), testToken) {
+					t.Errorf("err leaks token: %v", err)
+				}
+			})
+		}
+	}
+}
+
+func TestAssetName(t *testing.T) {
+	tests := map[string]string{
+		"modyard_0.1.0_linux_amd64.tar.gz": "modyard_0.1.0_linux_amd64.tar.gz",
+		"checksums.txt.minisig":            "checksums.txt.minisig",
+		"v1.0.0+build-7.zip":               "v1.0.0+build-7.zip",
+		"my file (1).zip":                  "my.file..1..zip",
+		"a/b:c":                            "a.b.c",
+		"naïve.txt":                        "na.ve.txt",
+	}
+	for in, want := range tests {
+		if got := AssetName(in); got != want {
+			t.Errorf("AssetName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
