@@ -1,0 +1,154 @@
+# release-pr — the verification of a release pull request, as a reusable workflow.
+#
+# A caller calls it on the pull request that `modyard release` opens, which changes
+# .modyard/release.yaml. It builds and tests the modules the release plan releases against the
+# planned versions of their workspace dependencies, served by a local module proxy, so they build
+# as their consumers will, and runs the release branch's checks. It is the one place
+# `modyard check --release` runs.
+#
+# The job holds contents: read and takes no secret: verifying a release pull request reads the
+# caller's checkout and nothing else. Only tag.yml and announce.yml write, because they push tags
+# and create and publish Releases.
+#
+# A caller whose workflow runs only on the pull requests that change .modyard/release.yaml does
+# not make this job a required check: on every other pull request the workflow does not start,
+# and a required check that never reports leaves the pull request waiting forever.
+#
+# The job checks out the caller, then vipengele/modyard at modyard-ref into .modyard-action, and
+# runs modyard through the action at the root of that checkout. modyard skips hidden directories
+# when it looks for modules and `./...` skips them too, so .modyard-action is never mistaken for a
+# module of the caller.
+#
+# The action at .modyard-action is a local action, which knows no ref of its own, so the workflow
+# resolves the modyard release it installs before the first step that runs it: the version input
+# when it is set, and otherwise the highest vX.Y.Z release tag that modyard-ref points at. A
+# modyard-ref that no release tag points at, a branch or a commit, fails until version names the
+# release to install.
+#
+# modyard-ref, not the ref release-pr.yml is called at, selects the vipengele/modyard commit whose
+# action runs and whose release binary is installed. A tag such as v1 is
+# a mutable ref: whoever moves it changes that code. A caller who pins release-pr.yml by commit SHA
+# also sets modyard-ref to that same SHA, so the pin covers the code that runs.
+#
+# No expression is expanded into a script: the commands travel through the action's `with:`
+# inputs, and the scripts that read an input or a step's output read it from `env:`.
+name: release-pr
+
+on:
+  workflow_call:
+    inputs:
+      modyard-ref:
+        description: >-
+          The ref of vipengele/modyard whose action runs and whose release binary is installed.
+          A tag such as v1 is a mutable ref; a caller who pins release-pr.yml by commit SHA sets
+          this to that same SHA, so the pin covers the code that runs.
+        type: string
+        default: v1
+      version:
+        description: >-
+          The modyard release the action installs, as its `version` input takes it. Empty means
+          the highest vX.Y.Z release tag that modyard-ref points at, and fails when modyard-ref
+          is a branch or a commit that no release tag points at. `source` builds modyard from the
+          checkout of modyard-ref instead.
+        type: string
+        default: ""
+      go-version:
+        description: >-
+          The Go version the action sets up. Empty means the highest `go` directive among the
+          workspace modules.
+        type: string
+        default: ""
+      build-command:
+        description: >-
+          The command that builds one module, run in every planned module's directory. It is split
+          into words on whitespace and run without a shell, so quotes, pipes and variables are not
+          interpreted.
+        type: string
+        default: go build ./...
+      test-command:
+        description: >-
+          The command that tests one module, run in every planned module's directory and split like
+          build-command.
+        type: string
+        default: go test ./...
+
+permissions: {}
+
+jobs:
+  release-pr:
+    name: release-pr
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # A local action is resolved against the workspace, so this checkout precedes every step
+      # that uses ./.modyard-action.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: vipengele/modyard
+          ref: ${{ inputs.modyard-ref }}
+          path: .modyard-action
+          fetch-tags: true
+          persist-credentials: false
+      # The local action has no action ref of its own, so an empty version would install the
+      # latest release of any major. The version is resolved here from the release tag
+      # modyard-ref points at instead, and a ref no release tag points at fails.
+      - id: modyard
+        name: Resolve the modyard version
+        shell: bash
+        env:
+          REF: ${{ inputs.modyard-ref }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "$VERSION" == *[$'\r\n']* ]]; then
+            echo "::error::version holds a line break"
+            exit 1
+          fi
+          if [[ -n "$VERSION" ]]; then
+            printf 'version=%s\n' "$VERSION" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          tag="$(git -C .modyard-action tag --points-at HEAD |
+            { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -n 1)"
+          if [[ -z "$tag" ]]; then
+            printf '::error::modyard-ref %s points at no vX.Y.Z release tag; set version to the modyard release to install\n' \
+              "${REF//[$'\r\n']/ }"
+            exit 1
+          fi
+          printf 'version=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+      # Sets GOWORK=off and serves the planned versions from a local module proxy for every later
+      # step of the job, so the modules build as their consumers will.
+      - name: Set up the release environment
+        uses: ./.modyard-action
+        with:
+          command: init --release
+          version: ${{ steps.modyard.outputs.version }}
+          source-path: .modyard-action
+          go-version: ${{ inputs.go-version }}
+      - name: Build the planned modules
+        uses: ./.modyard-action
+        with:
+          command: exec --planned --
+          args: ${{ inputs.build-command }}
+          version: ${{ steps.modyard.outputs.version }}
+          source-path: .modyard-action
+          go-version: ${{ inputs.go-version }}
+      - name: Test the planned modules
+        uses: ./.modyard-action
+        with:
+          command: exec --planned --
+          args: ${{ inputs.test-command }}
+          version: ${{ steps.modyard.outputs.version }}
+          source-path: .modyard-action
+          go-version: ${{ inputs.go-version }}
+      - name: Check the release branch
+        uses: ./.modyard-action
+        with:
+          command: check --release
+          version: ${{ steps.modyard.outputs.version }}
+          source-path: .modyard-action
+          go-version: ${{ inputs.go-version }}

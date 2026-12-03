@@ -1,0 +1,171 @@
+# announce — publishes the draft Releases of the merged release plan and verifies them, as a
+# reusable workflow.
+#
+# A caller calls it last, after tag.yml has tagged the release and attached its files and after
+# the caller's own ship job has run. The job runs `modyard publish --finalize --verify --json`: it
+# publishes the Release of every tag whose Release is a draft or missing, creating it published
+# when a tag has none, moves the floating major tag of every module that sets float_major and
+# whose Release it published, and verifies that each version it published resolves with the
+# go.sum lines its release commit records. Running it again when nothing is unfinished does
+# nothing. With verify-build, it also builds every released dependent with a clean module cache,
+# which needs the caller's checkout to be at the release commit.
+#
+# The job holds contents: write, because it publishes Releases and moves floating tags. Only this
+# workflow and tag.yml write; plan.yml and release-pr.yml read. The caller's job grants
+# contents: write because a called workflow can only narrow what its caller grants. It acts with
+# the optional `token` secret and otherwise with the workflow's own token. Tags and Releases
+# written with the workflow's token start no other workflow, so a repository whose Releases must
+# start workflows passes a token it created itself: `secrets: { token: ${{ secrets.RELEASE_TOKEN }} }`.
+#
+# Two runs of tag.yml or announce.yml for one repository never run at once, and neither is
+# cancelled: a run stopped part way leaves the rest to the next run.
+#
+# The job checks out the caller, then vipengele/modyard at modyard-ref into .modyard-action, and
+# runs modyard through the action at the root of that checkout. modyard skips hidden directories
+# when it looks for modules, so .modyard-action is never mistaken for a module of the caller.
+#
+# The action at .modyard-action is a local action, which knows no ref of its own, so the workflow
+# resolves the modyard release it installs before the first step that runs it: the version input
+# when it is set, and otherwise the highest vX.Y.Z release tag that modyard-ref points at. A
+# modyard-ref that no release tag points at, a branch or a commit, fails until version names the
+# release to install.
+#
+# modyard-ref, not the ref announce.yml is called at, selects the vipengele/modyard commit whose
+# action runs and whose release binary is installed. A tag such as v1 is
+# a mutable ref: whoever moves it changes that code. A caller who pins announce.yml by commit SHA
+# also sets modyard-ref to that same SHA, so the pin covers the code that runs.
+#
+# No expression is expanded into a script: the commands travel through the action's `with:`
+# inputs, and the scripts that read an input or a step's output read it from `env:`.
+name: announce
+
+on:
+  workflow_call:
+    inputs:
+      modyard-ref:
+        description: >-
+          The ref of vipengele/modyard whose action runs and whose release binary is installed.
+          A tag such as v1 is a mutable ref; a caller who pins announce.yml by commit SHA sets
+          this to that same SHA, so the pin covers the code that runs.
+        type: string
+        default: v1
+      version:
+        description: >-
+          The modyard release the action installs, as its `version` input takes it. Empty means
+          the highest vX.Y.Z release tag that modyard-ref points at, and fails when modyard-ref
+          is a branch or a commit that no release tag points at. `source` builds modyard from the
+          checkout of modyard-ref instead.
+        type: string
+        default: ""
+      go-version:
+        description: >-
+          The Go version the action sets up. Empty means the highest `go` directive among the
+          workspace modules.
+        type: string
+        default: ""
+      default-branch:
+        description: The branch whose pushes publish releases. The release commit must be on it.
+        type: string
+        default: main
+      verify-build:
+        description: >-
+          Also build every released dependent with a clean module cache when verifying. The
+          caller's checkout must then be at the release commit of every tag it publishes.
+        type: boolean
+        default: false
+    secrets:
+      token:
+        description: >-
+          A token the job publishes Releases and moves floating tags with, so they start the
+          workflows that listen for them. Defaults to the workflow's own token, whose writes start
+          no other workflow.
+        required: false
+    outputs:
+      released:
+        description: >-
+          The Releases this run published, as compact JSON: the `released`, `swept` and
+          `published` arrays of `modyard publish --finalize --json` joined and ordered by level,
+          then path. Each object has path, module, version, tag, level and release_url. `[]` when
+          nothing was unfinished.
+        value: ${{ jobs.announce.outputs.released }}
+
+permissions: {}
+
+concurrency:
+  group: modyard-publish-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  announce:
+    name: announce
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      released: ${{ steps.released.outputs.released }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # A local action is resolved against the workspace, so this checkout precedes every step
+      # that uses ./.modyard-action.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: vipengele/modyard
+          ref: ${{ inputs.modyard-ref }}
+          path: .modyard-action
+          fetch-tags: true
+          persist-credentials: false
+      # The local action has no action ref of its own, so an empty version would install the
+      # latest release of any major. The version is resolved here from the release tag
+      # modyard-ref points at instead, and a ref no release tag points at fails.
+      - id: modyard
+        name: Resolve the modyard version
+        shell: bash
+        env:
+          REF: ${{ inputs.modyard-ref }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "$VERSION" == *[$'\r\n']* ]]; then
+            echo "::error::version holds a line break"
+            exit 1
+          fi
+          if [[ -n "$VERSION" ]]; then
+            printf 'version=%s\n' "$VERSION" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          tag="$(git -C .modyard-action tag --points-at HEAD |
+            { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -n 1)"
+          if [[ -z "$tag" ]]; then
+            printf '::error::modyard-ref %s points at no vX.Y.Z release tag; set version to the modyard release to install\n' \
+              "${REF//[$'\r\n']/ }"
+            exit 1
+          fi
+          printf 'version=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+      # publish moves floating major tags, which are annotated and need a tagger, and force-pushes
+      # them with git. The checkout keeps no credentials, so git asks gh for them, and gh answers
+      # with the GH_TOKEN the action exports from its token input.
+      - name: Configure git for publishing
+        run: |
+          git config --local user.name 'github-actions[bot]'
+          git config --local user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config --local "credential.${GITHUB_SERVER_URL}.helper" '!gh auth git-credential'
+      - id: publish
+        name: Publish and verify the releases
+        uses: ./.modyard-action
+        with:
+          command: publish --finalize --verify --json
+          args: --branch ${{ inputs.default-branch }} ${{ inputs.verify-build && '--build' || '' }}
+          version: ${{ steps.modyard.outputs.version }}
+          source-path: .modyard-action
+          go-version: ${{ inputs.go-version }}
+          token: ${{ secrets.token || github.token }}
+      - id: released
+        name: Report the published releases
+        shell: bash
+        env:
+          PUBLISH_JSON: ${{ steps.publish.outputs.json }}
+        run: |
+          released="$(jq -c '(.data.released // []) + (.data.swept // []) + (.data.published // []) | sort_by(.level, .path)' <<<"$PUBLISH_JSON")"
+          echo "released=${released}" >> "$GITHUB_OUTPUT"

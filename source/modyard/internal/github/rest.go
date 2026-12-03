@@ -2,7 +2,6 @@ package github
 
 import (
 	"bytes"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -82,15 +81,27 @@ func (w wirePR) pr() *PR {
 }
 
 type wireRelease struct {
-	ID      int64  `json:"id"`
-	TagName string `json:"tag_name"`
-	Name    string `json:"name"`
-	Body    string `json:"body"`
-	HTMLURL string `json:"html_url"`
+	ID        int64       `json:"id"`
+	TagName   string      `json:"tag_name"`
+	Name      string      `json:"name"`
+	Body      string      `json:"body"`
+	HTMLURL   string      `json:"html_url"`
+	Draft     bool        `json:"draft"`
+	UploadURL string      `json:"upload_url"`
+	Assets    []wireAsset `json:"assets"`
+}
+
+type wireAsset struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
 }
 
 func (w wireRelease) release() *Release {
-	return &Release{ID: w.ID, TagName: w.TagName, Name: w.Name, Body: w.Body, URL: w.HTMLURL}
+	rel := &Release{ID: w.ID, TagName: w.TagName, Name: w.Name, Body: w.Body, URL: w.HTMLURL, Draft: w.Draft, UploadURL: w.UploadURL}
+	for _, a := range w.Assets {
+		rel.Assets = append(rel.Assets, Asset(a))
+	}
+	return rel
 }
 
 // repoPath returns the escaped API path of the repository followed by suffix.
@@ -137,73 +148,84 @@ func (r *REST) UpdatePR(number int, title, body string) (*PR, error) {
 	return w.pr(), nil
 }
 
-// GetReleaseByTag returns the release for tag, or ErrNotFound.
-func (r *REST) GetReleaseByTag(tag string) (*Release, error) {
-	var w wireRelease
-	if _, err := r.send(http.MethodGet, r.repoPath("/releases/tags/"+url.PathEscape(tag)), nil, &w); err != nil {
-		return nil, err
-	}
-	return w.release(), nil
-}
-
 // CreateRelease creates a release for tag, sending target as target_commitish so a tag
 // GitHub has to create lands on target. GitHub ignores target for a tag that exists.
-func (r *REST) CreateRelease(tag, target, name, body string) (*Release, error) {
+func (r *REST) CreateRelease(tag, target, name, body string, draft bool) (*Release, error) {
 	var w wireRelease
-	in := map[string]string{"tag_name": tag, "target_commitish": target, "name": name, "body": body}
+	in := map[string]any{"tag_name": tag, "target_commitish": target, "name": name, "body": body, "draft": draft}
 	if _, err := r.send(http.MethodPost, r.repoPath("/releases"), in, &w); err != nil {
 		return nil, err
 	}
 	return w.release(), nil
 }
 
-// RepoPublicKey returns the repository's Actions secrets public key and its ID.
-func (r *REST) RepoPublicKey() (keyID, key string, err error) {
-	var out struct {
-		KeyID string `json:"key_id"`
-		Key   string `json:"key"`
-	}
-	if _, err := r.send(http.MethodGet, r.repoPath("/actions/secrets/public-key"), nil, &out); err != nil {
-		return "", "", err
-	}
-	return out.KeyID, out.Key, nil
-}
-
-// SetRepoSecret stores a repository Actions secret. sealed is sent base64-encoded.
-func (r *REST) SetRepoSecret(name, keyID string, sealed []byte) error {
-	in := map[string]string{"encrypted_value": base64.StdEncoding.EncodeToString(sealed), "key_id": keyID}
-	_, err := r.send(http.MethodPut, r.repoPath("/actions/secrets/"+url.PathEscape(name)), in, nil)
-	return err
-}
-
-// RepoInstallations lists the GitHub Apps installed on the repository's owner account, as
-// GET /orgs/{owner}/installations reports them. The listing is organisation-wide, so a
-// listed App may not have access to this repository. A personal-account owner yields
-// ErrNotFound.
-func (r *REST) RepoInstallations() ([]Installation, error) {
-	var all []Installation
-	target := "/orgs/" + url.PathEscape(r.repo.Owner) + "/installations?per_page=100"
-	err := getAll(r, target, func(page struct {
-		Installations []Installation `json:"installations"`
-	}) {
-		all = append(all, page.Installations...)
+// FindRelease lists the repository's releases and returns the first whose tag_name is
+// tag. GET /releases/tags/{tag} never returns a draft, so the list is the only way to
+// find one.
+func (r *REST) FindRelease(tag string) (*Release, error) {
+	var found *Release
+	err := getAll(r, r.repoPath("/releases?per_page=100"), func(page []wireRelease) {
+		for _, w := range page {
+			if found == nil && w.TagName == tag {
+				found = w.release()
+			}
+		}
 	})
 	if err != nil {
 		return nil, err
 	}
-	return all, nil
+	if found == nil {
+		return nil, fmt.Errorf("github: release for tag %q: %w", tag, ErrNotFound)
+	}
+	return found, nil
 }
 
-// RepoInstallation returns the installation of the GitHub App that authenticates the REST
-// value on the repository, as GET /repos/{owner}/{repo}/installation reports it. The token
-// must be the App's JWT, not an installation or user token. It returns ErrNotFound while
-// the App is not installed on the repository.
-func (r *REST) RepoInstallation() (*Installation, error) {
-	var out Installation
-	if _, err := r.send(http.MethodGet, r.repoPath("/installation"), nil, &out); err != nil {
+// UploadAsset posts body to rel's upload URL as asset name. The upload URL is used as
+// GitHub returned it, because its host is not the API's (uploads.github.com, or
+// /api/uploads on GitHub Enterprise Server); a URL that is not http or https is refused.
+// The body is sent with an explicit Content-Length, never chunked, which the upload
+// endpoint requires.
+func (r *REST) UploadAsset(rel Release, name string, body io.ReadSeeker, contentType string) error {
+	template, _, _ := strings.Cut(rel.UploadURL, "{")
+	u, err := url.Parse(template)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("github: release %d has upload URL %q, want an http or https URL", rel.ID, rel.UploadURL)
+	}
+	u.RawQuery = url.Values{"name": {name}}.Encode()
+	size, err := body.Seek(0, io.SeekEnd)
+	if err == nil {
+		_, err = body.Seek(0, io.SeekStart)
+	}
+	if err != nil {
+		return fmt.Errorf("github: upload %s to release %d: %w", name, rel.ID, err)
+	}
+	// The request takes no ownership of body: closing it is the caller's business.
+	var content io.Reader = io.NopCloser(body)
+	if size == 0 {
+		content = http.NoBody
+	}
+	// u is an absolute http(s) URL parsed above, so building the request cannot fail.
+	req, _ := http.NewRequest(http.MethodPost, u.String(), content)
+	req.ContentLength = size
+	req.Header.Set("Content-Type", contentType)
+	_, err = r.do(req, nil)
+	return err
+}
+
+// DeleteAsset deletes the release asset with id.
+func (r *REST) DeleteAsset(id int64) error {
+	_, err := r.send(http.MethodDelete, r.repoPath("/releases/assets/"+strconv.FormatInt(id, 10)), nil, nil)
+	return err
+}
+
+// PublishRelease sets draft to false on the release with id.
+func (r *REST) PublishRelease(id int64) (*Release, error) {
+	var w wireRelease
+	in := map[string]any{"draft": false}
+	if _, err := r.send(http.MethodPatch, r.repoPath("/releases/"+strconv.FormatInt(id, 10)), in, &w); err != nil {
 		return nil, err
 	}
-	return &out, nil
+	return w.release(), nil
 }
 
 // getAll fetches target and every page its Link headers announce, decoding each page into
@@ -242,12 +264,12 @@ func (r *REST) nextPage(links []string) (string, error) {
 	return "", nil
 }
 
-// send performs one request. target is the escaped path and query below the API base.
-// A non-nil in is sent as JSON; a non-nil out receives the decoded response.
+// send performs one JSON request. target is the escaped path and query below the API
+// base. A non-nil in is sent as JSON; a non-nil out receives the decoded response.
 func (r *REST) send(method, target string, in, out any) (http.Header, error) {
 	var body io.Reader
 	if in != nil {
-		// Every body is a map of strings, which always marshals.
+		// Every body is a map of strings and booleans, which always marshals.
 		raw, _ := json.Marshal(in)
 		body = bytes.NewReader(raw)
 	}
@@ -255,13 +277,20 @@ func (r *REST) send(method, target string, in, out any) (http.Header, error) {
 	if err != nil {
 		return nil, fmt.Errorf("github: build %s %s: %w", method, target, err)
 	}
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return r.do(req, out)
+}
+
+// do authenticates req, performs it and maps a non-2xx response to an error. A non-nil
+// out receives the decoded response.
+func (r *REST) do(req *http.Request, out any) (http.Header, error) {
+	method := req.Method
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("Authorization", "Bearer "+r.token)
 	req.Header.Set("X-GitHub-Api-Version", apiVersion)
 	req.Header.Set("User-Agent", userAgent)
-	if in != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
 	resp, err := r.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("github: %s %s: %w", method, req.URL.Path, err)

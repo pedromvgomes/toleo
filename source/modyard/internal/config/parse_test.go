@@ -35,6 +35,15 @@ func TestParseFullFileAppliesEveryKey(t *testing.T) {
 			InitialVersion: "v1.0.0",
 		},
 		Release: Release{Branch: "release/next"},
+		Pipeline: Pipeline{
+			Source:        PipelineSourceLocal,
+			DefaultBranch: "trunk",
+			GoVersion:     "1.24",
+			BuildCommand:  "go build -v ./...",
+			TestCommand:   "go test -race ./...",
+			Build:         Stage{Permissions: map[string]string{"packages": "read"}},
+			Ship:          Stage{Permissions: map[string]string{"contents": "write", "id-token": "write"}},
+		},
 		Exclude: []string{"tools/scratch"},
 		Modules: []Module{
 			{
@@ -83,6 +92,12 @@ func TestParseMinimalFileTakesTheDefaults(t *testing.T) {
 		Version:  1,
 		Defaults: Defaults{InitialVersion: DefaultInitialVersion},
 		Release:  Release{Branch: DefaultReleaseBranch},
+		Pipeline: Pipeline{
+			Source:        DefaultPipelineSource,
+			DefaultBranch: DefaultPipelineBranch,
+			BuildCommand:  DefaultBuildCommand,
+			TestCommand:   DefaultTestCommand,
+		},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Parse mismatch : got %#v, want %#v", got, want)
@@ -229,5 +244,20 @@ func TestErrorFormatting(t *testing.T) {
 	noKey := &Error{File: FileName, Line: 2, Message: "invalid YAML"}
 	if got, want := noKey.Error(), ".modyard.yaml:2: invalid YAML"; got != want {
 		t.Errorf("Error() = %q, want %q", got, want)
+	}
+}
+
+func TestStageResolvedAppliesAdditionsToTheBaseline(t *testing.T) {
+	got := Stage{Permissions: map[string]string{"contents": "write", "id-token": "write"}}.Resolved()
+	if want := map[string]string{"contents": "write", "id-token": "write"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Resolved() = %v, want %v", got, want)
+	}
+	got = Stage{}.Resolved()
+	if want := map[string]string{"contents": "read"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Resolved() of an empty stage = %v, want %v", got, want)
+	}
+	got["contents"] = "write"
+	if StageBaseline["contents"] != "read" {
+		t.Error("changing a resolved map changed the baseline")
 	}
 }

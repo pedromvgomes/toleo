@@ -4,6 +4,20 @@ defaults:
   initial_version: v1.0.0
 release:
   branch: release/next
+pipeline:
+  source: local
+  default_branch: trunk
+  go_version: "1.24"
+  build_command: go build -v ./...
+  test_command: go test -race ./...
+  stages:
+    build:
+      permissions:
+        packages: read
+    ship:
+      permissions:
+        contents: write
+        id-token: write
 exclude:
   - tools/scratch
 modules:

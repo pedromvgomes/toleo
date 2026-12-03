@@ -1,5 +1,5 @@
 {
-  "schema": 5,
+  "schema": 6,
   "command": "publish",
   "data": {
     "released": [
@@ -21,6 +21,8 @@
       }
     ],
     "swept": [],
+    "published": [],
+    "drafts": [],
     "floated": []
   }
 }

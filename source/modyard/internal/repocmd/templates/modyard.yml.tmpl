@@ -1,0 +1,83 @@
+# [[.Marker]] — edit .modyard.yaml, then run `modyard repo sync`.
+#
+# modyard's release pipeline. It starts only when .modyard/release.yaml changes: on a pull request
+# that carries it, which is the release pull request `modyard release` opens, and on a push of it to
+# the default branch, which is the merge of that pull request. A push publishes the release in
+# phases: plan finds every planned version, build builds its files, tag tags it and attaches them to
+# a draft Release, ship does this repository's own publishing, and announce makes the Release public.
+#
+# Never make release-pr a required check. This workflow does not start on a pull request that
+# leaves .modyard/release.yaml alone, and a required check that never starts stays pending, so every
+# ordinary pull request would wait on it forever.
+#
+# The optional repository secret MODYARD_TOKEN is the token plan, tag and announce use. Without it
+# they use the workflow's own token, which reads a draft Release as missing and whose tag pushes and
+# Releases start no other workflow.
+#
+# A release a failed run left unfinished is finished by running this workflow from the default
+# branch with workflow_dispatch: plan lists every planned version that has no tag and every tag
+# whose Release is a draft or missing, and the run rebuilds them at their release commit and
+# finishes the rest. A dispatch from any other branch fails in plan.
+#
+# modyard-build.yml and modyard-ship.yml are this repository's own: modyard creates each of them
+# once and never changes or deletes them.
+name: modyard
+
+on:
+  pull_request:
+    paths: ['.modyard/release.yaml']
+  push:
+    branches:
+      - [[.DefaultBranch]]
+    paths: ['.modyard/release.yaml']
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  release-pr:
+    if: [[.ReleasePRIf]]
+[[template "call" .ReleasePR]]
+  plan:
+    if: github.event_name != 'pull_request'
+[[template "call" .Plan]]
+    secrets:
+      token: ${{ secrets.MODYARD_TOKEN }}
+  build:
+    needs: plan
+    if: needs.plan.outputs.has-work == 'true'
+[[template "call" .Build]]
+  tag:
+    needs: [plan, build]
+    if: needs.build.result == 'success'
+[[template "call" .Tag]]
+    secrets:
+      token: ${{ secrets.MODYARD_TOKEN }}
+  ship:
+    needs: [plan, tag]
+    if: needs.tag.result == 'success'
+[[template "call" .Ship]]
+    # `inherit` rather than an enumerated `secrets:` block: modyard-ship.yml is the repository's own
+    # extension point, which publishes with whatever credentials the repository holds (a registry
+    # token, say), and modyard cannot know their names. The callee is this repository's own
+    # workflow, so no secret crosses a trust boundary that `inherit` does not already sit inside.
+    # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit
+    secrets: inherit
+  announce:
+    needs: [ship]
+    if: needs.ship.result == 'success'
+[[template "call" .Announce]]
+    secrets:
+      token: ${{ secrets.MODYARD_TOKEN }}
+[[- define "call"]]    uses: [[.Uses]]
+    permissions:
+[[- range .Permissions]]
+      [[.Key]]: [[.Value]]
+[[- end]]
+[[- if .With]]
+    with:
+[[- range .With]]
+      [[.Key]]: [[.Value]]
+[[- end]]
+[[- end]]
+[[- end]]

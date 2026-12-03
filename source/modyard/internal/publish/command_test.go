@@ -696,7 +696,7 @@ func TestPublishVerifyOnlyFails(t *testing.T) {
 func TestPublishVerificationUsageErrors(t *testing.T) {
 	tests := map[string][]string{
 		"--verify and --verify-only exclude each other":            {"--verify", "--verify-only", "--tags", "v1.0.0"},
-		"--tags needs --verify-only":                               {"--tags", "v1.0.0"},
+		"--tags needs --verify-only or --finalize":                 {"--tags", "v1.0.0"},
 		"--verify-only needs --tags":                               {"--verify-only", "--tags", " , "},
 		"--build needs --verify or --verify-only":                  {"--build"},
 		`--timeout \"soon\" is not a positive duration such as 5m`: {"--verify", "--timeout", "soon"},

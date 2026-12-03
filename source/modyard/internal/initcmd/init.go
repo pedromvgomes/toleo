@@ -145,7 +145,7 @@ func (d dirFS) WriteFile(name string, data []byte) error {
 func Command() *spec.Command {
 	return &spec.Command{
 		Name:    Name,
-		Summary: "Write .modyard.yaml, go.work and the .gitignore lines they need, or create the GitHub App with --app",
+		Summary: "Write .modyard.yaml, go.work and the .gitignore lines they need",
 		Description: "Write a .modyard.yaml listing every Go module of the repository when it has none,\n" +
 			"a go.work using every configured module at the highest go version among them, and\n" +
 			"the /go.work and /go.work.sum lines of .gitignore. An existing .modyard.yaml is\n" +
@@ -153,27 +153,15 @@ func Command() *spec.Command {
 			"With --release, write none of them and instead set up the environment in which a\n" +
 			"release builds its modules as consumers will: GOWORK=off, and the planned versions\n" +
 			"of .modyard/release.yaml served by a local module proxy. The environment is appended\n" +
-			"to the file GITHUB_ENV names, or printed as export lines when it is unset.\n\n" +
-			"With --app, write none of them and instead create the GitHub App modyard releases\n" +
-			"with: modyard opens GitHub in the browser to create the App, then to install it on\n" +
-			"the repository, and stores the App id and private key as repository secrets. The\n" +
-			"private key stays in memory and reaches GitHub sealed. --dry-run prints the App\n" +
-			"manifest and the steps, and contacts nothing.",
+			"to the file GITHUB_ENV names, or printed as export lines when it is unset.",
 		Flags: []spec.Flag{
 			output.JSONFlag, output.DryRunFlag, CheckFlag, ReleaseFlag, ProxyDirFlag,
-			AppFlag, OrgFlag, TimeoutFlag, AppIDSecretFlag, PrivateKeySecretFlag,
 		},
 		FlagGroups: []spec.FlagGroup{
 			{Kind: spec.MutuallyExclusive, Flags: []string{output.DryRunFlag.Name(), CheckFlag.Name()}},
 			{Kind: spec.MutuallyExclusive, Flags: []string{ReleaseFlag.Name(), CheckFlag.Name()}},
-			{Kind: spec.MutuallyExclusive, Flags: []string{AppFlag.Name(), CheckFlag.Name()}},
-			{Kind: spec.MutuallyExclusive, Flags: []string{AppFlag.Name(), ReleaseFlag.Name()}},
-			{Kind: spec.MutuallyExclusive, Flags: []string{AppFlag.Name(), ProxyDirFlag.Name()}},
 		},
 		Run: func(ctx context.Context, inv *spec.Invocation) error {
-			if AppFlag.Get(inv) || appFlagsSet(inv) {
-				return runApp(ctx, inv, osAppDeps())
-			}
 			if ReleaseFlag.Get(inv) || ProxyDirFlag.IsSet(inv) {
 				return runRelease(inv, osReleaseDeps())
 			}

@@ -10,7 +10,7 @@ A successful command prints:
 
 ```json
 {
-  "schema": 5,
+  "schema": 6,
   "command": "graph",
   "data": {}
 }
@@ -18,15 +18,15 @@ A successful command prints:
 
 | Field | Type | Meaning |
 |---|---|---|
-| `schema` | integer | The version of the JSON interface. Currently `5`. |
-| `command` | string | The command's name: `init`, `graph`, `status`, `check`, `verify`, `release`, `exec` or `publish`. |
+| `schema` | integer | The version of the JSON interface. Currently `6`. |
+| `command` | string | The command's name: `init`, `graph`, `status`, `check`, `verify`, `release`, `exec`, `publish`, `repo sync` or `repo check`. |
 | `data` | object | The command's result, described per command below. |
 
 A failed command prints an error envelope in place of `data` and exits non-zero:
 
 ```json
 {
-  "schema": 5,
+  "schema": 6,
   "command": "publish",
   "error": {
     "message": "tag libs/foo/v1.2.3 already exists on another commit",
@@ -206,20 +206,6 @@ An action has `file` (relative to the repository root) and `change` (`create` or
 Each proxied version has `module`, `version`, `dir` (the module's directory) and `files` (the
 proxy's files for it, relative to the proxy directory).
 
-### `--app`
-
-`mode` is `app` or `app-dry-run`. The data never holds the App's private key.
-
-| Field | Type | Meaning |
-|---|---|---|
-| `mode` | string | `app` or `app-dry-run`. |
-| `repo` | string | The repository, as `owner/name`. |
-| `org` | string | The organization that owns the App. Absent when the signed-in user does. |
-| `app_id`, `app_slug`, `installation_id` | integer, string, integer | Identify the App and its installation. Absent in a dry run. |
-| `secrets` | list of string | The repository secrets that hold the App id and the private key, in that order. |
-| `manifest` | object | The App manifest posted to GitHub. Present in a dry run only. |
-| `steps` | list of string | The steps a run takes. Present in a dry run only. |
-
 ## `release`
 
 Error codes: `usage`, `guard`.
@@ -269,17 +255,22 @@ Each result: `path` (the module's directory), `level`, `exit_code` (the command'
 ## `publish`
 
 Error codes: `plan`, `config`, `workspace`, `git`, `branch`, `drift`, `guard`, `tag-conflict`,
-`notes`, `github`, and for verification `usage`, `verify`, `unresolved`, `mismatch`, `build`.
+`notes`, `github`, `usage`, `assets` (an `--assets` directory that cannot be attached), and for
+verification `verify`, `unresolved`, `mismatch`, `build`.
 
 | Field | Type | Meaning |
 |---|---|---|
 | `released` | list of release | The tags this run created, in level order. |
-| `swept` | list of release | The tags that existed without a GitHub Release and got one this run, in level order. |
+| `swept` | list of release | The tags that existed without a GitHub Release and got one this run, in level order: a draft under `--assets`, else a published one. |
+| `published` | list of release | The tags whose draft GitHub Release this run published, in level order. |
+| `drafts` | list of draft | The draft Releases `--assets` created or reused and the files it attached, in level order. Empty without `--assets`. |
 | `floated` | list of float | The floating major tags this run moved to the release commit, or in a dry run would move. |
 | `verification` | object | What `--verify` found. Absent without `--verify` and in a dry run. |
 
 Each release has `path`, `module`, `version`, `tag`, `level` and `release_url` (empty in a dry
-run). Each float has `tag` and `commit`.
+run). Each draft has `tag`, `release_url` (empty in a dry run that would create it) and `assets`
+(the names of the files attached). Each float has `tag` and `commit`. Every list is present, and
+empty rather than null when it holds nothing.
 
 `verification` has:
 
@@ -294,3 +285,41 @@ Each verified version has `tag`, `sum` (the hash of the module zip), `gomod_sum`
 the release commit holds these hashes).
 
 With `--verify-only`, `data` is the `verification` object itself.
+
+With `--plan`, `data` is what publishing has left to do:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `pending` | list of entry | The planned versions whose tag does not exist, in level order. |
+| `unfinished` | list of entry | The planned versions whose tag exists and whose GitHub Release is a draft or missing, in level order. |
+
+Each entry has `tag`, `module`, `path`, `version`, `level` and `commit`, the release commit: the
+commit that merged the plan, which the tag points to or is to point to. Both lists are present and
+empty, not null, when there is nothing to do. A token that cannot see draft Releases reads a draft
+as missing, which is unfinished all the same.
+
+## `repo check`
+
+Error codes: `config`, `dev-build`, `drift` (a file is drifted or missing; `data` is printed first).
+
+| Field | Type | Meaning |
+|---|---|---|
+| `compliant` | boolean | True when every file is `ok`. |
+| `files` | list of file | Every pipeline workflow, sorted by path. |
+
+Each file has `path` (relative to the repository root), `status` (`ok`, `drifted` or `missing`)
+and `kind` (`managed` or `scaffold`). A scaffold is never `drifted`.
+
+## `repo sync`
+
+Error codes: `config`, `dev-build`, `confirm` (a drifted managed file and neither a terminal nor
+`--yes`).
+
+| Field | Type | Meaning |
+|---|---|---|
+| `dry_run` | boolean | True under `--dry-run`, when nothing was written. |
+| `files` | list of file | Every pipeline workflow, sorted by path, with its status before the sync, as in `repo check`. |
+| `changes` | list of change | The files written, or in a dry run that would be. Empty when every file matches or the overwrite was declined. |
+| `declined` | boolean | True when the overwrite of a drifted managed file was refused on the terminal, and nothing was written. |
+
+Each change has `path` and `change` (`create` or `update`).

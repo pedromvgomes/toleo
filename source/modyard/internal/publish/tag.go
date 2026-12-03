@@ -1,7 +1,6 @@
 package publish
 
 import (
-	"errors"
 	"fmt"
 	"path"
 	"strings"
@@ -48,73 +47,71 @@ type PublishOptions struct {
 // Published is a release that [Publish] acted on.
 type Published struct {
 	Release
-	// ReleaseURL is the URL of the GitHub Release created for the tag. It is
-	// empty in a dry run, where no Release is created.
+	// ReleaseURL is the URL of the GitHub Release created or published for the
+	// tag. It is empty in a dry run, where no Release is created.
 	ReleaseURL string
 }
 
-// Outcome is what [Publish] did, or in a dry run would do.
+// Outcome is what [Publish], [Assets] or [Finalize] did, or in a dry run would
+// do. Every list is empty, never nil, when it holds nothing.
 type Outcome struct {
 	// Released are the releases whose tags this run created, in level order.
-	// It is empty, never null, when none was.
 	Released []Published
 	// Swept are the releases whose tags existed without a GitHub Release and
-	// got one this run, in level order. It is empty, never null, when none
-	// did.
+	// got one this run, in level order: a published one from [Publish] and
+	// [Finalize], a draft from [Assets].
 	Swept []Published
+	// Published are the releases whose draft GitHub Release this run
+	// published, in level order.
+	Published []Published
+	// Drafts are the draft GitHub Releases [Assets] created or reused and the
+	// files it attached to them, in level order.
+	Drafts []Draft
 	// Floated are the floating major tags this run moved to the release
-	// commit, in level order. It is empty, never null, when none moved.
+	// commit, in level order.
 	Floated []Floated
+}
+
+// newOutcome returns an Outcome whose every list is empty and not nil.
+func newOutcome() Outcome {
+	return Outcome{Released: []Published{}, Swept: []Published{}, Published: []Published{}, Drafts: []Draft{}, Floated: []Floated{}}
 }
 
 // Publish makes the repository agree with res, as [Determine] returned it.
 // It creates an annotated tag for every pending release on the release
 // commit, in level order, and pushes them all to [Remote] in one atomic push.
-// It then creates the GitHub Release of every release of the plan whose tag
-// has none, the new tags' and the existing ones' alike, and finally moves the
-// floating major tag of every new release that has one.
+// It then makes the GitHub Release of every release of the plan published:
+// it creates the Release of every tag that has none, the new tags' and the
+// existing ones' alike, and publishes every draft one, so a draft is never
+// duplicated. Finally it moves the floating major tag of every new release
+// that has one.
 //
 // Every changelog section and every existing Release is looked up before the
 // first change, so a missing section or an unreachable GitHub changes
 // nothing. A tag that fails to be created or pushed has every tag this run
 // created deleted again, so the next run finds them pending rather than
 // treating tags origin lacks as released. A failure after the push leaves
-// tags without Releases, which the next run finds and sweeps. Every Release
-// names the release commit as its target, so GitHub can never create its tag
-// anywhere else. A floating tag that fails to move leaves the version tags
-// and Releases in place.
+// tags without published Releases, which the next run finds and sweeps.
+// Every Release names the release commit as its target, so GitHub can never
+// create its tag anywhere else. A floating tag that fails to move leaves the
+// version tags and Releases in place.
 func Publish(d PublishDeps, res Result, o PublishOptions) (Outcome, error) {
-	out := Outcome{Released: []Published{}, Swept: []Published{}, Floated: []Floated{}}
+	out := newOutcome()
 	if len(res.Releases) == 0 {
 		return out, nil
 	}
 	gh, err := d.GitHub()
 	if err != nil {
-		return Outcome{}, &output.Error{Code: CodeGitHub, Message: err.Error()}
+		return Outcome{}, githubError(err)
 	}
-
-	var todo []Release
-	for _, r := range res.Releases {
-		if !r.Tagged {
-			todo = append(todo, r)
-			continue
-		}
-		_, err := gh.GetReleaseByTag(r.Tag)
-		if errors.Is(err, github.ErrNotFound) {
-			todo = append(todo, r)
-			continue
-		}
-		if err != nil {
-			return Outcome{}, &output.Error{Code: CodeGitHub, Message: fmt.Sprintf("look up the release of %s: %v", r.Tag, err)}
-		}
+	st, err := Plan(func() (github.Client, error) { return gh, nil }, res)
+	if err != nil {
+		return Outcome{}, err
 	}
-	bodies := map[string]string{}
-	for _, r := range todo {
-		body, err := releaseNotes(d.Git, res.Commit, r)
-		if err != nil {
-			return Outcome{}, err
-		}
-		bodies[r.Tag] = body
+	todo := st.targets(res)
+	bodies, err := notesOf(d.Git, res.Commit, todo, st.found)
+	if err != nil {
+		return Outcome{}, err
 	}
 
 	if err := tag(d, res, o); err != nil {
@@ -122,33 +119,82 @@ func Publish(d PublishDeps, res Result, o PublishOptions) (Outcome, error) {
 	}
 
 	for _, r := range todo {
-		p := Published{Release: r}
-		name := releaseName(r, res)
-		err := d.Effects.Do(fmt.Sprintf("create release %q for %s", name, r.Tag), func() error {
-			rel, err := gh.CreateRelease(r.Tag, res.Commit, name, bodies[r.Tag])
-			if err != nil {
-				return err
-			}
-			p.ReleaseURL = rel.URL
-			return nil
-		})
+		p, err := finish(d, gh, res, r, st.found[r.Tag], bodies[r.Tag])
 		if err != nil {
-			return Outcome{}, &output.Error{Code: CodeGitHub, Message: fmt.Sprintf(
-				"create the release of %s: %v; the tags are pushed, and the next run creates the releases still missing", r.Tag, err)}
+			return Outcome{}, err
 		}
-		if r.Tagged {
+		switch {
+		case st.found[r.Tag] != nil:
+			out.Published = append(out.Published, p)
+		case r.Tagged:
 			out.Swept = append(out.Swept, p)
-		} else {
+		default:
 			out.Released = append(out.Released, p)
 		}
 	}
 
-	out.Floated, err = floatTags(d, res, o)
+	out.Floated, err = floatTags(d, res, res.Pending(), o)
 	if err != nil {
 		return Outcome{}, err
 	}
 	return out, nil
 }
+
+// githubError gives a GitHub client that cannot be built its code.
+func githubError(err error) error {
+	return &output.Error{Code: CodeGitHub, Message: err.Error()}
+}
+
+// notesOf returns, per tag, the release notes of every release of rels whose
+// GitHub Release is to be created: those found holds no Release for.
+func notesOf(g git.Git, commit string, rels []Release, found map[string]*github.Release) (map[string]string, error) {
+	bodies := map[string]string{}
+	for _, r := range rels {
+		if found[r.Tag] != nil {
+			continue
+		}
+		body, err := releaseNotes(g, commit, r)
+		if err != nil {
+			return nil, err
+		}
+		bodies[r.Tag] = body
+	}
+	return bodies, nil
+}
+
+// finish makes the GitHub Release of r published: it publishes rel, r's
+// draft, or creates r's Release published with body as its notes when rel is
+// nil. The tags are pushed by then, so a failure says that the next run
+// finishes the job.
+func finish(d PublishDeps, gh github.Client, res Result, r Release, rel *github.Release, body string) (Published, error) {
+	p := Published{Release: r}
+	verb, desc := "create", fmt.Sprintf("create release %q for %s", releaseName(r, res), r.Tag)
+	if rel != nil {
+		verb, desc = "publish", "publish the draft release of "+r.Tag
+	}
+	err := d.Effects.Do(desc, func() error {
+		var made *github.Release
+		var err error
+		if rel != nil {
+			made, err = gh.PublishRelease(rel.ID)
+		} else {
+			made, err = gh.CreateRelease(r.Tag, res.Commit, releaseName(r, res), body, false)
+		}
+		if err != nil {
+			return err
+		}
+		p.ReleaseURL = made.URL
+		return nil
+	})
+	if err != nil {
+		return Published{}, &output.Error{Code: CodeGitHub, Message: fmt.Sprintf(
+			"%s the release of %s: %v; %s", verb, r.Tag, err, rerun)}
+	}
+	return p, nil
+}
+
+// rerun ends the message of a GitHub failure after the tags are pushed.
+const rerun = "the tags are pushed, and the next run finishes the releases still missing or unpublished"
 
 // tag creates the tag of every pending release of res on the release commit,
 // in level order, and pushes them together in one atomic push. When a tag

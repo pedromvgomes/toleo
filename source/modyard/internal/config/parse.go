@@ -88,7 +88,7 @@ func (p *parser) document(data []byte) Config {
 		return Config{}
 	}
 	root := doc.Content[0]
-	top, ok := p.mapping(root, "", "version", "defaults", "release", "exclude", "modules")
+	top, ok := p.mapping(root, "", "version", "defaults", "release", "pipeline", "exclude", "modules")
 	if !ok {
 		return Config{}
 	}
@@ -97,6 +97,12 @@ func (p *parser) document(data []byte) Config {
 		Version:  SchemaVersion,
 		Defaults: Defaults{InitialVersion: DefaultInitialVersion},
 		Release:  Release{Branch: DefaultReleaseBranch},
+		Pipeline: Pipeline{
+			Source:        DefaultPipelineSource,
+			DefaultBranch: DefaultPipelineBranch,
+			BuildCommand:  DefaultBuildCommand,
+			TestCommand:   DefaultTestCommand,
+		},
 	}
 	p.version(root, top["version"])
 	if n, ok := top["defaults"]; ok {
@@ -104,6 +110,9 @@ func (p *parser) document(data []byte) Config {
 	}
 	if n, ok := top["release"]; ok {
 		p.release(n, &cfg)
+	}
+	if n, ok := top["pipeline"]; ok {
+		p.pipeline(n, &cfg)
 	}
 	if n, ok := top["exclude"]; ok {
 		p.exclude(n, &cfg)
@@ -260,6 +269,105 @@ func (p *parser) release(n *yaml.Node, cfg *Config) {
 			cfg.Release.Branch = s
 		}
 	}
+}
+
+// permissionNames are the keys of a GitHub Actions permissions block.
+var permissionNames = []string{
+	"actions", "attestations", "checks", "contents", "deployments", "discussions",
+	"id-token", "issues", "models", "packages", "pages", "pull-requests",
+	"repository-projects", "security-events", "statuses",
+}
+
+func (p *parser) pipeline(n *yaml.Node, cfg *Config) {
+	m, ok := p.mapping(n, "pipeline", "source", "default_branch", "go_version", "build_command", "test_command", "stages")
+	if !ok {
+		return
+	}
+	pl := &cfg.Pipeline
+	if v, ok := m["source"]; ok {
+		if s, ok := p.text(v, "pipeline.source"); ok {
+			if s == PipelineSourceRelease || s == PipelineSourceLocal {
+				pl.Source = s
+			} else {
+				p.fail(v, "pipeline.source", "must be %q or %q, not %q", PipelineSourceRelease, PipelineSourceLocal, s)
+			}
+		}
+	}
+	for _, f := range []struct {
+		key string
+		dst *string
+	}{
+		{"default_branch", &pl.DefaultBranch},
+		{"build_command", &pl.BuildCommand},
+		{"test_command", &pl.TestCommand},
+	} {
+		if v, ok := m[f.key]; ok {
+			if s, ok := p.text(v, "pipeline."+f.key); ok {
+				if strings.TrimSpace(s) == "" {
+					p.fail(v, "pipeline."+f.key, "must not be empty")
+				} else {
+					*f.dst = s
+				}
+			}
+		}
+	}
+	if v, ok := m["go_version"]; ok {
+		if s, ok := p.text(v, "pipeline.go_version"); ok {
+			pl.GoVersion = s
+		}
+	}
+	if v, ok := m["stages"]; ok {
+		p.stages(v, pl)
+	}
+}
+
+func (p *parser) stages(n *yaml.Node, pl *Pipeline) {
+	m, ok := p.mapping(n, "pipeline.stages", "build", "ship")
+	if !ok {
+		return
+	}
+	if v, ok := m["build"]; ok {
+		pl.Build = p.stage(v, "pipeline.stages.build", false)
+	}
+	if v, ok := m["ship"]; ok {
+		pl.Ship = p.stage(v, "pipeline.stages.ship", true)
+	}
+}
+
+// stage reads one stage. A stage that may not write holds no credential, so
+// any write permission is a problem.
+func (p *parser) stage(n *yaml.Node, key string, mayWrite bool) Stage {
+	var s Stage
+	m, ok := p.mapping(n, key, "permissions")
+	if !ok {
+		return s
+	}
+	v, ok := m["permissions"]
+	if !ok {
+		return s
+	}
+	pkey := key + ".permissions"
+	perms, ok := p.mapping(v, pkey, permissionNames...)
+	if !ok {
+		return s
+	}
+	for name, pv := range perms {
+		nkey := pkey + "." + name
+		level, ok := p.text(pv, nkey)
+		switch {
+		case !ok:
+		case level == PermissionWrite && !mayWrite:
+			p.fail(pv, nkey, "the stage is credential-free and may not write")
+		case level != PermissionRead && level != PermissionWrite:
+			p.fail(pv, nkey, "must be %q or %q, not %q: permissions only add to the baseline", PermissionRead, PermissionWrite, level)
+		default:
+			if s.Permissions == nil {
+				s.Permissions = map[string]string{}
+			}
+			s.Permissions[name] = level
+		}
+	}
+	return s
 }
 
 func (p *parser) exclude(n *yaml.Node, cfg *Config) {

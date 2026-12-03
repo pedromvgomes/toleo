@@ -1,0 +1,25 @@
+{
+  "schema": 6,
+  "command": "publish",
+  "data": {
+    "pending": [
+      {
+        "tag": "libs/a/v0.2.0",
+        "module": "example.com/a",
+        "path": "libs/a",
+        "version": "v0.2.0",
+        "level": 0,
+        "commit": "<release commit>"
+      },
+      {
+        "tag": "services/b/v0.1.1",
+        "module": "example.com/b",
+        "path": "services/b",
+        "version": "v0.1.1",
+        "level": 1,
+        "commit": "<release commit>"
+      }
+    ],
+    "unfinished": []
+  }
+}

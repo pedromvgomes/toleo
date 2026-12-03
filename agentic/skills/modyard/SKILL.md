@@ -75,9 +75,10 @@ errors, and `--release` adds the checks that run on the release branch.
 A release is `modyard release`, then merging the pull request it opens. Nothing else:
 
 - **Never create a tag or a GitHub Release by hand**, and never run `modyard publish` outside
-  CI. The merge triggers `modyard publish`, which tags the merged plan in dependency order,
-  pushes the tags in one atomic push and creates each GitHub Release from the module's
-  `CHANGELOG.md` section.
+  CI. The merge starts the pipeline `modyard repo sync` generates: it builds the release, then
+  `modyard publish` tags the merged plan in dependency order, pushes the tags in one atomic push
+  and attaches the built files to a draft GitHub Release made from the module's `CHANGELOG.md`
+  section, and the Release is published once the repository's ship stage has succeeded.
 - **Never hand-edit `.modyard/release.yaml`.** It is the release plan `modyard release` writes,
   recording each module's version and the git tree of its directory; `modyard check --release`
   rejects a plan that does not match the branch.

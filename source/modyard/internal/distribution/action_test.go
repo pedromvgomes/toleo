@@ -25,7 +25,8 @@ type step struct {
 }
 
 type input struct {
-	Required bool `yaml:"required"`
+	Required bool    `yaml:"required"`
+	Default  *string `yaml:"default"`
 }
 
 type action struct {
@@ -204,7 +205,7 @@ func TestActionTrustsTheBinarysReleaseKey(t *testing.T) {
 func TestActionDeclaresItsInterface(t *testing.T) {
 	a, _ := loadAction(t)
 
-	for _, name := range []string{"command", "args", "version", "source-path", "app-id", "private-key", "go-version", "working-directory"} {
+	for _, name := range []string{"command", "args", "version", "source-path", "token", "go-version", "working-directory"} {
 		in, ok := a.Inputs[name]
 		if !ok {
 			t.Errorf("input %q is not declared", name)
@@ -213,10 +214,14 @@ func TestActionDeclaresItsInterface(t *testing.T) {
 			t.Errorf("input %q has required = %v", name, in.Required)
 		}
 	}
-	for _, name := range []string{"json", "token"} {
-		if _, ok := a.Outputs[name]; !ok {
-			t.Errorf("output %q is not declared", name)
-		}
+	if _, ok := a.Outputs["json"]; !ok {
+		t.Error("output \"json\" is not declared")
+	}
+	if len(a.Outputs) != 1 {
+		t.Errorf("action declares outputs %v, want only json", a.Outputs)
+	}
+	if in := a.Inputs["token"]; in.Default == nil || *in.Default != "" {
+		t.Errorf("input token has default %v, want empty", in.Default)
 	}
 }
 
@@ -253,28 +258,30 @@ func TestActionBuildsModyardFromSourceOutsideTheCallersWorkspace(t *testing.T) {
 	}
 }
 
-func TestActionMintsAndMasksTheAppToken(t *testing.T) {
+func TestActionExportsTheTokenMaskedThroughEnv(t *testing.T) {
 	a, _ := loadAction(t)
 
-	mint := findStep(t, a, "app-token")
-	if !strings.HasPrefix(mint.Uses, "actions/create-github-app-token@") {
-		t.Errorf("app-token uses %q", mint.Uses)
-	}
-	for _, in := range []string{"inputs.app-id", "inputs.private-key"} {
-		if !strings.Contains(mint.If, in) {
-			t.Errorf("app-token is not conditioned on %s: %q", in, mint.If)
+	var export *step
+	for i := range a.Runs.Steps {
+		if strings.Contains(a.Runs.Steps[i].Run, `GH_TOKEN=${TOKEN}" >> "$GITHUB_ENV"`) {
+			export = &a.Runs.Steps[i]
 		}
 	}
-
-	ids := stepIDs(a)
-	mintAt := slices.Index(ids, "app-token")
-	var exported bool
-	for _, s := range a.Runs.Steps[mintAt+1:] {
-		if strings.Contains(s.Run, "::add-mask::") && strings.Contains(s.Run, `GH_TOKEN=${APP_TOKEN}" >> "$GITHUB_ENV"`) {
-			exported = true
-		}
+	if export == nil {
+		t.Fatal("no step writes GH_TOKEN to $GITHUB_ENV")
 	}
-	if !exported {
-		t.Error("no step after app-token masks the token and writes GH_TOKEN to $GITHUB_ENV")
+	if !strings.Contains(export.If, "inputs.token") {
+		t.Errorf("the export is not conditioned on inputs.token: %q", export.If)
+	}
+	if export.Env["TOKEN"] != "${{ inputs.token }}" {
+		t.Errorf("the export reads the token from env TOKEN = %q", export.Env["TOKEN"])
+	}
+	if strings.Contains(export.Run, "${{") {
+		t.Errorf("the export expands an expression into its script:\n%s", export.Run)
+	}
+	mask := strings.Index(export.Run, `echo "::add-mask::${TOKEN}"`)
+	write := strings.Index(export.Run, "GH_TOKEN=")
+	if mask < 0 || mask > write {
+		t.Errorf("the export does not mask the token before writing it:\n%s", export.Run)
 	}
 }

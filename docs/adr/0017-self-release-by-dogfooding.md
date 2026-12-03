@@ -1,6 +1,6 @@
 # 0017. Self-release by dogfooding
 
-Status: accepted.
+Status: accepted. Superseded in part by [ADR 0021](0021-build-before-tag-draft-releases-one-shot-module-versions.md): modyard releases itself through the generated pipeline, which builds before the tag.
 
 Date: 2026-12-01
 

@@ -34,22 +34,23 @@ func floatTag(res Result, r Release) (string, bool) {
 	return m.TagPrefix + major, true
 }
 
-// floatTags moves the floating major tag of every pending release of res that
-// has one to the release commit, once the version tags are pushed. Each tag
+// floatTags moves the floating major tag of every release of rels that has
+// one to the release commit of res, once the version tags are pushed. Each tag
 // is replaced locally as an annotated tag and force-pushed on its own, so
 // only floating tags are ever forced and a version tag never is. It returns
 // the tags it moved, empty and never nil when there are none.
 //
-// Only pending releases float: a run that finds every tag already created
+// [Publish] floats the releases whose tags it created and [Finalize] those
+// whose Releases it published, so a run that finds every one of them done
 // moves nothing. A tag that fails to move does not stop the others, so one
 // failure never strands the floating tags of later releases. The failures come
 // back as one error naming every tag with its target commit and cause: the
 // version tags are pushed and the next run does not retry floating tags, so
 // each is moved by hand.
-func floatTags(d PublishDeps, res Result, o PublishOptions) ([]Floated, error) {
+func floatTags(d PublishDeps, res Result, rels []Release, o PublishOptions) ([]Floated, error) {
 	moved := []Floated{}
 	var failed []string
-	for _, r := range res.Pending() {
+	for _, r := range rels {
 		name, ok := floatTag(res, r)
 		if !ok {
 			continue

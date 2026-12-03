@@ -11,17 +11,19 @@ another is recorded as a new ADR that supersedes it.
 | [0003](0003-modyard-yaml-schema-v1.md) | `.modyard.yaml` schema v1 | accepted |
 | [0004](0004-discovery-explicit-list.md) | Discovery: explicit list | accepted |
 | [0005](0005-dependents-policy.md) | Dependents policy | accepted |
-| [0006](0006-release-token-per-repository-github-app.md) | Release token: a per-repository GitHub App | accepted |
+| [0006](0006-release-token-per-repository-github-app.md) | Release token: a per-repository GitHub App | superseded by [0020](0020-no-github-app-an-optional-token.md) |
 | [0007](0007-versioning-below-1-0.md) | Versioning below 1.0 | accepted |
 | [0008](0008-major-v2-plus-is-automated.md) | Major v2+ is automated | accepted |
 | [0009](0009-initial-release.md) | Initial release | accepted |
 | [0010](0010-pre-release-channels-deferred.md) | Pre-release channels deferred | accepted |
 | [0011](0011-squash-merge-attribution.md) | Squash-merge attribution | accepted |
-| [0012](0012-release-notes-and-zero-manual-steps.md) | Release notes and zero manual steps | accepted |
+| [0012](0012-release-notes-and-zero-manual-steps.md) | Release notes and zero manual steps | accepted, superseded in part by [0021](0021-build-before-tag-draft-releases-one-shot-module-versions.md) |
 | [0013](0013-toolchain.md) | Toolchain | accepted |
 | [0014](0014-libraries.md) | Libraries | accepted |
 | [0015](0015-agentic-integration-through-agentic-toolkit.md) | Agentic integration through agentic-toolkit | accepted |
 | [0016](0016-machine-interfaces.md) | Machine interfaces | accepted |
-| [0017](0017-self-release-by-dogfooding.md) | Self-release by dogfooding | accepted |
+| [0017](0017-self-release-by-dogfooding.md) | Self-release by dogfooding | accepted, superseded in part by [0021](0021-build-before-tag-draft-releases-one-shot-module-versions.md) |
 | [0018](0018-architecture.md) | Architecture | accepted |
 | [0019](0019-go-sum-before-tag.md) | go.sum before the tag | accepted |
+| [0020](0020-no-github-app-an-optional-token.md) | No GitHub App; an optional token | accepted |
+| [0021](0021-build-before-tag-draft-releases-one-shot-module-versions.md) | Build before tag, draft releases, one-shot module versions | accepted |

@@ -58,16 +58,24 @@ func helpFlags(help string) []string {
 	return names
 }
 
-// commandFlags returns, for every command of the App, the long flags it
+// commandFlags returns, for every command of the App and every subcommand of
+// a command group, by its name below the root ("repo sync"), the long flags it
 // accepts, read from the help the App prints.
 func commandFlags(t *testing.T) map[string][]string {
 	t.Helper()
 	d := testDeps(t, newServer(t))
-	root := run(t, d, "--help")
 	tree := map[string][]string{}
-	for _, name := range helpCommands(root.stdout) {
-		tree[name] = helpFlags(run(t, d, name, "--help").stdout)
+	var walk func(path []string)
+	walk = func(path []string) {
+		help := run(t, d, append(path, "--help")...).stdout
+		if len(path) > 0 {
+			tree[strings.Join(path, " ")] = helpFlags(help)
+		}
+		for _, name := range helpCommands(help) {
+			walk(append(slices.Clone(path), name))
+		}
 	}
+	walk(nil)
 	return tree
 }
 

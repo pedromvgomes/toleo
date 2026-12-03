@@ -1,6 +1,6 @@
 # 0006. Release token: a per-repository GitHub App
 
-Status: accepted.
+Status: superseded by [ADR 0020](0020-no-github-app-an-optional-token.md).
 
 Date: 2026-12-01
 

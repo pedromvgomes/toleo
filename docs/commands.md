@@ -4,9 +4,9 @@
 modyard <command> [flags]
 ```
 
-modyard has ten commands: `init`, `graph`, `status`, `check`, `verify`, `release`, `exec`,
-`publish`, `version` and `update`. Run `modyard <command> --help` for the same text in the
-terminal.
+modyard has eleven commands: `init`, `graph`, `status`, `check`, `verify`, `release`, `exec`,
+`publish`, `repo` (with `repo sync` and `repo check`), `version` and `update`. Run
+`modyard <command> --help` for the same text in the terminal.
 
 ## Global flags
 
@@ -58,25 +58,6 @@ modyard init --release --proxy-dir "$RUNNER_TEMP/modyard-proxy"
 |---|---|
 | `--release` | Set up the environment that builds modules as consumers will: no workspace, planned versions served by a local module proxy. |
 | `--proxy-dir` | The module proxy directory `--release` seeds. `$RUNNER_TEMP/modyard-proxy` when `RUNNER_TEMP` is set, a new temporary directory otherwise. |
-
-`modyard init --app` creates the GitHub App modyard releases with, and writes none of the workspace
-files. modyard opens GitHub in the browser to create the App, then to install it on the
-repository, and stores the App id and private key as repository secrets. The private key stays in
-memory and reaches GitHub sealed. With `--dry-run` it prints the App manifest and the steps and
-contacts nothing.
-
-```sh
-modyard init --app --org my-org
-modyard init --app --dry-run
-```
-
-| Flag | Meaning |
-|---|---|
-| `--app` | Create the GitHub App, install it on the repository and store its credentials as repository secrets. |
-| `--org` | The organization that owns the App. The repository owner when that is an organization, your account otherwise. |
-| `--app-id-secret` | The repository secret that holds the App id. Default `MODYARD_APP_ID`. |
-| `--private-key-secret` | The repository secret that holds the App private key. Default `MODYARD_APP_PRIVATE_KEY`. |
-| `--timeout` | How long `--app` waits for the App to be installed, as a duration such as `90s` or `10m`. Default `10m`. |
 
 ## modyard graph
 
@@ -218,13 +199,14 @@ modyard exec --planned --dry-run -- go mod tidy
 
 The step after a release pull request merges. It tags every version the release plan at HEAD calls
 for on the commit that merged the plan, which `--branch` must reach, in dependency order, and pushes
-the tags to `origin` in one atomic push. Then it creates the GitHub Release of every planned tag
-that has none, with the version's section of the module's `CHANGELOG.md` as its notes.
+the tags to `origin` in one atomic push. Then it makes the GitHub Release of every planned tag
+published: it creates the Release of a tag that has none, with the version's section of the
+module's `CHANGELOG.md` as its notes, and publishes a draft one, so a draft is never duplicated.
 
 A module whose tree moved since it was planned, or whose `go.mod` breaks a guardrail, refuses the
 whole release and nothing is tagged. A tag that cannot be created or pushed deletes the tags the run
-created, so nothing reaches `origin`. A failure after the push leaves tags without Releases, which
-the next run creates.
+created, so nothing reaches `origin`. A failure after the push leaves tags without published
+Releases, which the next run finishes.
 
 A module that sets `float_major` then has its floating major tag moved to the release commit
 ([versioning](versioning.md#floating-major-tags)).
@@ -236,22 +218,127 @@ clean module cache; it builds the working tree, so it refuses a tag whose commit
 `--verify-only` publishes nothing and verifies the versions `--tags` names. A dry run releases
 nothing, so it verifies nothing.
 
+### Publishing in phases
+
+A repository that builds artifacts for its releases publishes in phases, so the artifacts are built
+before the tag exists and attached before the Release is public:
+
+1. `--plan` changes nothing. It lists the **pending** versions, whose tag does not exist, and the
+   **unfinished** ones, whose tag exists and whose Release is a draft or missing, each with its
+   release commit: the commit that merged the plan, which is not necessarily HEAD. A build checks
+   out that commit.
+2. `--assets <dir>` tags and pushes the pending versions, as a bare run does, then gives every
+   pending and unfinished tag a draft Release, with the changelog section as its notes, reusing a
+   draft that exists, and attaches the files of its directory. It publishes no Release and moves no
+   floating tag.
+3. `--finalize` publishes the Release of every unfinished tag, or only of the tags `--tags` names,
+   creating it published when a tag has none, then moves the floating tags of the releases it
+   published and, with `--verify`, verifies them. Running it again does nothing.
+
+The directory `--assets` reads holds one directory per tag, at the tag's name, holding that tag's
+files and nothing else:
+
+```text
+dist/
+  libs/foo/v1.2.3/
+    foo_linux_amd64.tar.gz
+    checksums.txt
+  v0.4.0/
+    checksums.txt
+```
+
+A file whose name the draft already has an asset under replaces that asset, so a re-run attaches
+the rebuilt files. A tag without a directory has nothing to attach. A directory for any other tag,
+such as one whose Release is published already, a subdirectory or anything but a regular file in a
+tag's directory, or a file outside one, refuses the run with the code `assets` before anything is
+tagged. A missing directory is a usage error while anything is pending or unfinished. A Release
+that is published already is never changed. `--plan`, `--assets`, `--finalize` and `--verify-only`
+exclude each other, and `--verify` goes with a bare run or `--finalize`.
+
 ```sh
 modyard publish
 modyard publish --dry-run --json
 modyard publish --verify --build --timeout 10m
 modyard publish --verify-only --tags libs/foo/v1.2.3,libs/bar/v0.4.0
+modyard publish --plan --json
+modyard publish --assets dist
+modyard publish --finalize --verify
 ```
 
 | Flag | Meaning |
 |---|---|
 | `--branch` | The branch the release commit must be on. Default `main`. |
+| `--plan` | Change nothing and list the pending versions and the tagged ones whose Release is a draft or missing. |
+| `--assets` | Tag the pending versions and attach the files of `<dir>/<tag>/` to each pending or unfinished tag's draft Release, publishing none. |
+| `--finalize` | Publish the Release of every tag whose Release is a draft or missing, or of `--tags`, then move the floating tags. |
 | `--verify` | Verify that every version this run released resolves and matches the `go.sum` lines of its release. |
 | `--build` | When verifying, also build every released dependent with a clean module cache. Needs HEAD checked out at the release commit of every tag. |
 | `--verify-only` | Publish nothing and verify the versions of `--tags`. |
-| `--tags` | The tags `--verify-only` verifies, separated by commas. |
+| `--tags` | The tags `--verify-only` verifies or `--finalize` publishes, separated by commas. |
 | `--timeout` | How long verifying waits for the versions to resolve; no single download or `--build` build runs longer. Default `5m0s`. |
-| `--dry-run` | Report the tags, releases and floating tags that would be created. |
+| `--dry-run` | Report the tags, releases, assets and floating tags that would be created. |
+| `--json` | Print the result as a JSON document. |
+
+## modyard repo
+
+Generates the workflows of the release pipeline from the [`pipeline`](config.md#pipeline) settings
+of `.modyard.yaml`. It renders three files:
+
+| File | Kind | Owner |
+|---|---|---|
+| `.github/workflows/modyard.yml` | managed | modyard. It opens with `# Managed by modyard`; any difference from the rendering is drift, and `repo sync` rewrites it. |
+| `.github/workflows/modyard-build.yml` | scaffold | The repository. modyard creates it once, as a stage that builds nothing, and never compares, rewrites or deletes it. |
+| `.github/workflows/modyard-ship.yml` | scaffold | The repository, as `modyard-build.yml`. |
+
+`modyard.yml` runs on a pull request or a push to `pipeline.default_branch` that changes
+`.modyard/release.yaml`, and on `workflow_dispatch`. Its `release-pr` job builds, tests and checks
+the release pull request; on the default branch `plan`, `build`, `tag`, `ship` and `announce` run in
+that order, each only after the one before succeeds. `build` gets no secret and `ship` gets
+`secrets: inherit`; each holds `contents: read` plus what its `pipeline.stages` entry adds. The
+optional repository secret `MODYARD_TOKEN` is the token of `plan`, `tag` and `announce`. Never make
+`release-pr` a required check: the workflow does not start on an ordinary pull request, so a
+required check would stay pending on it. A release a failed run left unfinished is finished by
+running the workflow from the default branch with `workflow_dispatch`.
+
+With `pipeline.source: release`, the default, `modyard.yml` calls the reusable workflows of
+`vipengele/modyard` at the ref the running modyard pins: its moving major tag (`v1`) from v1.0.0
+on, and its exact tag (`v0.4.2`, `v1.3.0-rc.1`) for a v0 release or a pre-release, which no moving
+major tag points at. A development build of modyard has no release to pin, so both commands fail
+with the code `dev-build`. With `pipeline.source: local` it calls this repository's own
+`./.github/workflows/*.yml` and builds modyard from source at the commit that runs.
+
+## modyard repo sync
+
+Writes every pipeline workflow that is missing and rewrites a drifted `modyard.yml`. A scaffold that
+exists is never touched. Overwriting a drifted `modyard.yml` is confirmed on the terminal, or with
+`--yes` when standard input is not one; without either it fails with the code `confirm` and writes
+nothing. A declined confirmation writes nothing and exits zero.
+
+```sh
+modyard repo sync
+modyard repo sync --dry-run
+modyard repo sync --yes --json
+```
+
+| Flag | Meaning |
+|---|---|
+| `--yes` | Overwrite a drifted `modyard.yml` without asking. |
+| `--dry-run` | Print each file that would be created or updated, write none, and exit zero. |
+| `--json` | Print the result as a JSON document. |
+
+## modyard repo check
+
+Compares the pipeline workflows with what `.modyard.yaml` renders and lists each file as `ok`,
+`drifted` or `missing`. A scaffold that exists is `ok` whatever it holds. It exits non-zero, with
+the code `drift`, when any file is drifted or missing.
+
+```sh
+modyard repo check
+modyard repo check --json
+```
+
+| Flag | Meaning |
+|---|---|
 | `--json` | Print the result as a JSON document. |
 
 ## modyard version

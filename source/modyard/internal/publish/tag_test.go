@@ -56,8 +56,8 @@ func TestPublishTagsInLevelOrderOnTheReleaseCommitAndPushesOnce(t *testing.T) {
 		t.Errorf("pushes = %+v, want one atomic push %+v", r.git.PushedTags, wantPush)
 	}
 	wantCalls := []githubtest.Call{
-		{Method: "CreateRelease", Args: []any{"libs/a/v0.2.0", r.merged, "libs/a v0.2.0", "### Features\n\n- add a"}},
-		{Method: "CreateRelease", Args: []any{"libs/b/v0.2.0", r.merged, "libs/b v0.2.0", "### Dependencies\n\n- example.com/a v0.2.0"}},
+		{Method: "CreateRelease", Args: []any{"libs/a/v0.2.0", r.merged, "libs/a v0.2.0", "### Features\n\n- add a", false}},
+		{Method: "CreateRelease", Args: []any{"libs/b/v0.2.0", r.merged, "libs/b v0.2.0", "### Dependencies\n\n- example.com/a v0.2.0", false}},
 	}
 	if got := gh.Calls(); !reflect.DeepEqual(got, wantCalls) {
 		t.Errorf("GitHub calls = %+v, want %+v", got, wantCalls)
@@ -106,7 +106,7 @@ func TestPublishLeavesTagsWithReleasesAlone(t *testing.T) {
 	r.git.AddTag("libs/b/v0.2.0", r.merged)
 	gh := githubtest.NewFake()
 	for _, tag := range []string{"libs/a/v0.2.0", "libs/b/v0.2.0"} {
-		if _, err := gh.CreateRelease(tag, r.merged, tag, ""); err != nil {
+		if _, err := gh.CreateRelease(tag, r.merged, tag, "", false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -146,7 +146,7 @@ func TestPublishDryRunChangesNothing(t *testing.T) {
 		t.Errorf("tags %+v, pushes %+v: want none in a dry run", r.git.CreatedTags, r.git.PushedTags)
 	}
 	for _, c := range gh.Calls() {
-		if c.Method != "GetReleaseByTag" {
+		if c.Method != "FindRelease" {
 			t.Errorf("GitHub call %+v in a dry run, want reads only", c)
 		}
 	}
@@ -171,7 +171,7 @@ func TestPublishChangesNothingWhenALookupFails(t *testing.T) {
 		parts []string
 	}{
 		"release lookup": {
-			setup: func(_ repo, gh *githubtest.Fake) { gh.Fail("GetReleaseByTag", errors.New("rate limited")) },
+			setup: func(_ repo, gh *githubtest.Fake) { gh.Fail("FindRelease", errors.New("rate limited")) },
 			code:  CodeGitHub,
 			parts: []string{"libs/a/v0.2.0", "rate limited"},
 		},

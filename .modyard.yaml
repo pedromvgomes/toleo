@@ -1,6 +1,13 @@
-# modyard releases itself: .github/workflows/modyard-release.yml runs modyard's own release
-# workflow, building modyard from source at the merge commit.
+# modyard releases itself: .github/workflows/modyard.yml, rendered from the pipeline key below by
+# `modyard repo sync`, runs modyard's own reusable workflows, building modyard from source at the
+# merge commit. modyard-build.yml builds the release binaries and modyard-ship.yml signs them.
 version: 1
+pipeline:
+  source: local            # this repository's own reusable workflows, modyard built from source at the merge commit
+  stages:
+    ship:
+      permissions:
+        contents: write    # ship signs checksums.txt and uploads the signature to the draft Release
 exclude:
   - docs/spikes
 modules:

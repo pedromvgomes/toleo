@@ -2,7 +2,9 @@
 package githubtest
 
 import (
+	"cmp"
 	"fmt"
+	"io"
 	"slices"
 	"sync"
 
@@ -15,36 +17,29 @@ type Call struct {
 	Args   []any
 }
 
-// Secret is a repository Actions secret as stored: the key it was sealed to and the
-// sealed bytes.
-type Secret struct {
-	KeyID  string
-	Sealed []byte
-}
-
 // Fake is an in-memory github.Client for one repository. Its methods follow the
 // github.Client contract. Every call is recorded, and Fail makes a method return a chosen
 // error. It is safe for concurrent use.
 type Fake struct {
-	mu            sync.Mutex
-	prs           []github.PR
-	releases      map[string]github.Release
-	keyID, key    string
-	secrets       map[string]Secret
-	installations []github.Installation
-	calls         []Call
-	failures      map[string]error
-	nextRelease   int64
+	mu          sync.Mutex
+	prs         []github.PR
+	releases    map[string]github.Release
+	calls       []Call
+	failures    map[string]error
+	nextRelease int64
+	// assets holds each uploaded asset's bytes by asset id.
+	assets    map[int64][]byte
+	nextAsset int64
 }
 
 var _ github.Client = (*Fake)(nil)
 
-// NewFake returns an empty Fake with no pull requests, releases, secrets or installations.
+// NewFake returns an empty Fake with no pull requests or releases.
 func NewFake() *Fake {
 	return &Fake{
 		releases: map[string]github.Release{},
-		secrets:  map[string]Secret{},
 		failures: map[string]error{},
+		assets:   map[int64][]byte{},
 	}
 }
 
@@ -78,29 +73,6 @@ func (f *Fake) CallsTo(method string) []Call {
 		}
 	}
 	return out
-}
-
-// SetPublicKey sets what RepoPublicKey returns.
-func (f *Fake) SetPublicKey(keyID, key string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.keyID, f.key = keyID, key
-}
-
-// SetInstallations sets what RepoInstallations returns.
-func (f *Fake) SetInstallations(installations ...github.Installation) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.installations = slices.Clone(installations)
-}
-
-// Secret returns the stored secret called name and whether it exists.
-func (f *Fake) Secret(name string) (Secret, bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	s, ok := f.secrets[name]
-	s.Sealed = slices.Clone(s.Sealed)
-	return s, ok
 }
 
 // PRs returns a copy of every pull request in creation order.
@@ -168,26 +140,67 @@ func (f *Fake) UpdatePR(number int, title, body string) (*github.PR, error) {
 	return nil, github.ErrNotFound
 }
 
-// GetReleaseByTag returns the release for tag, or github.ErrNotFound.
-func (f *Fake) GetReleaseByTag(tag string) (*github.Release, error) {
+// Releases returns a copy of every release, drafts included, in creation order.
+func (f *Fake) Releases() []github.Release {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if err := f.begin("GetReleaseByTag", tag); err != nil {
+	out := make([]github.Release, 0, len(f.releases))
+	for _, r := range f.releases {
+		out = append(out, cloneRelease(r))
+	}
+	slices.SortFunc(out, func(a, b github.Release) int { return cmp.Compare(a.ID, b.ID) })
+	return out
+}
+
+// Asset returns the bytes of the asset stored as name on the release for tag, and
+// whether there is one. name is matched as stored, after github.AssetName.
+func (f *Fake) Asset(tag, name string) ([]byte, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, a := range f.releases[tag].Assets {
+		if a.Name == name {
+			return slices.Clone(f.assets[a.ID]), true
+		}
+	}
+	return nil, false
+}
+
+func cloneRelease(r github.Release) github.Release {
+	r.Assets = slices.Clone(r.Assets)
+	return r
+}
+
+// releaseByID returns the tag of the release with id. The caller holds mu.
+func (f *Fake) releaseByID(id int64) (tag string, ok bool) {
+	for tag, r := range f.releases {
+		if r.ID == id {
+			return tag, true
+		}
+	}
+	return
+}
+
+// FindRelease returns the release for tag, draft or published, or github.ErrNotFound.
+func (f *Fake) FindRelease(tag string) (*github.Release, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.begin("FindRelease", tag); err != nil {
 		return nil, err
 	}
 	r, ok := f.releases[tag]
 	if !ok {
 		return nil, github.ErrNotFound
 	}
+	r = cloneRelease(r)
 	return &r, nil
 }
 
-// CreateRelease creates the release for tag, and errors when tag already has one. The
-// Fake holds no tags, so target is only recorded.
-func (f *Fake) CreateRelease(tag, target, name, body string) (*github.Release, error) {
+// CreateRelease creates the release for tag, and errors when tag already has one, draft
+// or published. The Fake holds no tags, so target is only recorded.
+func (f *Fake) CreateRelease(tag, target, name, body string, draft bool) (*github.Release, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if err := f.begin("CreateRelease", tag, target, name, body); err != nil {
+	if err := f.begin("CreateRelease", tag, target, name, body, draft); err != nil {
 		return nil, err
 	}
 	if _, ok := f.releases[tag]; ok {
@@ -195,45 +208,86 @@ func (f *Fake) CreateRelease(tag, target, name, body string) (*github.Release, e
 	}
 	f.nextRelease++
 	r := github.Release{
-		ID:      f.nextRelease,
-		TagName: tag,
-		Name:    name,
-		Body:    body,
-		URL:     "https://github.com/fake/repo/releases/tag/" + tag,
+		ID:        f.nextRelease,
+		TagName:   tag,
+		Name:      name,
+		Body:      body,
+		URL:       "https://github.com/fake/repo/releases/tag/" + tag,
+		Draft:     draft,
+		UploadURL: fmt.Sprintf("https://uploads.github.com/repos/fake/repo/releases/%d/assets{?name,label}", f.nextRelease),
 	}
 	f.releases[tag] = r
+	r = cloneRelease(r)
 	return &r, nil
 }
 
-// RepoPublicKey returns the key set with SetPublicKey.
-func (f *Fake) RepoPublicKey() (keyID, key string, err error) {
+// UploadAsset stores body as an asset of rel under github.AssetName(name). It returns
+// github.ErrNotFound when rel does not exist, and a 422 error, as GitHub does, when the
+// release already has an asset of that name. Only the call's name and content type are
+// recorded, not the bytes.
+func (f *Fake) UploadAsset(rel github.Release, name string, body io.ReadSeeker, contentType string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if err := f.begin("RepoPublicKey"); err != nil {
-		return "", "", err
-	}
-	return f.keyID, f.key, nil
-}
-
-// SetRepoSecret stores the secret, replacing any with the same name.
-func (f *Fake) SetRepoSecret(name, keyID string, sealed []byte) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.begin("SetRepoSecret", name, keyID, slices.Clone(sealed)); err != nil {
+	if err := f.begin("UploadAsset", rel.ID, name, contentType); err != nil {
 		return err
 	}
-	f.secrets[name] = Secret{KeyID: keyID, Sealed: slices.Clone(sealed)}
+	tag, ok := f.releaseByID(rel.ID)
+	if !ok {
+		return github.ErrNotFound
+	}
+	stored := github.AssetName(name)
+	r := f.releases[tag]
+	for _, a := range r.Assets {
+		if a.Name == stored {
+			return fmt.Errorf("githubtest: upload %s to release %d: status 422: asset already_exists", stored, rel.ID)
+		}
+	}
+	if _, err := body.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	data, err := io.ReadAll(body)
+	if err != nil {
+		return err
+	}
+	f.nextAsset++
+	f.assets[f.nextAsset] = data
+	r.Assets = append(slices.Clone(r.Assets), github.Asset{ID: f.nextAsset, Name: stored})
+	f.releases[tag] = r
 	return nil
 }
 
-// RepoInstallations returns the installations set with SetInstallations, standing for the
-// Apps installed on the repository's owner account. A failure injected for it models
-// ErrNotFound for an owner that is not an organisation.
-func (f *Fake) RepoInstallations() ([]github.Installation, error) {
+// DeleteAsset deletes the asset with id from its release, or returns github.ErrNotFound.
+func (f *Fake) DeleteAsset(id int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if err := f.begin("RepoInstallations"); err != nil {
+	if err := f.begin("DeleteAsset", id); err != nil {
+		return err
+	}
+	for tag, r := range f.releases {
+		i := slices.IndexFunc(r.Assets, func(a github.Asset) bool { return a.ID == id })
+		if i >= 0 {
+			r.Assets = slices.Delete(slices.Clone(r.Assets), i, i+1)
+			f.releases[tag] = r
+			return nil
+		}
+	}
+	return github.ErrNotFound
+}
+
+// PublishRelease clears Draft on the release with id, or returns github.ErrNotFound.
+func (f *Fake) PublishRelease(id int64) (*github.Release, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.begin("PublishRelease", id); err != nil {
 		return nil, err
 	}
-	return slices.Clone(f.installations), nil
+	tag, ok := f.releaseByID(id)
+	if !ok {
+		return nil, github.ErrNotFound
+	}
+	r := f.releases[tag]
+	r.Draft = false
+	f.releases[tag] = r
+	r = cloneRelease(r)
+	return &r, nil
 }
