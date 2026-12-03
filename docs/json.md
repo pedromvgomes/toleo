@@ -19,7 +19,7 @@ A successful command prints:
 | Field | Type | Meaning |
 |---|---|---|
 | `schema` | integer | The version of the JSON interface. Currently `6`. |
-| `command` | string | The command's name: `init`, `graph`, `status`, `check`, `verify`, `release`, `exec` or `publish`. |
+| `command` | string | The command's name: `init`, `graph`, `status`, `check`, `verify`, `release`, `exec`, `publish`, `repo sync` or `repo check`. |
 | `data` | object | The command's result, described per command below. |
 
 A failed command prints an error envelope in place of `data` and exits non-zero:
@@ -297,3 +297,29 @@ Each entry has `tag`, `module`, `path`, `version`, `level` and `commit`, the rel
 commit that merged the plan, which the tag points to or is to point to. Both lists are present and
 empty, not null, when there is nothing to do. A token that cannot see draft Releases reads a draft
 as missing, which is unfinished all the same.
+
+## `repo check`
+
+Error codes: `config`, `dev-build`, `drift` (a file is drifted or missing; `data` is printed first).
+
+| Field | Type | Meaning |
+|---|---|---|
+| `compliant` | boolean | True when every file is `ok`. |
+| `files` | list of file | Every pipeline workflow, sorted by path. |
+
+Each file has `path` (relative to the repository root), `status` (`ok`, `drifted` or `missing`)
+and `kind` (`managed` or `scaffold`). A scaffold is never `drifted`.
+
+## `repo sync`
+
+Error codes: `config`, `dev-build`, `confirm` (a drifted managed file and neither a terminal nor
+`--yes`).
+
+| Field | Type | Meaning |
+|---|---|---|
+| `dry_run` | boolean | True under `--dry-run`, when nothing was written. |
+| `files` | list of file | Every pipeline workflow, sorted by path, with its status before the sync, as in `repo check`. |
+| `changes` | list of change | The files written, or in a dry run that would be. Empty when every file matches or the overwrite was declined. |
+| `declined` | boolean | True when the overwrite of a drifted managed file was refused on the terminal, and nothing was written. |
+
+Each change has `path` and `change` (`create` or `update`).

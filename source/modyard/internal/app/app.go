@@ -23,6 +23,7 @@ import (
 	"github.com/vipengele/modyard/internal/initcmd"
 	"github.com/vipengele/modyard/internal/publish"
 	"github.com/vipengele/modyard/internal/release"
+	"github.com/vipengele/modyard/internal/repocmd"
 	"github.com/vipengele/modyard/internal/statuscmd"
 	"github.com/vipengele/modyard/internal/verifycmd"
 )
@@ -79,7 +80,7 @@ func Production() Deps {
 	return Deps{Build: buildinfo.Read()}
 }
 
-// New returns modyard's App, holding "version", "update", "init", "graph", "status", "check", "verify", "release", "exec" and "publish", with
+// New returns modyard's App, holding "version", "update", "init", "graph", "status", "check", "verify", "release", "exec", "publish" and "repo", with
 // the background update check around every command not annotated
 // [spec.SkipUpdateCheck]. A development build, whose version is not a release,
 // starts no background check, and "update" refuses it.
@@ -113,6 +114,7 @@ func newApp(d Deps, updateCfg update.Config) *cli.App {
 	a.Add(release.Command(release.CommandDeps{Now: d.Now}))
 	a.Add(execcmd.Command(execcmd.Deps{}))
 	a.Add(publish.Command(publish.CommandDeps{}))
+	a.Add(repocmd.Command(repocmd.Deps{Version: d.Build.Version}))
 	return a
 }
 

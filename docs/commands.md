@@ -4,9 +4,9 @@
 modyard <command> [flags]
 ```
 
-modyard has ten commands: `init`, `graph`, `status`, `check`, `verify`, `release`, `exec`,
-`publish`, `version` and `update`. Run `modyard <command> --help` for the same text in the
-terminal.
+modyard has eleven commands: `init`, `graph`, `status`, `check`, `verify`, `release`, `exec`,
+`publish`, `repo` (with `repo sync` and `repo check`), `version` and `update`. Run
+`modyard <command> --help` for the same text in the terminal.
 
 ## Global flags
 
@@ -277,6 +277,68 @@ modyard publish --finalize --verify
 | `--tags` | The tags `--verify-only` verifies or `--finalize` publishes, separated by commas. |
 | `--timeout` | How long verifying waits for the versions to resolve; no single download or `--build` build runs longer. Default `5m0s`. |
 | `--dry-run` | Report the tags, releases, assets and floating tags that would be created. |
+| `--json` | Print the result as a JSON document. |
+
+## modyard repo
+
+Generates the workflows of the release pipeline from the [`pipeline`](config.md#pipeline) settings
+of `.modyard.yaml`. It renders three files:
+
+| File | Kind | Owner |
+|---|---|---|
+| `.github/workflows/modyard.yml` | managed | modyard. It opens with `# Managed by modyard`; any difference from the rendering is drift, and `repo sync` rewrites it. |
+| `.github/workflows/modyard-build.yml` | scaffold | The repository. modyard creates it once, as a stage that builds nothing, and never compares, rewrites or deletes it. |
+| `.github/workflows/modyard-ship.yml` | scaffold | The repository, as `modyard-build.yml`. |
+
+`modyard.yml` runs on a pull request or a push to `pipeline.default_branch` that changes
+`.modyard/release.yaml`, and on `workflow_dispatch`. Its `release-pr` job builds, tests and checks
+the release pull request; on the default branch `plan`, `build`, `tag`, `ship` and `announce` run in
+that order, each only after the one before succeeds. `build` gets no secret and `ship` gets
+`secrets: inherit`; each holds `contents: read` plus what its `pipeline.stages` entry adds. The
+optional repository secret `MODYARD_TOKEN` is the token of `plan`, `tag` and `announce`. Never make
+`release-pr` a required check: the workflow does not start on an ordinary pull request, so a
+required check would stay pending on it. A release a failed run left unfinished is finished by
+running the workflow from the default branch with `workflow_dispatch`.
+
+With `pipeline.source: release`, the default, `modyard.yml` calls the reusable workflows of
+`vipengele/modyard` at the ref the running modyard pins: its moving major tag (`v1`) from v1.0.0
+on, and its exact tag (`v0.4.2`, `v1.3.0-rc.1`) for a v0 release or a pre-release, which no moving
+major tag points at. A development build of modyard has no release to pin, so both commands fail
+with the code `dev-build`. With `pipeline.source: local` it calls this repository's own
+`./.github/workflows/*.yml` and builds modyard from source at the commit that runs.
+
+## modyard repo sync
+
+Writes every pipeline workflow that is missing and rewrites a drifted `modyard.yml`. A scaffold that
+exists is never touched. Overwriting a drifted `modyard.yml` is confirmed on the terminal, or with
+`--yes` when standard input is not one; without either it fails with the code `confirm` and writes
+nothing. A declined confirmation writes nothing and exits zero.
+
+```sh
+modyard repo sync
+modyard repo sync --dry-run
+modyard repo sync --yes --json
+```
+
+| Flag | Meaning |
+|---|---|
+| `--yes` | Overwrite a drifted `modyard.yml` without asking. |
+| `--dry-run` | Print each file that would be created or updated, write none, and exit zero. |
+| `--json` | Print the result as a JSON document. |
+
+## modyard repo check
+
+Compares the pipeline workflows with what `.modyard.yaml` renders and lists each file as `ok`,
+`drifted` or `missing`. A scaffold that exists is `ok` whatever it holds. It exits non-zero, with
+the code `drift`, when any file is drifted or missing.
+
+```sh
+modyard repo check
+modyard repo check --json
+```
+
+| Flag | Meaning |
+|---|---|
 | `--json` | Print the result as a JSON document. |
 
 ## modyard version

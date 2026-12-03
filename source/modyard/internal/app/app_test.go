@@ -310,7 +310,7 @@ func TestCheckRunsTheWorkspaceChecks(t *testing.T) {
 
 func TestHelpListsEveryCommand(t *testing.T) {
 	got := run(t, testDeps(t, newServer(t)), "--help")
-	for _, name := range []string{"version", "update", "init", "graph", "status", "check", "verify", "release", "exec", "publish"} {
+	for _, name := range []string{"version", "update", "init", "graph", "status", "check", "verify", "release", "exec", "publish", "repo"} {
 		if !strings.Contains(got.stdout, "\n  "+name+" ") {
 			t.Errorf("help lacks %q:\n%s", name, got.stdout)
 		}
@@ -375,5 +375,26 @@ func TestPublishWithoutAPlanHasNothingToRelease(t *testing.T) {
 	got := runIn(t, testDeps(t, newServer(t)), r.Path(), "publish", "--dry-run")
 	if got.code != 0 || got.stdout != "nothing to release\n" {
 		t.Errorf("exit code = %d, stdout %q, stderr %q; want nothing to release", got.code, got.stdout, got.stderr)
+	}
+}
+
+func TestRepoSyncPinsTheWorkflowsAtTheRunningRelease(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".modyard.yaml"), []byte("version: 1\nmodules:\n  - path: .\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d := testDeps(t, newServer(t))
+	if got := runIn(t, d, dir, "repo", "sync"); got.code != 0 {
+		t.Fatalf("sync exit code = %d, stderr %q", got.code, got.stderr)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ".github", "workflows", "modyard.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "uses: vipengele/modyard/.github/workflows/plan.yml@v1\n"; !strings.Contains(string(data), want) {
+		t.Errorf("modyard.yml of %s lacks %q:\n%s", testVersion, want, data)
+	}
+	if got := runIn(t, d, dir, "repo", "check"); got.code != 0 {
+		t.Errorf("check exit code = %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
 	}
 }
