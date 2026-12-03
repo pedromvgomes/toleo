@@ -171,13 +171,13 @@ func cloneRelease(r github.Release) github.Release {
 }
 
 // releaseByID returns the tag of the release with id. The caller holds mu.
-func (f *Fake) releaseByID(id int64) (string, bool) {
+func (f *Fake) releaseByID(id int64) (tag string, ok bool) {
 	for tag, r := range f.releases {
 		if r.ID == id {
 			return tag, true
 		}
 	}
-	return "", false
+	return
 }
 
 // FindRelease returns the release for tag, draft or published, or github.ErrNotFound.
@@ -268,7 +268,6 @@ func (f *Fake) DeleteAsset(id int64) error {
 		if i >= 0 {
 			r.Assets = slices.Delete(slices.Clone(r.Assets), i, i+1)
 			f.releases[tag] = r
-			delete(f.assets, id)
 			return nil
 		}
 	}

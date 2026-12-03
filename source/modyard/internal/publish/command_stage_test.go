@@ -529,3 +529,18 @@ func TestPublishPhasesReportAGitHubFailure(t *testing.T) {
 		t.Errorf("--assets = %+v, want the lookup failure", got)
 	}
 }
+
+func TestPlanReportPrintsPendingAndUnfinishedTogether(t *testing.T) {
+	r := PlanReport{
+		Pending:    []PlanEntry{{Tag: "libs/a/v0.2.0", Path: "libs/a", Version: "v0.2.0", Commit: "c1"}},
+		Unfinished: []PlanEntry{{Tag: "libs/b/v0.1.0", Path: "libs/b", Version: "v0.1.0", Commit: "c1"}},
+	}
+	var b strings.Builder
+	if err := r.human(&b); err != nil {
+		t.Fatal(err)
+	}
+	want := "pending libs/a/v0.2.0: libs/a v0.2.0 at c1\nunfinished libs/b/v0.1.0: libs/b v0.1.0 at c1\n"
+	if b.String() != want {
+		t.Errorf("human = %q, want %q", b.String(), want)
+	}
+}

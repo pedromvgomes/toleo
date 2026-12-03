@@ -319,7 +319,7 @@ func TestCheckReportsEveryStatus(t *testing.T) {
 		"  missing  " + BuildPath + " (scaffold)\n" +
 		"  ok       " + ShipPath + " (scaffold)\n" +
 		"  drifted  " + OrchestratorPath + " (managed)\n"
-	if r.code == 0 || r.stdout != want || !strings.Contains(r.stderr, "run `modyard repo sync`") {
+	if r.code == 0 || r.stdout != want || !strings.Contains(r.stderr, "2 of 3 file(s) need changing: run `modyard repo sync`") {
 		t.Errorf("exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
 	}
 }

@@ -115,7 +115,7 @@ var StageBaseline = map[string]string{"contents": PermissionRead}
 // Resolved returns every permission the stage holds: the baseline with the
 // stage's additions applied. The map is a copy the caller may change.
 func (s Stage) Resolved() map[string]string {
-	out := make(map[string]string, len(StageBaseline)+len(s.Permissions))
+	out := make(map[string]string)
 	for k, v := range StageBaseline {
 		out[k] = v
 	}

@@ -373,7 +373,10 @@ func TestPinFollowsTheMajorFromV1AndTheExactTagBefore(t *testing.T) {
 
 func TestPinRefusesADevelopmentBuild(t *testing.T) {
 	for _, v := range []string{"", "(devel)", "dev", "v1.2.3+dirty", "v0.0.0-20260101000000-0123456789ab", "1.2.3", "v1"} {
-		_, err := Pin(v)
+		pin, err := Pin(v)
+		if pin != "" {
+			t.Errorf("Pin(%q) = %q with an error, want no pin", v, pin)
+		}
 		var coded *output.Error
 		if !errors.As(err, &coded) || coded.Code != CodeDevBuild || !strings.Contains(err.Error(), "pipeline.source: local") {
 			t.Errorf("Pin(%q) = %v, want a %s error naming pipeline.source", v, err, CodeDevBuild)
