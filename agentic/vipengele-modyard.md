@@ -108,7 +108,11 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   versions, editing only the version so comments and formatting survive, and `Apply` writes them
   through `output.Effects` to a `WritableFS`, so `--dry-run` changes nothing.
 - `internal/github` is how modyard reaches the GitHub REST API: a `Client` interface (pull requests,
-  releases) with `ErrNotFound` and `ErrUnauthorized`. `NewREST`
+  releases and their assets) with `ErrNotFound` and `ErrUnauthorized`. `FindRelease` looks a release
+  up by tag through the list endpoint, which shows a draft only to a token with push access, so a
+  read token sees a draft as missing; `CreateRelease` can create a draft; `UploadAsset`,
+  `DeleteAsset` and `PublishRelease` attach, remove and publish. `AssetName` is the name GitHub
+  stores an uploaded asset under, so a same-named asset is found and replaced. `NewREST`
   is the `net/http` implementation; `ResolveRepo` (`GITHUB_REPOSITORY`, else the origin remote) and
   `ResolveToken` (`GH_TOKEN`, `GITHUB_TOKEN`, else `gh auth token`) take their environment as
   arguments. Callers depend on the interface; tests use `internal/github/githubtest`, an in-memory
@@ -135,17 +139,27 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   `Prompter.Confirm`, or `--migrate`/`--yes` when scripted; the PR body marks it, and the JSON
   release carries `migrated_from`.
 - `internal/publish` is `modyard publish`: the step after a release pull request merges. `Determine`
-  reads `.modyard/release.yaml` and, at the release commit, decides which planned versions have no
-  tag yet; it refuses (with a stable `Code`) a plan that does not fit the workspace, a release
-  commit `--branch` does not reach, a planned tag that sits on another commit, a module whose tree
-  drifted from the plan, or a `go.mod` the guardrails reject. `Publish` tags the pending versions
-  on the release commit in `workspace.Levels` order, pushes them in one atomic push, then creates
-  the GitHub Release of every planned tag that has none (a sweep, so a run that failed part way is
-  finished by the next one). A module with `float_major` then has its floating major tag
-  (`<prefix>vN`, from v1.0.0 on, never for a pre-release) moved to the release commit with a
-  force-push of that one tag; only pending releases float, so a failure is not retried by the next
-  run. The moved tags are the `floated` field of the JSON data. `--dry-run` records the tags and releases instead of creating them.
-  `--verify` (verify.go) then proves each released version is what consumers get: it resolves with
+  reads `.modyard/release.yaml` and, at the release commit (the last commit touching the plan, not
+  HEAD), decides which planned versions have no tag yet; it refuses (with a stable `Code`) a plan
+  that does not fit the workspace, a release commit `--branch` does not reach, a planned tag that
+  sits on another commit, a module whose tree drifted from the plan, or a `go.mod` the guardrails
+  reject. A bare `Publish` tags the pending versions on the release commit in `workspace.Levels`
+  order, pushes them in one atomic push, then creates the GitHub Release of every planned tag that
+  has none, or publishes its draft (a sweep, so a run that failed part way is finished by the next
+  one). A module with `float_major` then has its floating major tag (`<prefix>vN`, from v1.0.0 on,
+  never for a pre-release) moved to the release commit with a force-push of that one tag; only
+  pending releases float, so a failure is not retried by the next run. The moved tags are the
+  `floated` field of the JSON data. `--dry-run` records the tags and releases instead of creating
+  them.
+  The phases split that run so a build can sit before the tag. `--plan` (stage.go) changes nothing
+  and reports `pending` (no tag) and `unfinished` (tagged, Release a draft or missing), each entry
+  carrying its release `commit`. `--assets <dir>` tags the pending versions, gives every pending
+  and unfinished tag a draft Release with the changelog section as notes, and attaches the files of
+  `<dir>/<tag>/`, replacing same-named assets; the `drafts` field lists them, and a directory for
+  any other tag is refused with `CodeAssets`. `--finalize` publishes the unfinished Releases (or
+  those of `--tags`), creating a missing one published, then floats and verifies; the `published`
+  field lists them, and it is idempotent.
+  `--verify` (verify.go) proves each released version is what consumers get: it resolves with
   `GOPROXY=direct`, polled with backoff until `--timeout`, and its hashes must equal the go.sum
   lines its release commit records in the workspace dependents. `--build` also builds the released
   dependents with a clean module cache and needs HEAD at the release commit. `--verify-only --tags`
@@ -153,33 +167,58 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   a verification that cannot finish after the push still prints the releases, with the failure as
   `verification.error`. Every go run gets a context bound by `--timeout`; the go command, clock,
   sleep and temp dirs are seams on `CommandDeps`.
+- `internal/repocmd` is `modyard repo sync` and `modyard repo check`: it renders the release
+  pipeline from the `pipeline` key of `.modyard.yaml` through embedded `text/template` templates,
+  after gt's split between managed and scaffold files. `modyard.yml` is managed: any difference from
+  the rendering is `drifted`, and sync rewrites it after a confirmation (`--yes`, else a terminal).
+  `modyard-build.yml` and `modyard-ship.yml` are scaffolds, created once and then never compared,
+  rewritten or deleted, so they are `ok` whatever they hold; their header comments state the
+  contract with `modyard.yml`. `Pin` is the ref the rendered `uses:` lines pin: the moving major tag
+  from v1.0.0 on and the exact tag before it or for a pre-release, because `float_major` never
+  floats a v0; a development build has no pin and fails with `CodeDevBuild`. With
+  `pipeline.source: local` the files call this repository's own workflows with `version: source`.
+  Statuses are `ok`, `drifted` and `missing`; `repo check` exits non-zero on drift, `--dry-run`
+  writes nothing. It works on a `FS` seam over the repository root.
+- `internal/config` loads and validates `.modyard.yaml`: an unknown or repeated key is an error.
+  The optional `pipeline` key (`source`, `default_branch`, `go_version`, `build_command`,
+  `test_command` and the additive `stages.build` and `stages.ship` `permissions`) is what
+  `internal/repocmd` renders.
 - Releases are signed with the minisign key embedded from `internal/app/minisign.pub`.
 - `docs/config.md`, `docs/commands.md`, `docs/json.md` and `docs/versioning.md` are the user
   reference. A test in `internal/app` (`docs_test.go`) fails when a command or flag of the App is
   missing from `docs/commands.md`, so a new command or flag is documented there in the same change.
-  `README.md` carries install and the quickstart, `docs/ci.md` the reusable workflow and composite
-  action, and `docs/agents.md` adopting the modyard agentic-toolkit stack.
+  `README.md` carries install and the quickstart, `docs/ci.md` the generated pipeline, the reusable
+  workflows and the composite action, and `docs/agents.md` adopting the modyard agentic-toolkit stack.
 - `action.yml` at the repository root is modyard as a composite GitHub Action: it installs a release
   binary only after `checksums.txt` verifies against the minisign key and the archive matches its
   listed SHA-256 (or builds from source with `version: source`), optionally exports a caller-supplied
-  token as `GH_TOKEN`, and runs one modyard command. `internal/distribution` holds the tests that guard it
-  statically: the key it trusts is the one `internal/app/minisign.pub` embeds, and its steps are
-  pinned and ordered so verification precedes execution. `ci-test.yml` lints the workflows and
+  token as `GH_TOKEN`, and runs one modyard command. `internal/distribution` holds the tests that
+  guard it and the workflows statically: the key it trusts is the one `internal/app/minisign.pub`
+  embeds, and its steps are pinned and ordered so verification precedes execution. `ci-test.yml` lints the workflows and
   `action.yml` with actionlint.
-- `.github/workflows/release.yml` is the reusable workflow a consuming repository calls from one job
-  (`docs/examples/modyard.yml` is the caller to copy). Exactly one of its jobs runs per event:
-  `check` for ordinary pull requests, `release-pr` for the release pull request from the release
-  branch, `publish` for a push to the default branch. Each checks out `vipengele/modyard` at
+- `.github/workflows/plan.yml`, `release-pr.yml`, `tag.yml` and `announce.yml` are the reusable
+  workflows of the release pipeline, each a single job that checks out `vipengele/modyard` at
   `modyard-ref` into `.modyard-action` and runs modyard through the root action; no expression is
-  expanded into a script. `internal/distribution` guards its triggers, permissions and pins.
-- `.github/workflows/modyard-release.yml` is modyard releasing itself: its `release` job calls
-  `release.yml` of the same commit with `version: source`, and on a push to main its `binaries` job
-  builds the published tag with goreleaser (`source/modyard/.goreleaser.yaml`), signs `checksums.txt`
-  with minisign and uploads the archives, `checksums.txt` and `checksums.txt.minisig` to that tag's
-  GitHub Release. The root `.modyard.yaml` configures `source/modyard` with bare `vX.Y.Z` tags,
-  `float_major` and `fetchable: false`: the module path is the repository, so the go command cannot
-  fetch it, and the go.sum, seeded-proxy and network-verification steps skip it and its dependents'
-  requires of it are left unbumped.
+  expanded into a script. `plan` runs `publish --plan` and reports `pending`, `unfinished` and
+  `has-work`; `release-pr` builds, tests and runs `check --release` on the release pull request;
+  `tag` runs `publish --assets` on the artifact `modyard-assets` (`<tag>/<files>`) and `announce`
+  runs `publish --finalize --verify`. Only `tag` and `announce` hold `contents: write`, and each
+  takes the optional secret `token` (the repository's `MODYARD_TOKEN`, else `github.token`).
+  `internal/distribution` guards their triggers, permissions, pins and gating.
+- `.github/workflows/modyard.yml` is the managed caller `modyard repo sync` renders here with
+  `pipeline.source: local`: on a pull request or push that changes `.modyard/release.yaml`, and on
+  `workflow_dispatch`, it runs `plan`, then the repository's `modyard-build.yml`, `tag`,
+  `modyard-ship.yml` and `announce`, each only after the one before succeeds. `release-pr` is never
+  a required check, since the workflow does not start on an ordinary pull request. Never edit it by
+  hand; change `pipeline` in `.modyard.yaml` and run `modyard repo sync`.
+- `.github/workflows/modyard-build.yml` and `modyard-ship.yml` are modyard releasing itself:
+  `modyard-build.yml` builds the release binaries with goreleaser
+  (`source/modyard/.goreleaser.yaml`) at the release commit, before any tag exists, and uploads
+  them; `modyard-ship.yml` signs `checksums.txt` with minisign and uploads the signature to the
+  draft Release before `announce` publishes it. The root `.modyard.yaml` configures
+  `source/modyard` with bare `vX.Y.Z` tags, `float_major` and `fetchable: false`: the module path is
+  the repository, so the go command cannot fetch it, and the go.sum, seeded-proxy and
+  network-verification steps skip it and its dependents' requires of it are left unbumped.
 - `agentic/` holds the agent tooling, both what this repository uses and what it publishes.
   `agentic/stacks/modyard.yaml` (with `root: agentic`) is the stack other repositories adopt as
   `github.com/vipengele/modyard.git/agentic/stacks/modyard.yaml`; its skill and instruction live in

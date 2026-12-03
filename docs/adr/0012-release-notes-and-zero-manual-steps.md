@@ -1,6 +1,6 @@
 # 0012. Release notes and zero manual steps
 
-Status: accepted.
+Status: accepted. Superseded in part by [ADR 0021](0021-build-before-tag-draft-releases-one-shot-module-versions.md): the GitHub Release is created as a draft at the tag and published after the repository's ship stage.
 
 Date: 2026-12-01
 

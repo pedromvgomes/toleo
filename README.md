@@ -39,19 +39,20 @@ a downloaded binary.
 ## Quickstart
 
 From nothing to an automated release, in five steps. Run them in a clone of your repository, with
-the `gh` CLI or a `GH_TOKEN` able to administer it.
+the `gh` CLI or a `GH_TOKEN` able to open pull requests on it.
 
 1. **Install modyard**, as above.
 2. **`modyard init`** writes `.modyard.yaml` listing every Go module, the `go.work` joining them,
    and the `/go.work` and `/go.work.sum` lines of `.gitignore`. Review `.modyard.yaml`, then commit
    it and the `.gitignore` change. Never commit `go.work` or `go.work.sum`.
-3. **Add the workflow.** Copy [`docs/examples/modyard.yml`](docs/examples/modyard.yml) to
-   `.github/workflows/modyard.yml`, and commit and merge it. See [docs/ci.md](docs/ci.md) for its
-   inputs and for branch protection.
+3. **`modyard repo sync`** writes the release pipeline into `.github/workflows/`: `modyard.yml`,
+   which modyard owns, and `modyard-build.yml` and `modyard-ship.yml`, which are yours to fill with
+   the build of your release files and the publishing of them. Commit and merge the three. See
+   [docs/ci.md](docs/ci.md) for the pipeline, its contract and branch protection.
 4. **`modyard release`**, on an up-to-date default branch, asks which modules to release and at
    which versions, then opens the release pull request from the `modyard/release` branch.
-5. **Merge the release pull request.** The push to the default branch tags every module and
-   publishes its GitHub Release.
+5. **Merge the release pull request.** The push to the default branch builds the release, tags
+   every module, runs your ship stage and publishes its GitHub Release.
 
 ## How a release flows
 
@@ -68,8 +69,9 @@ release pull request CI       builds and tests each planned module against the p
 merge                         a push to the default branch
         |
         v
-modyard publish               tags every module in dependency order, pushes the tags atomically,
-                              creates the GitHub Releases, verifies the versions resolve
+plan, build, tag, ship,       builds the release, tags every module in dependency order with a
+announce                      draft GitHub Release, runs your ship stage, then publishes the
+                              Releases and verifies the versions resolve
 ```
 
 ## Reference
