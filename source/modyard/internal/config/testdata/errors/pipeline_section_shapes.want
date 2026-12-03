@@ -1,2 +1,0 @@
-.modyard.yaml:4: pipeline.stages.build: must be a mapping
-.modyard.yaml:6: pipeline.stages.ship.permissions: must be a mapping

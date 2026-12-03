@@ -1,6 +1,6 @@
 // Command gosumspike computes go.sum hashes and seeds a file:// module proxy
 // for module versions that are not tagged yet. run.sh drives it; it is not
-// part of modyard.
+// part of toleomoja.
 //
 //	gosumspike zip -src dir|vcs|mirror -path P -version V -o out.zip (-dir D | -repo R -rev REV -subdir S)
 //	gosumspike sum -path P -version V -zip Z -mod M     prints the two go.sum lines

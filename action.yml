@@ -1,24 +1,24 @@
-# modyard as a composite action: installs a verified modyard release binary, or builds modyard
-# from a checkout of this repository, and runs one modyard command.
+# toleomoja as a composite action: installs a verified toleomoja release binary, or builds toleomoja
+# from a checkout of this repository, and runs one toleomoja command.
 #
 # A downloaded binary is trusted in two links, each checked before the next is relied on:
-# checksums.txt is accepted only once its minisign signature verifies with modyard's release key,
+# checksums.txt is accepted only once its minisign signature verifies with toleomoja's release key,
 # and the archive is extracted and executed only once its SHA-256 matches the one checksums.txt
-# lists for it. The asset names are the ones `modyard update` selects: "modyard_<os>_<arch>.tar.gz",
+# lists for it. The asset names are the ones `toleomoja update` selects: "toleomoja_<os>_<arch>.tar.gz",
 # "checksums.txt" and "checksums.txt.minisig".
 #
 # Every input reaches a script through `env:`, never through an expression inside `run:`, so no
 # input value is ever parsed as shell.
-name: modyard
+name: toleomoja
 description: >-
-  Install modyard, a release tool for multi-module Go monorepos, and run one of its commands,
+  Install toleomoja, a release tool for multi-module Go monorepos, and run one of its commands,
   optionally authenticating its GitHub calls with a token the caller supplies.
-author: vipengele
+author: toleomoja
 
 inputs:
   command:
     description: >-
-      The modyard command to run, with its flags, such as `check` or `publish --verify --json`.
+      The toleomoja command to run, with its flags, such as `check` or `publish --verify --json`.
       It is split into words on whitespace; quotes are not interpreted.
     required: true
   args:
@@ -28,18 +28,18 @@ inputs:
     default: ""
   version:
     description: >-
-      The modyard release to install: a version such as `1.4.2` or `v1.4.2`, or `latest`. Empty
+      The toleomoja release to install: a version such as `1.4.2` or `v1.4.2`, or `latest`. Empty
       means the release matching the ref the action is used at when that ref is a version tag
       (`v1.4.2`) or a major tag (`v1`, the highest `v1.x.y` release), and the latest release
       otherwise. A ref that is a full commit SHA names no release, so it requires an explicit
-      version. `source` builds modyard from `source/modyard` of the checkout at `source-path`
+      version. `source` builds toleomoja from `source/toleomoja` of the checkout at `source-path`
       instead of downloading it.
     required: false
     default: ""
   source-path:
     description: >-
       With `version: source`, the directory, relative to the workspace, holding a checkout of
-      vipengele/modyard. Checking it out is the caller's step; the action only builds from it.
+      toleomoja/toleomoja. Checking it out is the caller's step; the action only builds from it.
     required: false
     default: "."
   token:
@@ -51,7 +51,7 @@ inputs:
   go-version:
     description: >-
       The Go version to set up for the command. Empty means the highest `go` directive among the
-      workspace modules `modyard graph` reports.
+      workspace modules `toleomoja graph` reports.
     required: false
     default: ""
   working-directory:
@@ -94,13 +94,13 @@ runs:
           fi
         }
 
-        dir="$(mktemp -d "${RUNNER_TEMP}/modyard-minisign.XXXXXX")"
+        dir="$(mktemp -d "${RUNNER_TEMP}/toleomoja-minisign.XXXXXX")"
         case "${RUNNER_OS}/${RUNNER_ARCH}" in
           Linux/X64)   url="$MINISIGN_LINUX_URL"; want="$MINISIGN_LINUX_SHA256"; member="minisign-linux/x86_64/minisign" ;;
           Linux/ARM64) url="$MINISIGN_LINUX_URL"; want="$MINISIGN_LINUX_SHA256"; member="minisign-linux/aarch64/minisign" ;;
           macOS/ARM64) url="$MINISIGN_MACOS_URL"; want="$MINISIGN_MACOS_SHA256"; member="minisign" ;;
           *)
-            echo "::error::modyard's action installs release binaries on Linux (X64, ARM64) and macOS (ARM64), not ${RUNNER_OS}/${RUNNER_ARCH}; use version: source"
+            echo "::error::toleomoja's action installs release binaries on Linux (X64, ARM64) and macOS (ARM64), not ${RUNNER_OS}/${RUNNER_ARCH}; use version: source"
             exit 1
             ;;
         esac
@@ -124,7 +124,7 @@ runs:
       if: inputs.version != 'source'
       shell: bash
       env:
-        MODYARD_REPO: vipengele/modyard
+        TOLEOMOJA_REPO: toleomoja/toleomoja
         VERSION: ${{ inputs.version }}
         ACTION_REF: ${{ github.action_ref }}
         DOWNLOAD_TOKEN: ${{ github.token }}
@@ -132,12 +132,12 @@ runs:
         export GH_TOKEN="$DOWNLOAD_TOKEN"
 
         latest() {
-          gh release view --repo "$MODYARD_REPO" --json tagName --jq .tagName
+          gh release view --repo "$TOLEOMOJA_REPO" --json tagName --jq .tagName
         }
 
         # The highest vMAJOR.x.y release that is neither a draft nor a pre-release.
         latest_of_major() {
-          gh release list --repo "$MODYARD_REPO" --exclude-drafts --exclude-pre-releases \
+          gh release list --repo "$TOLEOMOJA_REPO" --exclude-drafts --exclude-pre-releases \
               --limit 1000 --json tagName |
             jq -r --arg major "$1" '
               [.[].tagName
@@ -157,7 +157,7 @@ runs:
             elif [[ "$ACTION_REF" =~ ^v([0-9]+)$ ]]; then
               tag="$(latest_of_major "${BASH_REMATCH[1]}")"
               if [[ -z "$tag" ]]; then
-                echo "::error::no ${ACTION_REF}.x.y release of ${MODYARD_REPO}"
+                echo "::error::no ${ACTION_REF}.x.y release of ${TOLEOMOJA_REPO}"
                 exit 1
               fi
             else
@@ -179,36 +179,36 @@ runs:
         case "$RUNNER_OS" in
           Linux) goos=linux ;;
           macOS) goos=darwin ;;
-          *) echo "::error::no modyard release asset for ${RUNNER_OS}"; exit 1 ;;
+          *) echo "::error::no toleomoja release asset for ${RUNNER_OS}"; exit 1 ;;
         esac
         case "$RUNNER_ARCH" in
           X64)   goarch=amd64 ;;
           ARM64) goarch=arm64 ;;
-          *) echo "::error::no modyard release asset for ${RUNNER_ARCH}"; exit 1 ;;
+          *) echo "::error::no toleomoja release asset for ${RUNNER_ARCH}"; exit 1 ;;
         esac
-        asset="modyard_${goos}_${goarch}.tar.gz"
+        asset="toleomoja_${goos}_${goarch}.tar.gz"
 
-        dir="$(mktemp -d "${RUNNER_TEMP}/modyard-release.XXXXXX")"
-        gh release download "$tag" --repo "$MODYARD_REPO" --dir "$dir" \
+        dir="$(mktemp -d "${RUNNER_TEMP}/toleomoja-release.XXXXXX")"
+        gh release download "$tag" --repo "$TOLEOMOJA_REPO" --dir "$dir" \
           --pattern "$asset" --pattern checksums.txt --pattern checksums.txt.minisig
-        echo "Downloaded ${asset} of modyard ${tag}"
+        echo "Downloaded ${asset} of toleomoja ${tag}"
         {
           echo "tag=${tag}"
           echo "dir=${dir}"
           echo "asset=${asset}"
         } >> "$GITHUB_OUTPUT"
 
-    # The public key is the base64 key line of source/modyard/internal/app/minisign.pub, the key
-    # `modyard update` trusts.
+    # The public key is the base64 key line of source/toleomoja/internal/app/minisign.pub, the key
+    # `toleomoja update` trusts.
     - id: verify-signature
       if: inputs.version != 'source'
       shell: bash
       env:
         MINISIGN: ${{ steps.install-minisign.outputs.path }}
         RELEASE_DIR: ${{ steps.download.outputs.dir }}
-        MODYARD_PUBLIC_KEY: RWSuder7AXeLxaLFBGGYsDp3yk7CvbXLGB0LjYNMIbXHPHfMp1c0q/J9
+        TOLEOMOJA_PUBLIC_KEY: RWSuder7AXeLxaLFBGGYsDp3yk7CvbXLGB0LjYNMIbXHPHfMp1c0q/J9
       run: |
-        "$MINISIGN" -V -P "$MODYARD_PUBLIC_KEY" \
+        "$MINISIGN" -V -P "$TOLEOMOJA_PUBLIC_KEY" \
           -m "${RELEASE_DIR}/checksums.txt" -x "${RELEASE_DIR}/checksums.txt.minisig"
 
     - id: verify-checksum
@@ -251,27 +251,27 @@ runs:
         RELEASE_DIR: ${{ steps.download.outputs.dir }}
         ASSET: ${{ steps.download.outputs.asset }}
       run: |
-        extract="$(mktemp -d "${RUNNER_TEMP}/modyard-extract.XXXXXX")"
+        extract="$(mktemp -d "${RUNNER_TEMP}/toleomoja-extract.XXXXXX")"
         tar -xzf "${RELEASE_DIR}/${ASSET}" -C "$extract"
-        count="$(find "$extract" -type f -name modyard | wc -l | tr -d ' ')"
+        count="$(find "$extract" -type f -name toleomoja | wc -l | tr -d ' ')"
         if [[ "$count" -ne 1 ]]; then
-          echo "::error::${ASSET} holds ${count} files named modyard, not one"
+          echo "::error::${ASSET} holds ${count} files named toleomoja, not one"
           exit 1
         fi
-        found="$(find "$extract" -type f -name modyard)"
+        found="$(find "$extract" -type f -name toleomoja)"
 
-        bin="$(mktemp -d "${RUNNER_TEMP}/modyard-bin.XXXXXX")"
-        install -m 0755 "$found" "${bin}/modyard"
+        bin="$(mktemp -d "${RUNNER_TEMP}/toleomoja-bin.XXXXXX")"
+        install -m 0755 "$found" "${bin}/toleomoja"
         echo "$bin" >> "$GITHUB_PATH"
-        echo "path=${bin}/modyard" >> "$GITHUB_OUTPUT"
-        "${bin}/modyard" version
+        echo "path=${bin}/toleomoja" >> "$GITHUB_OUTPUT"
+        "${bin}/toleomoja" version
 
-    # The toolchain that builds modyard is the one its own go.mod names.
-    - name: Set up Go to build modyard
+    # The toolchain that builds toleomoja is the one its own go.mod names.
+    - name: Set up Go to build toleomoja
       if: inputs.version == 'source'
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
-        go-version-file: ${{ inputs.source-path }}/source/modyard/go.mod
+        go-version-file: ${{ inputs.source-path }}/source/toleomoja/go.mod
         cache: false
 
     - id: build-source
@@ -280,56 +280,56 @@ runs:
       env:
         SOURCE_PATH: ${{ inputs.source-path }}
       run: |
-        module="${SOURCE_PATH}/source/modyard"
+        module="${SOURCE_PATH}/source/toleomoja"
         if [[ ! -f "${module}/go.mod" ]]; then
-          echo "::error::${module}/go.mod does not exist; check out vipengele/modyard at source-path before this step"
+          echo "::error::${module}/go.mod does not exist; check out toleomoja/toleomoja at source-path before this step"
           exit 1
         fi
 
-        bin="$(mktemp -d "${RUNNER_TEMP}/modyard-bin.XXXXXX")"
-        # GOWORK=off: a go.work the caller's workspace exports does not list this copy of modyard,
+        bin="$(mktemp -d "${RUNNER_TEMP}/toleomoja-bin.XXXXXX")"
+        # GOWORK=off: a go.work the caller's workspace exports does not list this copy of toleomoja,
         # and the build would be refused.
-        CGO_ENABLED=0 GOWORK=off go -C "$module" build -trimpath -o "${bin}/modyard" ./cmd/modyard
+        CGO_ENABLED=0 GOWORK=off go -C "$module" build -trimpath -o "${bin}/toleomoja" ./cmd/toleomoja
         echo "$bin" >> "$GITHUB_PATH"
-        echo "path=${bin}/modyard" >> "$GITHUB_OUTPUT"
-        "${bin}/modyard" version
+        echo "path=${bin}/toleomoja" >> "$GITHUB_OUTPUT"
+        "${bin}/toleomoja" version
 
     # The Go version the command runs with: the go-version input, or else the highest `go`
-    # directive among the workspace modules, compared component by component. A workspace modyard
+    # directive among the workspace modules, compared component by component. A workspace toleomoja
     # cannot read yet, such as one `init` is about to configure, sets up no Go. GOTOOLCHAIN keeps
     # its default, so a module that asks for a newer toolchain fetches it.
     - name: Resolve the Go version
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
-        MODYARD: ${{ steps.install.outputs.path || steps.build-source.outputs.path }}
+        TOLEOMOJA: ${{ steps.install.outputs.path || steps.build-source.outputs.path }}
         GO_VERSION: ${{ inputs.go-version }}
       run: |
         version="$GO_VERSION"
         if [[ -z "$version" ]]; then
-          if graph="$("$MODYARD" graph --json)"; then
+          if graph="$("$TOLEOMOJA" graph --json)"; then
             version="$(jq -r '
               [.data.modules[].go | select(. != null and . != "")]
               | max_by(split(".") | map((capture("^(?<n>[0-9]+)") // {n: "0"}).n | tonumber))
               // empty' <<<"$graph")"
           else
-            echo "::warning::modyard graph failed, so no Go is set up; set go-version to choose one"
+            echo "::warning::toleomoja graph failed, so no Go is set up; set go-version to choose one"
           fi
         fi
-        echo "MODYARD_ACTION_GO_VERSION=${version}" >> "$GITHUB_ENV"
+        echo "TOLEOMOJA_ACTION_GO_VERSION=${version}" >> "$GITHUB_ENV"
 
     - id: setup-go
-      if: env.MODYARD_ACTION_GO_VERSION != ''
+      if: env.TOLEOMOJA_ACTION_GO_VERSION != ''
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
-        go-version: ${{ env.MODYARD_ACTION_GO_VERSION }}
+        go-version: ${{ env.TOLEOMOJA_ACTION_GO_VERSION }}
         cache: false
 
     - id: run
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
-        MODYARD: ${{ steps.install.outputs.path || steps.build-source.outputs.path }}
+        TOLEOMOJA: ${{ steps.install.outputs.path || steps.build-source.outputs.path }}
         COMMAND: ${{ inputs.command }}
         ARGS: ${{ inputs.args }}
       run: |
@@ -349,18 +349,18 @@ runs:
         done
 
         if [[ "$json" != true ]]; then
-          exec "$MODYARD" "${words[@]}"
+          exec "$TOLEOMOJA" "${words[@]}"
         fi
 
         # The command's stdout is shown in the log and captured; the json output is written even
         # when the command fails, since its error envelope is JSON too.
-        out="$(mktemp "${RUNNER_TEMP}/modyard-stdout.XXXXXX")"
+        out="$(mktemp "${RUNNER_TEMP}/toleomoja-stdout.XXXXXX")"
         set +e
-        "$MODYARD" "${words[@]}" | tee "$out"
+        "$TOLEOMOJA" "${words[@]}" | tee "$out"
         status="${PIPESTATUS[0]}"
         set -e
 
-        delimiter="MODYARD_JSON_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+        delimiter="TOLEOMOJA_JSON_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
         {
           echo "json<<${delimiter}"
           cat "$out"

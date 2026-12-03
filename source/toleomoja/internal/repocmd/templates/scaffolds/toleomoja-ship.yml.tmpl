@@ -1,0 +1,42 @@
+# toleomoja-ship — this file is yours.
+# toleomoja created it once and will never modify or delete it again.
+#
+# The ship stage of the toleomoja pipeline: this repository's own publishing, such as pushing to a
+# registry, mirroring or deploying. toleomoja.yml calls it after the tags and their draft Releases
+# exist, and makes the Releases public only after it succeeds.
+#
+# The contract with toleomoja.yml:
+#
+# - It keeps `on: workflow_call` and the inputs `pending` and `unfinished`. toleomoja.yml calls it
+#   with both, and fails when either is missing.
+# - `pending` and `unfinished` are the JSON arrays the build stage received, of entries with
+#   `tag`, `module`, `path`, `version`, `level` and `commit`. Every one of them is tagged by now.
+# - It holds this repository's credentials: toleomoja.yml passes it `secrets: inherit`, and grants
+#   its token exactly what pipeline.stages.ship in .toleomoja.yaml adds to `contents: read`. This
+#   file declares no `permissions:` of its own, so that grant is what its jobs get: to publish
+#   with `id-token: write` or upload to a Release with `contents: write`, add the permission to
+#   pipeline.stages.ship and run `toleomoja repo sync`.
+# - It is idempotent. A run that fails is finished by running toleomoja.yml again, which ships every
+#   unfinished release again, so a step that already succeeded must succeed again.
+# - It may attach more files to a draft Release, as `gh release upload <tag> <file> --clobber`,
+#   which needs `contents: write` in pipeline.stages.ship.
+name: toleomoja-ship
+
+on:
+  workflow_call:
+    inputs:
+      pending:
+        description: The versions tagged by this run, as a JSON array.
+        type: string
+        default: '[]'
+      unfinished:
+        description: The tagged versions whose Release was a draft or missing, as a JSON array.
+        type: string
+        default: '[]'
+
+jobs:
+  ship:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Nothing to ship
+        run: echo "This repository ships nothing beyond its GitHub Releases."

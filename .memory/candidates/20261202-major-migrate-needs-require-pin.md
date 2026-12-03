@@ -1,13 +1,13 @@
 ---
 about: "why release.Prepare pins dependents' requires after major.Migrate and when a migration triggers"
 saw:
-  - "source/modyard/internal/release/prepare.go"
-  - "source/modyard/internal/major/modpath.go"
+  - "source/toleomoja/internal/release/prepare.go"
+  - "source/toleomoja/internal/major/modpath.go"
 ---
 
-`major.Migrate` (`source/modyard/internal/major/modpath.go`) rewrites a dependent's require to the new
+`major.Migrate` (`source/toleomoja/internal/major/modpath.go`) rewrites a dependent's require to the new
 `/vN` path but keeps the version it required before, a version whose major disagrees with the path, so
-the resulting go.mod does not parse. `pinMigrated` in `source/modyard/internal/release/prepare.go` sets
+the resulting go.mod does not parse. `pinMigrated` in `source/toleomoja/internal/release/prepare.go` sets
 that version to the planned one before the workspace is reloaded; any other caller of `Migrate` needs the
 same step. `Prepare` migrates when the confirmed version's major is 2 or more and differs from the path's
 major, not when `plan.MajorMigration` says so, so a manual `--bump` to v2 migrates and a module whose path

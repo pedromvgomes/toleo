@@ -134,7 +134,7 @@ match the committed `go.sum`. Consumers would get a checksum `SECURITY ERROR`.
 ADR 0002 stands: option A, the release pull request carries the final `go.mod` and `go.sum`.
 These rules apply to it:
 
-- **The zip is built like the go command builds it.** modyard builds each module zip from a
+- **The zip is built like the go command builds it.** toleomoja builds each module zip from a
   commit, never from a directory:
   1. Run `git archive` in a throwaway bare repository that borrows the objects, with
      `* -export-subst -export-ignore` in its `info/attributes`, and with `core.autocrlf=input`
@@ -142,23 +142,23 @@ These rules apply to it:
   2. Add the root `LICENSE` when the module has none.
   3. Apply `zip.Create`.
 
-  modyard does not use `zip.CreateFromDir` or `zip.CreateFromVCS`.
-- **The plan records `h1:` hashes.** `.modyard/release.yaml` records each released module's
+  toleomoja does not use `zip.CreateFromDir` or `zip.CreateFromVCS`.
+- **The plan records `h1:` hashes.** `.toleomoja/release.yaml` records each released module's
   zip and `go.mod` `h1:` hashes, which are the module's tree hash in ADR 0002. A git tree hash of
-  the module directory would miss the root `LICENSE` and `.gitattributes` inputs. `modyard check`
-  and `modyard publish` therefore recompute the `h1:` at the commit about to be tagged, and refuse
+  the module directory would miss the root `LICENSE` and `.gitattributes` inputs. `toleomoja check`
+  and `toleomoja publish` therefore recompute the `h1:` at the commit about to be tagged, and refuse
   on any difference.
 - **`publish` verifies by hash.** `publish` already resolves each version through
   `GOPROXY=direct`. It also compares the reported `Sum` and `GoModSum` with the recorded hashes.
-- **The seeded proxy.** In pull request CI, modyard builds with the seeded proxy and environment
+- **The seeded proxy.** In pull request CI, toleomoja builds with the seeded proxy and environment
   from finding 2.
 
 No backlog story needs replacing. Three of them take these rules as constraints:
 
 - "compute go.sum entries and a seeded module proxy" takes the zip and proxy rules, and the
   spike's edge cases as test fixtures.
-- "add modyard publish" takes the hash comparison.
-- "add modyard init --release" records hashes the same way.
+- "add toleomoja publish" takes the hash comparison.
+- "add toleomoja init --release" records hashes the same way.
 
 ## Alternatives considered
 
@@ -175,7 +175,7 @@ No backlog story needs replacing. Three of them take these rules as constraints:
 
 ## Consequences
 
-- modyard depends on cmd/go's zip construction for git origins, which `golang.org/x/mod` does not
+- toleomoja depends on cmd/go's zip construction for git origins, which `golang.org/x/mod` does not
   reproduce exactly. A change to that construction in a future Go release would show up as a
   `publish` hash mismatch. Running the spike's scenario as an integration test against each
   supported Go toolchain catches it before a release does.

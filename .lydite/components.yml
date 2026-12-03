@@ -1,15 +1,15 @@
-# What lydite builds, tests, scans and gates in vipengele/modyard.
+# What lydite builds, tests, scans and gates in toleomoja/toleomoja.
 #
-# modyard is one Go module, rooted at source/modyard; nothing at the repository
-# root builds. Its go.mod declares github.com/vipengele/modyard, the repo path
-# rather than .../source/modyard, so imports read internal/... — but `dir` still
+# toleomoja is one Go module, rooted at source/toleomoja; nothing at the repository
+# root builds. Its go.mod declares github.com/toleomoja/toleomoja, the repo path
+# rather than .../source/toleomoja, so imports read internal/... — but `dir` still
 # names the module's own root, because `go list -m` run inside a module answers
 # with the enclosing module whatever its declared path, and a `dir` anywhere
 # else would key every coverage entry under the wrong prefix. The module is a
 # single go-test component run with the race detector.
 components:
-  - name: modyard
-    dir: source/modyard
+  - name: toleomoja
+    dir: source/toleomoja
     runner: go-test
     args: ["-race", "./..."]
 

@@ -1,0 +1,21 @@
+{
+  "schema": 6,
+  "command": "check",
+  "data": {
+    "checks": [
+      {
+        "id": "changed-not-planned",
+        "severity": "error",
+        "module": "b",
+        "message": "cascades from a bump_on dependency since its latest release but is neither released nor skipped by .toleomoja/release.yaml"
+      },
+      {
+        "id": "tree-drift",
+        "severity": "error",
+        "module": "a",
+        "message": "tree a34b027a885e4928e7eb573b56b989ff5a927a51 at HEAD differs from the planned tree 0000000000000000000000000000000000000000"
+      }
+    ],
+    "ok": false
+  }
+}

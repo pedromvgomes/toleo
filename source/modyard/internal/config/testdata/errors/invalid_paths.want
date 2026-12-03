@@ -1,8 +1,0 @@
-.modyard.yaml:3: exclude[0]: invalid path "/abs": must be relative and slash-separated, with no "..", empty or trailing-slash elements
-.modyard.yaml:4: exclude[1]: invalid path "../up": must be relative and slash-separated, with no "..", empty or trailing-slash elements
-.modyard.yaml:6: modules[0].path: invalid path "libs/a/": must be relative and slash-separated, with no "..", empty or trailing-slash elements
-.modyard.yaml:7: modules[1].path: invalid path "libs/../b": must be relative and slash-separated, with no "..", empty or trailing-slash elements
-.modyard.yaml:8: modules[2].path: invalid path "./c": must be relative and slash-separated, with no "..", empty or trailing-slash elements
-.modyard.yaml:9: modules[3].path: invalid path "": must be relative and slash-separated, with no "..", empty or trailing-slash elements
-.modyard.yaml:10: modules[4].path: invalid path "back\\slash": must be relative and slash-separated, with no "..", empty or trailing-slash elements
-.modyard.yaml:11: modules[5].path: must be a string

@@ -1,6 +1,6 @@
 # Architecture decision records
 
-Each record states one decision that shapes modyard, the alternatives considered, and its
+Each record states one decision that shapes toleomoja, the alternatives considered, and its
 consequences. Records are numbered and named `NNNN-<kebab-title>.md`. A decision that replaces
 another is recorded as a new ADR that supersedes it.
 
@@ -8,7 +8,7 @@ another is recorded as a new ADR that supersedes it.
 |---|---|---|
 | [0001](0001-build-our-own-engine.md) | Build our own engine | accepted |
 | [0002](0002-release-pr-carries-final-go-mod.md) | Release mechanics: the release pull request carries the final go.mod | accepted |
-| [0003](0003-modyard-yaml-schema-v1.md) | `.modyard.yaml` schema v1 | accepted |
+| [0003](0003-toleomoja-yaml-schema-v1.md) | `.toleomoja.yaml` schema v1 | accepted |
 | [0004](0004-discovery-explicit-list.md) | Discovery: explicit list | accepted |
 | [0005](0005-dependents-policy.md) | Dependents policy | accepted |
 | [0006](0006-release-token-per-repository-github-app.md) | Release token: a per-repository GitHub App | superseded by [0020](0020-no-github-app-an-optional-token.md) |

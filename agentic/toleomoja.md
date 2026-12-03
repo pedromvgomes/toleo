@@ -1,0 +1,246 @@
+# Toleomoja
+
+The `toleomoja/toleomoja` repo: a release tool for multi-module Go monorepos — independent versions
+per module, conventional-commit release pull requests, and dependency-ordered tagging.
+
+## Layout
+
+- Nothing at the repository root builds: all code lives under `source/`.
+- `source/toleomoja` is the one Go module, with its own `go.mod` and `go.sum`. Its declared path is
+  the repository, `github.com/toleomoja/toleomoja`, not the directory, so imports read
+  `github.com/toleomoja/toleomoja/internal/...`. The toolchain therefore cannot `go install` it;
+  toleomoja ships as signed release binaries. Run Go commands from that directory, or with
+  `go -C source/toleomoja`.
+- `source/toleomoja/cmd/toleomoja` is the binary: a shell that builds the App and exits with its code.
+- Everything else lives under `source/toleomoja/internal/`. toleomoja is a tool, not a library, and no
+  other module may import its packages, not even by mistake. `internal/app` builds the App on
+  `go.vipengele.org/cli` (the framework gt uses) with `version` and `update`. A new command is a
+  `spec.Command` added there, or in a package of its own under `internal/`.
+- `internal/output` is how a command prints its result: a versioned JSON envelope (`SchemaVersion`)
+  behind `--json`, a `Printer` for human or JSON output, a typed `Error` with stable codes, and an
+  `Effects` helper whose `DryRun` records what `--dry-run` would do instead of doing it. Commands
+  add `JSONFlag` and `DryRunFlag` and read them with `PrinterFor` and `EffectsFor`. Each command's
+  data is part of the JSON interface, so changing its shape bumps `SchemaVersion`.
+- `internal/git` is how toleomoja reaches a repository: a `Git` interface (tags, log, file and tree
+  reads, branches, fetching, tagging, pushing, moving a floating tag, status) implemented by running the `git` binary through an injectable
+  `Runner`. Callers depend on the interface; tests use `internal/git/gittest`, which has an
+  in-memory `Fake` and a helper that builds a real temporary repository. The contract test there
+  holds the two to the same behaviour, so a change to one is a change to both.
+- `internal/workspace` builds the module graph from the configuration and each module's `go.mod`:
+  `Load` links modules by module path (a `/vN` suffix included), `Levels` orders them for release
+  and names the cycle when there is one, `Dependents` follows edges transitively, `Validate`
+  checks `bump_on` against direct edges, `Module.Major` reads the major a module path admits (1 for
+  no `/vN` suffix), and `Scan` finds the `go.mod` files in a tree. It works
+  over an `fs.FS` and never touches git.
+- `internal/initcmd` is `toleomoja init`: it writes `.toleomoja.yaml` (listing every Go module) when the
+  repository has none, writes the `go.work` joining the configured modules, and keeps `/go.work`
+  and `/go.work.sum` in `.gitignore`. `--dry-run` prints what it would write, `--check` fails when
+  a file is out of date. It never writes `.agentic-toolkit.yaml`. `--release` (with `--proxy-dir`)
+  writes none of that: it sets `GOWORK=off`, seeds a file-based module proxy with the planned
+  versions of `.toleomoja/release.yaml` through `gosum.SeedProxy`, and emits `GOFLAGS`, `GOPROXY` and
+  `GONOSUMDB` by appending to the file `GITHUB_ENV` names, or as `export` lines when it is unset.
+- `internal/graphcmd` is `toleomoja graph`: a read-only view of the workspace built with
+  `internal/workspace` — each module's path, `go` version, tag prefix, level and direct
+  requirements (with `bump_on`), plus the modules grouped by level — in human and `--json` form.
+- `internal/commits` is a pure parser for Conventional Commits 1.0 messages: `Parse(subject, body)`
+  returns a `Message` (type, scope, breaking flag, description, `Footer`s). A header that does not
+  match the grammar yields `Conventional: false` rather than an error. Only the header and the
+  body's last-paragraph footers count; a squash commit's bullet list is ignored. It does no I/O.
+- `internal/version` is the pure version arithmetic: `Suggest` maps `commits.Message`s to the
+  largest `Bump` (none, patch, minor, major), `Next` applies a bump to a semver (with the 0.x and
+  pre-release rules), `Initial` gives a never-released module its first version, `Validate` checks
+  that a proposed version is valid semver and greater than the current one, and `NeedsMigration`
+  reports whether it enters a major of 2 or higher, which changes the module path. It does no I/O.
+- `internal/history` reads git through `git.Git`: `Collect` gives every workspace module its latest
+  release tag within the major its module path admits (a `/vN` path takes only vN tags; no suffix
+  takes v0 and v1) and the commits since. A module with none within its major starts after the
+  latest tag of an earlier major, else at a bootstrap/go.mod start. It decides
+  nothing about what those commits mean.
+- `internal/plan` is the pure change detection: `Compute` takes the workspace, the configuration and
+  a `history.History` and returns, per module, whether it changed, which changed modules affect it
+  through requires, whether it cascades, and its suggested next version. `MajorMigration` is set when that version enters a major of 2 or
+  higher that the module path does not carry yet. It does no I/O.
+- `internal/planfile` is the release plan a release pull request carries at `.toleomoja/release.yaml`
+  (`FileName`, `SchemaVersion`): `Read` parses it from an `fs.FS` (`IsNoPlan` tells a missing file
+  from a bad one), `Write` renders it in a stable order so equal plans give equal bytes, `Validate`
+  checks it against a `workspace.Workspace`, and `Pending` returns the releases whose tags are not
+  yet in a given tag list. It does no git I/O.
+- `internal/prompt` asks the release questions through the `Prompter` interface (`ConfirmVersion`,
+  `EditNotes`, `Confirm`, `SelectModules`). `New` returns the `huh`-based `Interactive` prompter when
+  stdin is a terminal and `--yes` is not set, drawing on stderr so stdout carries only the result,
+  and `Scripted` otherwise, which answers from `ScriptedAnswers` (flags) and errors naming the flag
+  that would have answered a question it has no answer for. `Scripted` also has `ConfirmMigration`, found by a type assertion rather than declared on
+  the interface, which `--migrate` (`ScriptedAnswers.Migrate`) answers for the named modules.
+- `internal/statuscmd` is `toleomoja status`: a read-only view of what every module would release at
+  HEAD (current and next version, bump, level, and whether it changed, cascades or is affected),
+  built from `internal/workspace`, `internal/history` and `internal/plan`; `--json` carries
+  `major_migration` for a module that crosses into a new major. `--since` starts every
+  module's history at one revision, `-v` lists the commits of changed modules, `--json` prints
+  the envelope.
+- `internal/checkcmd` is `toleomoja check`, the CI gate: it runs every registered `Check` and exits
+  non-zero when a `Finding` has severity `Error`. The workspace checks always run; the
+  release-branch checks run on the branch the configuration's `release.branch` names, or on any
+  branch with `--release`. Another package adds a check with `checkcmd.Register`. Each finding has
+  a stable id, so ids are part of the `--json` interface.
+- `internal/guard` is the release guardrails over each module's `go.mod`: `Check` is pure (values
+  in, `Violation`s out) and flags replace directives, local paths, pseudo-versions, unreleased or
+  stale workspace dependencies, a release whose major disagrees with its module path
+  (`major-path-mismatch`), and a lower `go` directive than a dependency's. `guard.Register`
+  adds it to `toleomoja check` as the `release-guardrails` check, once; `internal/app` calls it
+  before building the check command. Each finding carries the violation's id.
+- `internal/verifycmd` is `toleomoja verify`: a read-only, network-free check that HEAD is consistent
+  with the existing tags. It reports the `internal/guard` violations, resolves each workspace
+  require against the tags that exist, lists the modules changed since their latest tag, and gives
+  the order a release would tag them in. It exits non-zero (code `failed`) on a violation or an
+  unresolved require; `--json` prints the envelope.
+- `internal/execcmd` is `toleomoja exec -- <command>`: it runs the command in each selected module's
+  directory in `workspace.Levels` order, sequentially or, with `--parallel` (`--jobs` bounds it),
+  concurrently within a level. A level with a failing module is the last level that runs.
+  `--planned`, `--changed` and `--module` select the modules and are mutually exclusive; `--dry-run`
+  lists what would run, and `--json` prints the envelope.
+- `internal/notes` is the pure release-notes and changelog text: `Generate` groups a module's
+  `commits.Message`s into a `Section` (Breaking, Features, Fixes, Other; a breaking commit appears
+  under Breaking only), `Section.String` renders it, and `Prepend` and `Extract` write and read a
+  version's `## ` section of a `CHANGELOG.md` (`Extract` returns `NotFoundError` as a value). It
+  reads no files and runs no git commands.
+- `internal/modrewrite` pins the workspace requires of a release plan: `Rewrite` returns a `Change`
+  (file, before, after) per `go.mod` whose requires of releasing modules differ from the planned
+  versions, editing only the version so comments and formatting survive, and `Apply` writes them
+  through `output.Effects` to a `WritableFS`, so `--dry-run` changes nothing.
+- `internal/github` is how toleomoja reaches the GitHub REST API: a `Client` interface (pull requests,
+  releases and their assets) with `ErrNotFound` and `ErrUnauthorized`. `FindRelease` looks a release
+  up by tag through the list endpoint, which shows a draft only to a token with push access, so a
+  read token sees a draft as missing; `CreateRelease` can create a draft; `UploadAsset`,
+  `DeleteAsset` and `PublishRelease` attach, remove and publish. `AssetName` is the name GitHub
+  stores an uploaded asset under, so a same-named asset is found and replaced. `NewREST`
+  is the `net/http` implementation; `ResolveRepo` (`GITHUB_REPOSITORY`, else the origin remote) and
+  `ResolveToken` (`GH_TOKEN`, `GITHUB_TOKEN`, else `gh auth token`) take their environment as
+  arguments. Callers depend on the interface; tests use `internal/github/githubtest`, an in-memory
+  fake.
+- `internal/gosum` computes go.sum hashes for a workspace version before its tag exists. `Archive`
+  reads the tree as `git archive` yields it to the go command (the go command archives the tagged
+  commit, not a directory, so `x/mod/zip`'s `CreateFromDir` and `CreateFromVCS` are not used),
+  `ModuleZip` builds one module's zip from it, and `Hashes` reads the zip and `go.mod` hashes.
+  `UpdateSums` and `PruneSums` edit `go.sum` lines for planned versions, and `SeedProxy` lays out a
+  file-based module proxy (`GOPROXY=file://<dir>`) serving them. `ArchiveWithRunner` takes optional
+  literal pathspecs to archive only part of the tree.
+- `internal/release` is `toleomoja release`: `Prepare` decides the release at HEAD (selection,
+  versions and notes, from flags or prompts) and hands it to a `Writer`, which applies it to the
+  working tree atomically (`go.mod` requires, `go.sum`, changelogs and `.toleomoja/release.yaml`),
+  computing go.sum and tree hashes from `internal/gosum` archives. `Open` is the default: on a
+  clean, up-to-date base branch (`--base`, else the default branch of `origin`) it resets the
+  `release.branch` branch to the base, runs `Prepare` there, commits, force-pushes, and opens or
+  updates the release pull request (`PRBody`, `CommitMessage`), then switches back to the base.
+  `--no-pr` stops after `Prepare`, leaving the release in the working tree. `--dry-run` records the
+  changes, branch moves, push and GitHub writes without making them; a release whose `go.mod`
+  files the guardrails reject fails with `CodeGuard`. A confirmed version whose major is 2 or higher and differs from
+  the module path's major migrates the module: its path gains `/vN`, the module's files and its dependents'
+  imports and requires are rewritten, and the dependents are released too. It is confirmed through
+  `Prompter.Confirm`, or `--migrate`/`--yes` when scripted; the PR body marks it, and the JSON
+  release carries `migrated_from`.
+- `internal/publish` is `toleomoja publish`: the step after a release pull request merges. `Determine`
+  reads `.toleomoja/release.yaml` and, at the release commit (the last commit touching the plan, not
+  HEAD), decides which planned versions have no tag yet; it refuses (with a stable `Code`) a plan
+  that does not fit the workspace, a release commit `--branch` does not reach, a planned tag that
+  sits on another commit, a module whose tree drifted from the plan, or a `go.mod` the guardrails
+  reject. A bare `Publish` tags the pending versions on the release commit in `workspace.Levels`
+  order, pushes them in one atomic push, then creates the GitHub Release of every planned tag that
+  has none, or publishes its draft (a sweep, so a run that failed part way is finished by the next
+  one). A module with `float_major` then has its floating major tag (`<prefix>vN`, from v1.0.0 on,
+  never for a pre-release) moved to the release commit with a force-push of that one tag; only
+  pending releases float, so a failure is not retried by the next run. The moved tags are the
+  `floated` field of the JSON data. `--dry-run` records the tags and releases instead of creating
+  them.
+  The phases split that run so a build can sit before the tag. `--plan` (stage.go) changes nothing
+  and reports `pending` (no tag) and `unfinished` (tagged, Release a draft or missing), each entry
+  carrying its release `commit`. `--assets <dir>` tags the pending versions, gives every pending
+  and unfinished tag a draft Release with the changelog section as notes, and attaches the files of
+  `<dir>/<tag>/`, replacing same-named assets; the `drafts` field lists them, and a directory for
+  any other tag is refused with `CodeAssets`. `--finalize` publishes the unfinished Releases (or
+  those of `--tags`), creating a missing one published, then floats and verifies; the `published`
+  field lists them, and it is idempotent.
+  `--verify` (verify.go) proves each released version is what consumers get: it resolves with
+  `GOPROXY=direct`, polled with backoff until `--timeout`, and its hashes must equal the go.sum
+  lines its release commit records in the workspace dependents. `--build` also builds the released
+  dependents with a clean module cache and needs HEAD at the release commit. `--verify-only --tags`
+  publishes nothing. The result is the `verification` field of the JSON data, absent in a dry run;
+  a verification that cannot finish after the push still prints the releases, with the failure as
+  `verification.error`. Every go run gets a context bound by `--timeout`; the go command, clock,
+  sleep and temp dirs are seams on `CommandDeps`.
+- `internal/repocmd` is `toleomoja repo sync` and `toleomoja repo check`: it renders the release
+  pipeline from the `pipeline` key of `.toleomoja.yaml` through embedded `text/template` templates,
+  after gt's split between managed and scaffold files. `toleomoja.yml` is managed: any difference from
+  the rendering is `drifted`, and sync rewrites it after a confirmation (`--yes`, else a terminal).
+  `toleomoja-build.yml` and `toleomoja-ship.yml` are scaffolds, created once and then never compared,
+  rewritten or deleted, so they are `ok` whatever they hold; their header comments state the
+  contract with `toleomoja.yml`. `Pin` is the ref the rendered `uses:` lines pin: the moving major tag
+  from v1.0.0 on and the exact tag before it or for a pre-release, because `float_major` never
+  floats a v0; a development build has no pin and fails with `CodeDevBuild`. With
+  `pipeline.source: local` the files call this repository's own workflows with `version: source`.
+  Statuses are `ok`, `drifted` and `missing`; `repo check` exits non-zero on drift, `--dry-run`
+  writes nothing. It works on a `FS` seam over the repository root.
+- `internal/config` loads and validates `.toleomoja.yaml`: an unknown or repeated key is an error.
+  The optional `pipeline` key (`source`, `default_branch`, `go_version`, `build_command`,
+  `test_command` and the additive `stages.build` and `stages.ship` `permissions`) is what
+  `internal/repocmd` renders.
+- Releases are signed with the minisign key embedded from `internal/app/minisign.pub`.
+- `docs/config.md`, `docs/commands.md`, `docs/json.md` and `docs/versioning.md` are the user
+  reference. A test in `internal/app` (`docs_test.go`) fails when a command or flag of the App is
+  missing from `docs/commands.md`, so a new command or flag is documented there in the same change.
+  `README.md` carries install and the quickstart, `docs/ci.md` the generated pipeline, the reusable
+  workflows and the composite action, and `docs/agents.md` adopting the toleomoja agentic-toolkit stack.
+- `action.yml` at the repository root is toleomoja as a composite GitHub Action: it installs a release
+  binary only after `checksums.txt` verifies against the minisign key and the archive matches its
+  listed SHA-256 (or builds from source with `version: source`), optionally exports a caller-supplied
+  token as `GH_TOKEN`, and runs one toleomoja command. `internal/distribution` holds the tests that
+  guard it and the workflows statically: the key it trusts is the one `internal/app/minisign.pub`
+  embeds, and its steps are pinned and ordered so verification precedes execution. `ci-test.yml` lints the workflows and
+  `action.yml` with actionlint.
+- `.github/workflows/plan.yml`, `release-pr.yml`, `tag.yml` and `announce.yml` are the reusable
+  workflows of the release pipeline, each a single job that checks out `toleomoja/toleomoja` at
+  `toleomoja-ref` into `.toleomoja-action` and runs toleomoja through the root action; no expression is
+  expanded into a script. `plan` runs `publish --plan` and reports `pending`, `unfinished` and
+  `has-work`; `release-pr` builds, tests and runs `check --release` on the release pull request;
+  `tag` runs `publish --assets` on the artifact `toleomoja-assets` (`<tag>/<files>`) and `announce`
+  runs `publish --finalize --verify`. Only `tag` and `announce` hold `contents: write`, and each
+  takes the optional secret `token` (the repository's `TOLEOMOJA_TOKEN`, else `github.token`).
+  `internal/distribution` guards their triggers, permissions, pins and gating.
+- `.github/workflows/toleomoja.yml` is the managed caller `toleomoja repo sync` renders here with
+  `pipeline.source: local`: on a pull request or push that changes `.toleomoja/release.yaml`, and on
+  `workflow_dispatch`, it runs `plan`, then the repository's `toleomoja-build.yml`, `tag`,
+  `toleomoja-ship.yml` and `announce`, each only after the one before succeeds. `release-pr` is never
+  a required check, since the workflow does not start on an ordinary pull request. Never edit it by
+  hand; change `pipeline` in `.toleomoja.yaml` and run `toleomoja repo sync`.
+- `.github/workflows/toleomoja-build.yml` and `toleomoja-ship.yml` are toleomoja releasing itself:
+  `toleomoja-build.yml` builds the release binaries with goreleaser
+  (`source/toleomoja/.goreleaser.yaml`) at the release commit, before any tag exists, and uploads
+  them; `toleomoja-ship.yml` signs `checksums.txt` with minisign and uploads the signature to the
+  draft Release before `announce` publishes it. The root `.toleomoja.yaml` configures
+  `source/toleomoja` with bare `vX.Y.Z` tags, `float_major` and `fetchable: false`: the module path is
+  the repository, so the go command cannot fetch it, and the go.sum, seeded-proxy and
+  network-verification steps skip it and its dependents' requires of it are left unbumped.
+- `agentic/` holds the agent tooling, both what this repository uses and what it publishes.
+  `agentic/stacks/toleomoja.yaml` (with `root: agentic`) is the stack other repositories adopt as
+  `github.com/toleomoja/toleomoja.git/agentic/stacks/toleomoja.yaml`; its skill and instruction live in
+  `agentic/skills/toleomoja` and `agentic/instructions/toleomoja-workspace.md`, and this repository's own
+  `.agentic-toolkit.yaml` lists the same stack. `internal/distribution` tests that it is publishable.
+
+## Coverage
+
+The target is 100% statement coverage, enforced by lydite's `coverage.floor: 100` in
+`.lydite/config.yml`. Every change ships the tests that keep it there; reach process boundaries
+through seams (`app.Deps`, `main.exit`) rather than leaving them untested.
+
+## Governance
+
+- `.gt-repo.yaml` is the source of truth for the governance files. Edit it, then run
+  `gt repo sync`; `gt repo check` reports drift. Files headed `Managed by gt` are rendered — never
+  edit them by hand. `ci-preflight.yml`, `ci-build.yml` and `ci-test.yml` are this repository's own:
+  gt created them once and never touches them again.
+- Branch protection and merge settings come from `gt repo settings apply`. Two checks are required:
+  `ci-gate` and `lydite/referral`. A referral is cleared with a `/lydite clear` comment on the pull
+  request.
+- `.lydite/components.yml` declares what lydite builds, tests and scans. Every Go module gets a
+  component, and every module directory gets a `gomod` entry under `dependabot:` in `.gt-repo.yaml`.
+- Pull requests are squash-merged and the title is the commit message, so it must be a
+  Conventional Commit.
