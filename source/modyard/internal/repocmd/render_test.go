@@ -530,3 +530,11 @@ func TestExecuteReportsATemplateThatFails(t *testing.T) {
 		t.Error("Render returned no error for a template that fails")
 	}
 }
+
+func TestShipInheritsSecretsWithTheReasonSemgrepIsAnswered(t *testing.T) {
+	got := string(render(t, minimalConfig, "")[OrchestratorPath].Content)
+	want := "    # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit\n    secrets: inherit\n"
+	if strings.Count(got, "secrets: inherit") != 1 || !strings.Contains(got, want) {
+		t.Errorf("the orchestrator does not answer the secrets-inherit rule where it inherits:\n%s", got)
+	}
+}

@@ -86,6 +86,11 @@ jobs:
     with:
       pending: ${{ needs.plan.outputs.pending }}
       unfinished: ${{ needs.plan.outputs.unfinished }}
+    # `inherit` rather than an enumerated `secrets:` block: modyard-ship.yml is the repository's own
+    # extension point, which publishes with whatever credentials the repository holds (a registry
+    # token, say), and modyard cannot know their names. The callee is this repository's own
+    # workflow, so no secret crosses a trust boundary that `inherit` does not already sit inside.
+    # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit
     secrets: inherit
   announce:
     needs: [ship]
