@@ -23,9 +23,9 @@
 #
 # Secrets, all of them secrets of the `release` environment, read only by the sign step:
 #
-#   MODYARD_MINISIGN_KEY, MODYARD_MINISIGN_PASSWORD
-#       The minisign secret key, the whole of its key file, and its password. Their public half is
-#       source/modyard/internal/app/minisign.pub, the key every modyard binary trusts.
+#   MODYARD_MINISIGN_KEY
+#       The minisign secret key, the whole of its key file, generated without a password. Its public
+#       half is source/modyard/internal/app/minisign.pub, the key every modyard binary trusts.
 #
 # No expression is expanded into a script: the scripts read every value from `env:`.
 name: modyard-ship
@@ -103,8 +103,8 @@ jobs:
           done < <(jq -r '.[]' <<<"$TAGS")
           echo "dir=${root}" >> "$GITHUB_OUTPUT"
 
-      # The secret key lives in a file only the runner user can read, for this step only, and the
-      # password reaches minisign on stdin from a shell builtin, so neither is ever an argument.
+      # The secret key lives in a file only the runner user can read, for this step only, and is never
+      # an argument.
       # Each signature is verified with the public key the binaries embed before anything is
       # uploaded, so a release is never signed by a key modyard does not trust.
       - id: sign
@@ -112,7 +112,6 @@ jobs:
         env:
           MINISIGN: ${{ steps.install-minisign.outputs.path }}
           MINISIGN_KEY: ${{ secrets.MODYARD_MINISIGN_KEY }}
-          MINISIGN_PASSWORD: ${{ secrets.MODYARD_MINISIGN_PASSWORD }}
           ROOT: ${{ steps.download.outputs.dir }}
           TAGS: ${{ steps.tags.outputs.tags }}
         run: |
@@ -122,8 +121,7 @@ jobs:
           printf '%s\n' "$MINISIGN_KEY" > "$key"
           while read -r tag; do
             dir="${ROOT}/${tag}"
-            printf '%s\n' "$MINISIGN_PASSWORD" |
-              "$MINISIGN" -S -s "$key" -m "${dir}/checksums.txt" -x "${dir}/checksums.txt.minisig"
+            "$MINISIGN" -S -s "$key" -m "${dir}/checksums.txt" -x "${dir}/checksums.txt.minisig" </dev/null
             "$MINISIGN" -V -p source/modyard/internal/app/minisign.pub \
               -m "${dir}/checksums.txt" -x "${dir}/checksums.txt.minisig"
           done < <(jq -r '.[]' <<<"$TAGS")

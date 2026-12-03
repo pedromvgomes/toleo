@@ -499,8 +499,8 @@ func TestSelfReleaseShipSignsChecksumsBeforeUploadingThem(t *testing.T) {
 	if !strings.Contains(sign, "-V -p "+minisignPub) {
 		t.Error("sign step does not verify the signature with the key the binaries embed")
 	}
-	if !strings.Contains(sign, `chmod 0600 "$key"`) || !strings.Contains(sign, `printf '%s\n' "$MINISIGN_PASSWORD" |`) {
-		t.Error("sign step does not keep the key in a private file and the password on stdin")
+	if !strings.Contains(sign, `chmod 0600 "$key"`) || strings.Contains(sign, "PASSWORD") {
+		t.Error("sign step does not keep the key in a private file, or expects a password")
 	}
 	if cs := checkouts(job); len(cs) != 1 {
 		t.Errorf("ship has %d checkouts, want 1 for %s", len(cs), minisignPub)
@@ -563,7 +563,7 @@ func TestSelfReleaseScriptsHoldNoExpressions(t *testing.T) {
 
 func TestSelfReleaseReadsOnlyTheMinisignSecretsAndOnlyToSign(t *testing.T) {
 	_, _, raw := loadStage(t, shipPath)
-	want := []string{"MODYARD_MINISIGN_KEY", "MODYARD_MINISIGN_PASSWORD"}
+	want := []string{"MODYARD_MINISIGN_KEY"}
 	if got := secretNames(raw); !slices.Equal(got, want) {
 		t.Errorf("modyard-ship.yml refers to secrets %v, want %v", got, want)
 	}
