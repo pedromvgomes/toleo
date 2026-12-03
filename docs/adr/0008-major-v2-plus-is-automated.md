@@ -13,7 +13,7 @@ tag.
 
 ## Decision
 
-modyard automates the major bump.
+toleomoja automates the major bump.
 
 - A bump to major version 2 or higher rewrites the module path in `go.mod` to end in `/vN`, and
   rewrites the imports in the module itself and in its workspace dependents.
@@ -23,7 +23,7 @@ modyard automates the major bump.
 ## Alternatives considered
 
 - **Refuse and require a manual migration.** Rejected: the rewrite is mechanical and easy to get
-  partly wrong by hand — a missed import breaks the build — and modyard already knows every
+  partly wrong by hand — a missed import breaks the build — and toleomoja already knows every
   workspace dependent.
 - **Major-subdirectory layout (`vN/` copy of the module).** Not chosen: it duplicates the module's
   source and leaves two copies to maintain in the same branch.

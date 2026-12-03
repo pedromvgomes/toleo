@@ -2,7 +2,7 @@
 # reusable workflow.
 #
 # A caller calls it last, after tag.yml has tagged the release and attached its files and after
-# the caller's own ship job has run. The job runs `modyard publish --finalize --verify --json`: it
+# the caller's own ship job has run. The job runs `toleomoja publish --finalize --verify --json`: it
 # publishes the Release of every tag whose Release is a draft or missing, creating it published
 # when a tag has none, moves the floating major tag of every module that sets float_major and
 # whose Release it published, and verifies that each version it published resolves with the
@@ -20,20 +20,20 @@
 # Two runs of tag.yml or announce.yml for one repository never run at once, and neither is
 # cancelled: a run stopped part way leaves the rest to the next run.
 #
-# The job checks out the caller, then vipengele/modyard at modyard-ref into .modyard-action, and
-# runs modyard through the action at the root of that checkout. modyard skips hidden directories
-# when it looks for modules, so .modyard-action is never mistaken for a module of the caller.
+# The job checks out the caller, then toleomoja/toleomoja at toleomoja-ref into .toleomoja-action, and
+# runs toleomoja through the action at the root of that checkout. toleomoja skips hidden directories
+# when it looks for modules, so .toleomoja-action is never mistaken for a module of the caller.
 #
-# The action at .modyard-action is a local action, which knows no ref of its own, so the workflow
-# resolves the modyard release it installs before the first step that runs it: the version input
-# when it is set, and otherwise the highest vX.Y.Z release tag that modyard-ref points at. A
-# modyard-ref that no release tag points at, a branch or a commit, fails until version names the
+# The action at .toleomoja-action is a local action, which knows no ref of its own, so the workflow
+# resolves the toleomoja release it installs before the first step that runs it: the version input
+# when it is set, and otherwise the highest vX.Y.Z release tag that toleomoja-ref points at. A
+# toleomoja-ref that no release tag points at, a branch or a commit, fails until version names the
 # release to install.
 #
-# modyard-ref, not the ref announce.yml is called at, selects the vipengele/modyard commit whose
+# toleomoja-ref, not the ref announce.yml is called at, selects the toleomoja/toleomoja commit whose
 # action runs and whose release binary is installed. A tag such as v1 is
 # a mutable ref: whoever moves it changes that code. A caller who pins announce.yml by commit SHA
-# also sets modyard-ref to that same SHA, so the pin covers the code that runs.
+# also sets toleomoja-ref to that same SHA, so the pin covers the code that runs.
 #
 # No expression is expanded into a script: the commands travel through the action's `with:`
 # inputs, and the scripts that read an input or a step's output read it from `env:`.
@@ -42,19 +42,19 @@ name: announce
 on:
   workflow_call:
     inputs:
-      modyard-ref:
+      toleomoja-ref:
         description: >-
-          The ref of vipengele/modyard whose action runs and whose release binary is installed.
+          The ref of toleomoja/toleomoja whose action runs and whose release binary is installed.
           A tag such as v1 is a mutable ref; a caller who pins announce.yml by commit SHA sets
           this to that same SHA, so the pin covers the code that runs.
         type: string
         default: v1
       version:
         description: >-
-          The modyard release the action installs, as its `version` input takes it. Empty means
-          the highest vX.Y.Z release tag that modyard-ref points at, and fails when modyard-ref
-          is a branch or a commit that no release tag points at. `source` builds modyard from the
-          checkout of modyard-ref instead.
+          The toleomoja release the action installs, as its `version` input takes it. Empty means
+          the highest vX.Y.Z release tag that toleomoja-ref points at, and fails when toleomoja-ref
+          is a branch or a commit that no release tag points at. `source` builds toleomoja from the
+          checkout of toleomoja-ref instead.
         type: string
         default: ""
       go-version:
@@ -84,7 +84,7 @@ on:
       released:
         description: >-
           The Releases this run published, as compact JSON: the `released`, `swept` and
-          `published` arrays of `modyard publish --finalize --json` joined and ordered by level,
+          `published` arrays of `toleomoja publish --finalize --json` joined and ordered by level,
           then path. Each object has path, module, version, tag, level and release_url. `[]` when
           nothing was unfinished.
         value: ${{ jobs.announce.outputs.released }}
@@ -92,7 +92,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: modyard-publish-${{ github.repository }}
+  group: toleomoja-publish-${{ github.repository }}
   cancel-in-progress: false
 
 jobs:
@@ -109,22 +109,22 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       # A local action is resolved against the workspace, so this checkout precedes every step
-      # that uses ./.modyard-action.
+      # that uses ./.toleomoja-action.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: vipengele/modyard
-          ref: ${{ inputs.modyard-ref }}
-          path: .modyard-action
+          repository: toleomoja/toleomoja
+          ref: ${{ inputs.toleomoja-ref }}
+          path: .toleomoja-action
           fetch-tags: true
           persist-credentials: false
       # The local action has no action ref of its own, so an empty version would install the
       # latest release of any major. The version is resolved here from the release tag
-      # modyard-ref points at instead, and a ref no release tag points at fails.
-      - id: modyard
-        name: Resolve the modyard version
+      # toleomoja-ref points at instead, and a ref no release tag points at fails.
+      - id: toleomoja
+        name: Resolve the toleomoja version
         shell: bash
         env:
-          REF: ${{ inputs.modyard-ref }}
+          REF: ${{ inputs.toleomoja-ref }}
           VERSION: ${{ inputs.version }}
         run: |
           if [[ "$VERSION" == *[$'\r\n']* ]]; then
@@ -135,10 +135,10 @@ jobs:
             printf 'version=%s\n' "$VERSION" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          tag="$(git -C .modyard-action tag --points-at HEAD |
+          tag="$(git -C .toleomoja-action tag --points-at HEAD |
             { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -n 1)"
           if [[ -z "$tag" ]]; then
-            printf '::error::modyard-ref %s points at no vX.Y.Z release tag; set version to the modyard release to install\n' \
+            printf '::error::toleomoja-ref %s points at no vX.Y.Z release tag; set version to the toleomoja release to install\n' \
               "${REF//[$'\r\n']/ }"
             exit 1
           fi
@@ -153,12 +153,12 @@ jobs:
           git config --local "credential.${GITHUB_SERVER_URL}.helper" '!gh auth git-credential'
       - id: publish
         name: Publish and verify the releases
-        uses: ./.modyard-action
+        uses: ./.toleomoja-action
         with:
           command: publish --finalize --verify --json
           args: --branch ${{ inputs.default-branch }} ${{ inputs.verify-build && '--build' || '' }}
-          version: ${{ steps.modyard.outputs.version }}
-          source-path: .modyard-action
+          version: ${{ steps.toleomoja.outputs.version }}
+          source-path: .toleomoja-action
           go-version: ${{ inputs.go-version }}
           token: ${{ secrets.token || github.token }}
       - id: released

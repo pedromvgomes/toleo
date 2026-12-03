@@ -78,7 +78,7 @@ afterwards, does, and it is the part [ADR 0019](0019-go-sum-before-tag.md) added
 - [ADR 0021](0021-build-before-tag-draft-releases-one-shot-module-versions.md)'s decision that the
   tool is Go-only is superseded; its pipeline and its one-shot versions stand.
 - A package of any language is released by the same pull request, plan, tags and Releases, and
-  `modyard repo sync` generates one pipeline for all of them.
+  `toleomoja repo sync` generates one pipeline for all of them.
 - The tool is GitHub-first by design. A second platform is a new implementation of the platform
   seam, not a change to the model.
 - A vanity-path Go module the go command cannot resolve fits none of the three distributions

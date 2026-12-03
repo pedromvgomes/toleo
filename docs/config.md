@@ -1,11 +1,11 @@
-# Configuration: `.modyard.yaml`
+# Configuration: `.toleomoja.yaml`
 
-modyard reads one file, `.modyard.yaml`, at the repository root. `modyard init` writes it, listing
+toleomoja reads one file, `.toleomoja.yaml`, at the repository root. `toleomoja init` writes it, listing
 every Go module of the repository, when the repository has none, and never rewrites it afterwards.
 
 Every problem in the file is reported at once, each as `file:line: key: message`, where the key is
 the dotted path of the offending entry such as `modules[1].tag_prefix`. The schema is defined by
-[ADR 0003](adr/0003-modyard-yaml-schema-v1.md).
+[ADR 0003](adr/0003-toleomoja-yaml-schema-v1.md).
 
 ## A complete file
 
@@ -15,7 +15,7 @@ defaults:
   bump_on: all
   initial_version: v0.1.0
 release:
-  branch: modyard/release
+  branch: toleomoja/release
 pipeline:
   source: release
   default_branch: main
@@ -57,7 +57,7 @@ modules:
 |---|---|---|---|
 | `version` | integer | none, required | The schema version. Must be `1`. |
 | `defaults` | mapping | `bump_on` unset, `initial_version: v0.1.0` | Values a module takes when it sets none. |
-| `release` | mapping | `branch: modyard/release` | Settings of the release pull request. |
+| `release` | mapping | `branch: toleomoja/release` | Settings of the release pull request. |
 | `pipeline` | mapping | the defaults of [`pipeline`](#pipeline) | Settings of the generated CI workflow. |
 | `exclude` | list of paths | empty | Directories whose `go.mod` files are not workspace modules. |
 | `modules` | list of mappings | empty | The workspace modules. |
@@ -68,7 +68,7 @@ modules:
 version: 1
 ```
 
-Required, and an integer equal to `1`. modyard refuses a file whose version it does not know.
+Required, and an integer equal to `1`. toleomoja refuses a file whose version it does not know.
 
 ### `defaults`
 
@@ -87,14 +87,14 @@ defaults:
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `release.branch` | string | `modyard/release` | The branch the release pull request is made from. |
+| `release.branch` | string | `toleomoja/release` | The branch the release pull request is made from. |
 
 ```yaml
 release:
   branch: release/next
 ```
 
-`modyard check` runs the release-branch checks when this branch is checked out.
+`toleomoja check` runs the release-branch checks when this branch is checked out.
 
 ### `pipeline`
 
@@ -102,7 +102,7 @@ Optional, and additive at `version: 1`: a file without it takes every default be
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `pipeline.source` | `release` or `local` | `release` | Where the generated workflow takes modyard from. `local` calls this repository's own reusable workflows and builds modyard from source. |
+| `pipeline.source` | `release` or `local` | `release` | Where the generated workflow takes toleomoja from. `local` calls this repository's own reusable workflows and builds toleomoja from source. |
 | `pipeline.default_branch` | non-empty string | `main` | The branch whose pushes publish releases. |
 | `pipeline.go_version` | string | `""`: the highest `go` directive among the workspace modules | The Go version the workflow sets up. |
 | `pipeline.build_command` | non-empty string | `go build ./...` | Builds a module, run in its directory. |
@@ -139,7 +139,7 @@ permissions are added to it, so a stage can raise a permission but never narrow 
 ### `exclude`
 
 A list of paths. A `go.mod` in an excluded directory, or anywhere beneath it, is ignored when
-modyard looks for modules ([ADR 0004](adr/0004-discovery-explicit-list.md)).
+toleomoja looks for modules ([ADR 0004](adr/0004-discovery-explicit-list.md)).
 
 ```yaml
 exclude:
@@ -153,7 +153,7 @@ Validation: each entry is a valid path, and no entry may cover a module listed i
 ### `modules`
 
 A list of mappings, one per module. Modules are an explicit list: a `go.mod` that is not listed is
-not released, and `modyard check` reports it.
+not released, and `toleomoja check` reports it.
 
 ## Module keys
 
@@ -177,7 +177,7 @@ root. Paths must be unique across `modules`.
 ```yaml
 modules:
   - path: libs/foo               # tags: libs/foo/v1.2.3
-  - path: source/modyard
+  - path: source/toleomoja
     tag_prefix: ""               # tags: v1.2.3
 ```
 
@@ -203,8 +203,8 @@ same for every workspace dependency. Without `bump_on` a module bumps only on it
 Requires are rewritten to the planned versions whatever `bump_on` says.
 
 Validation: each listed path must be a module in `modules`, and each must be a direct `require` of
-the module's `go.mod`. An entry that is not a `go.mod` edge fails `modyard check` (check id
-`bump-on-edge`) and `modyard graph`.
+the module's `go.mod`. An entry that is not a `go.mod` edge fails `toleomoja check` (check id
+`bump-on-edge`) and `toleomoja graph`.
 
 ### `initial_version`
 
@@ -225,7 +225,7 @@ with history, so it does not inherit unrelated commits. Any other value is an er
 
 ### `float_major`
 
-A boolean, `false` unless set. When `true`, `modyard publish` moves a floating major tag
+A boolean, `false` unless set. When `true`, `toleomoja publish` moves a floating major tag
 `<prefix>vN` (`vN` for an empty prefix) to each release of the module from `v1.0.0` on. See
 [versioning](versioning.md#floating-major-tags).
 

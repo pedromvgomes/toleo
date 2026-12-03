@@ -1,11 +1,11 @@
 ---
 about: "why internal/gosum builds module zips from a git archive and not zip.CreateFromDir"
 saw:
-  - "source/modyard/internal/gosum/zip.go"
+  - "source/toleomoja/internal/gosum/zip.go"
   - "docs/adr/0019-go-sum-before-tag.md"
 ---
 
-`ArchiveWithRunner` in `source/modyard/internal/gosum/zip.go` archives a commit in a throwaway bare
+`ArchiveWithRunner` in `source/toleomoja/internal/gosum/zip.go` archives a commit in a throwaway bare
 repository (objects borrowed through `objects/info/alternates`, `info/attributes` set to
 `* -export-subst -export-ignore`), and `ModuleZip` feeds that tree to `zip.Create`. ADR 0019
 (`docs/adr/0019-go-sum-before-tag.md`) rejects `zip.CreateFromDir` and `zip.CreateFromVCS`: the first

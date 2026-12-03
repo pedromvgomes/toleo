@@ -59,7 +59,7 @@ envelope.
 The stable error `code` values and the check and guardrail ids (`id` fields) are part of the
 interface under the same rule.
 
-## `modyard version --json`
+## `toleomoja version --json`
 
 `version` does not print the envelope. It prints the build information:
 

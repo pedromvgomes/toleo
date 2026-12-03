@@ -1,0 +1,6 @@
+description: toleomoja stack — teaches agents to version, release and tag the modules of a multi-module Go repository with toleomoja.
+root: agentic
+skills:
+  - toleomoja
+instructions:
+  - toleomoja-workspace

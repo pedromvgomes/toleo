@@ -1,0 +1,3 @@
+.toleomoja.yaml:6: pipeline.stages.ship.permissions.contents: must be "read" or "write", not "none": permissions only add to the baseline
+.toleomoja.yaml:7: pipeline.stages.ship.permissions.issues: must be "read" or "write", not "admin": permissions only add to the baseline
+.toleomoja.yaml:8: pipeline.stages.ship.permissions.packages: must be "read" or "write", not "true": permissions only add to the baseline

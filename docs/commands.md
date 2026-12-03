@@ -1,12 +1,12 @@
 # Commands
 
 ```text
-modyard <command> [flags]
+toleomoja <command> [flags]
 ```
 
-modyard has eleven commands: `init`, `graph`, `status`, `check`, `verify`, `release`, `exec`,
+toleomoja has eleven commands: `init`, `graph`, `status`, `check`, `verify`, `release`, `exec`,
 `publish`, `repo` (with `repo sync` and `repo check`), `version` and `update`. Run
-`modyard <command> --help` for the same text in the terminal.
+`toleomoja <command> --help` for the same text in the terminal.
 
 ## Global flags
 
@@ -19,23 +19,23 @@ Two flags recur across commands and mean the same everywhere:
 - `--dry-run` reports what a command would change without changing it. When `--json` is also set,
   the report goes to standard error so the envelope stays the only thing on standard output.
 
-Commands that talk to GitHub authenticate as the user `GH_TOKEN` names (`modyard publish` also
+Commands that talk to GitHub authenticate as the user `GH_TOKEN` names (`toleomoja publish` also
 reads `GITHUB_TOKEN`), else as `gh auth token` reports. The repository is `GITHUB_REPOSITORY`, else
-the `origin` remote. Environment variables of modyard itself carry the prefix `MODYARD_`.
+the `origin` remote. Environment variables of toleomoja itself carry the prefix `TOLEOMOJA_`.
 
 A failed command with `--json` prints an error envelope with a stable `code` and exits non-zero.
 
-## modyard init
+## toleomoja init
 
-Writes a `.modyard.yaml` listing every Go module of the repository when it has none, a `go.work`
+Writes a `.toleomoja.yaml` listing every Go module of the repository when it has none, a `go.work`
 using every configured module at the highest `go` version among them, and the `/go.work` and
-`/go.work.sum` lines of `.gitignore`. An existing `.modyard.yaml` is never changed, and a file that
+`/go.work.sum` lines of `.gitignore`. An existing `.toleomoja.yaml` is never changed, and a file that
 is already up to date is not rewritten.
 
 ```sh
-modyard init
-modyard init --check            # CI: fail when a file is out of date
-modyard init --dry-run --json
+toleomoja init
+toleomoja init --check            # CI: fail when a file is out of date
+toleomoja init --dry-run --json
 ```
 
 | Flag | Meaning |
@@ -44,47 +44,47 @@ modyard init --dry-run --json
 | `--dry-run` | Report what would change without changing it. |
 | `--json` | Print the result as a JSON document. |
 
-`modyard init --release` sets up the environment in which a release builds its modules as
+`toleomoja init --release` sets up the environment in which a release builds its modules as
 consumers will, and writes none of the workspace files. It sets `GOWORK=off` and serves the
-planned versions of `.modyard/release.yaml` from a local module proxy, exporting `GOFLAGS`,
+planned versions of `.toleomoja/release.yaml` from a local module proxy, exporting `GOFLAGS`,
 `GOPROXY` and `GONOSUMDB`. The environment is appended to the file `GITHUB_ENV` names, or printed as
 `export` lines when it is unset.
 
 ```sh
-modyard init --release --proxy-dir "$RUNNER_TEMP/modyard-proxy"
+toleomoja init --release --proxy-dir "$RUNNER_TEMP/toleomoja-proxy"
 ```
 
 | Flag | Meaning |
 |---|---|
 | `--release` | Set up the environment that builds modules as consumers will: no workspace, planned versions served by a local module proxy. |
-| `--proxy-dir` | The module proxy directory `--release` seeds. `$RUNNER_TEMP/modyard-proxy` when `RUNNER_TEMP` is set, a new temporary directory otherwise. |
+| `--proxy-dir` | The module proxy directory `--release` seeds. `$RUNNER_TEMP/toleomoja-proxy` when `RUNNER_TEMP` is set, a new temporary directory otherwise. |
 
-## modyard graph
+## toleomoja graph
 
-A read-only view of the workspace: every module of `.modyard.yaml` with its module path, `go`
+A read-only view of the workspace: every module of `.toleomoja.yaml` with its module path, `go`
 version, tag prefix, dependency level and the workspace modules it requires, a dependency marked
 `bump_on` showing that a release of it forces a patch release of the module. Level 0 depends on no
 other workspace module.
 
 ```sh
-modyard graph
-modyard graph --json
+toleomoja graph
+toleomoja graph --json
 ```
 
 | Flag | Meaning |
 |---|---|
 | `--json` | Print the result as a JSON document. |
 
-## modyard status
+## toleomoja status
 
 A read-only view of what every module would release at HEAD: its latest version, the version it
 would release as and why. A module is `changed` (commits of its own), `cascade` (a `bump_on`
 dependency releases), `affected` (a dependency changed but the module does not release) or clean.
 
 ```sh
-modyard status
-modyard status -v
-modyard status --since v1.4.0 --json
+toleomoja status
+toleomoja status -v
+toleomoja status --since v1.4.0 --json
 ```
 
 | Flag | Meaning |
@@ -93,7 +93,7 @@ modyard status --since v1.4.0 --json
 | `-v`, `--verbose` | List the commits of every changed module. |
 | `--json` | Print the result as a JSON document. |
 
-## modyard check
+## toleomoja check
 
 The CI gate. It runs every check of the workspace (`unlisted-module`, `bump-on-edge`,
 `go-directive-lower`, `go-directive-divergent` and `release-guardrails`), and on the release branch
@@ -101,9 +101,9 @@ The CI gate. It runs every check of the workspace (`unlisted-module`, `bump-on-e
 `changed-not-planned`, `tree-drift`). It exits non-zero when a check reports an error.
 
 ```sh
-modyard check
-modyard check --strict
-modyard check --release --json
+toleomoja check
+toleomoja check --strict
+toleomoja check --release --json
 ```
 
 | Flag | Meaning |
@@ -112,7 +112,7 @@ modyard check --release --json
 | `--release` | Also run the checks of a release branch, whatever branch is checked out. |
 | `--json` | Print the result as a JSON document. |
 
-## modyard verify
+## toleomoja verify
 
 A read-only, network-free check that HEAD is consistent with the existing tags. It checks every
 module's `go.mod` against the release guardrails (replace directives, local paths,
@@ -122,18 +122,18 @@ against the tags that exist, reports the modules changed since their latest tag,
 order a release would tag them in. It exits non-zero on a violation or a require that names no tag.
 
 ```sh
-modyard verify
-modyard verify --json
+toleomoja verify
+toleomoja verify --json
 ```
 
 | Flag | Meaning |
 |---|---|
 | `--json` | Print the result as a JSON document. |
 
-## modyard release
+## toleomoja release
 
 Selects the modules to release, confirms their versions and notes, and writes the changelogs, the
-`go.mod` and `go.sum` updates and the release plan `.modyard/release.yaml`. By default it works on
+`go.mod` and `go.sum` updates and the release plan `.toleomoja/release.yaml`. By default it works on
 the release branch, reset from the base branch, which must be checked out, clean and up to date
 with `origin`: it commits, force-pushes the branch and opens the release pull request, or updates
 the one already open. With `--no-pr` it writes the release to the working tree instead and leaves
@@ -147,11 +147,11 @@ On a terminal it asks each question; with `--yes`, or when standard input is not
 answers from the flags and fails naming the flag that would have answered a question it cannot.
 
 ```sh
-modyard release
-modyard release --dry-run
-modyard release --yes --bump libs/foo=minor,libs/bar=v1.0.0 --skip libs/baz
-modyard release --yes --migrate libs/foo --bump libs/foo=major
-modyard release --no-pr --yes
+toleomoja release
+toleomoja release --dry-run
+toleomoja release --yes --bump libs/foo=minor,libs/bar=v1.0.0 --skip libs/baz
+toleomoja release --yes --migrate libs/foo --bump libs/foo=major
+toleomoja release --no-pr --yes
 ```
 
 | Flag | Meaning |
@@ -168,7 +168,7 @@ modyard release --no-pr --yes
 
 A release whose `go.mod` files the guardrails reject fails with the code `guard`.
 
-## modyard exec
+## toleomoja exec
 
 Runs the command after `--` in each selected module's directory, every module by default or those
 `--planned`, `--changed` or `--module` select. Modules run level by level in dependency order, and
@@ -179,15 +179,15 @@ after the other modules of its level under `--parallel`, and `exec` exits non-ze
 `--planned`, `--changed` and `--module` are mutually exclusive.
 
 ```sh
-modyard exec -- go test ./...
-modyard exec --changed --parallel --jobs 4 -- go vet ./...
-modyard exec --module libs/foo,libs/bar -- go build ./...
-modyard exec --planned --dry-run -- go mod tidy
+toleomoja exec -- go test ./...
+toleomoja exec --changed --parallel --jobs 4 -- go vet ./...
+toleomoja exec --module libs/foo,libs/bar -- go build ./...
+toleomoja exec --planned --dry-run -- go mod tidy
 ```
 
 | Flag | Meaning |
 |---|---|
-| `--planned` | Run only in the modules `.modyard/release.yaml` releases. |
+| `--planned` | Run only in the modules `.toleomoja/release.yaml` releases. |
 | `--changed` | Run only in the modules that changed or cascade since their latest release. |
 | `--module` | Run only in these modules: directories, separated by commas. |
 | `--parallel` | Run the modules of one level concurrently. |
@@ -195,7 +195,7 @@ modyard exec --planned --dry-run -- go mod tidy
 | `--dry-run` | Report what would run without running it. |
 | `--json` | Print the result as a JSON document. |
 
-## modyard publish
+## toleomoja publish
 
 The step after a release pull request merges. It tags every version the release plan at HEAD calls
 for on the commit that merged the plan, which `--branch` must reach, in dependency order, and pushes
@@ -256,13 +256,13 @@ that is published already is never changed. `--plan`, `--assets`, `--finalize` a
 exclude each other, and `--verify` goes with a bare run or `--finalize`.
 
 ```sh
-modyard publish
-modyard publish --dry-run --json
-modyard publish --verify --build --timeout 10m
-modyard publish --verify-only --tags libs/foo/v1.2.3,libs/bar/v0.4.0
-modyard publish --plan --json
-modyard publish --assets dist
-modyard publish --finalize --verify
+toleomoja publish
+toleomoja publish --dry-run --json
+toleomoja publish --verify --build --timeout 10m
+toleomoja publish --verify-only --tags libs/foo/v1.2.3,libs/bar/v0.4.0
+toleomoja publish --plan --json
+toleomoja publish --assets dist
+toleomoja publish --finalize --verify
 ```
 
 | Flag | Meaning |
@@ -279,86 +279,86 @@ modyard publish --finalize --verify
 | `--dry-run` | Report the tags, releases, assets and floating tags that would be created. |
 | `--json` | Print the result as a JSON document. |
 
-## modyard repo
+## toleomoja repo
 
 Generates the workflows of the release pipeline from the [`pipeline`](config.md#pipeline) settings
-of `.modyard.yaml`. It renders three files:
+of `.toleomoja.yaml`. It renders three files:
 
 | File | Kind | Owner |
 |---|---|---|
-| `.github/workflows/modyard.yml` | managed | modyard. It opens with `# Managed by modyard`; any difference from the rendering is drift, and `repo sync` rewrites it. |
-| `.github/workflows/modyard-build.yml` | scaffold | The repository. modyard creates it once, as a stage that builds nothing, and never compares, rewrites or deletes it. |
-| `.github/workflows/modyard-ship.yml` | scaffold | The repository, as `modyard-build.yml`. |
+| `.github/workflows/toleomoja.yml` | managed | toleomoja. It opens with `# Managed by toleomoja`; any difference from the rendering is drift, and `repo sync` rewrites it. |
+| `.github/workflows/toleomoja-build.yml` | scaffold | The repository. toleomoja creates it once, as a stage that builds nothing, and never compares, rewrites or deletes it. |
+| `.github/workflows/toleomoja-ship.yml` | scaffold | The repository, as `toleomoja-build.yml`. |
 
-`modyard.yml` runs on a pull request or a push to `pipeline.default_branch` that changes
-`.modyard/release.yaml`, and on `workflow_dispatch`. Its `release-pr` job builds, tests and checks
+`toleomoja.yml` runs on a pull request or a push to `pipeline.default_branch` that changes
+`.toleomoja/release.yaml`, and on `workflow_dispatch`. Its `release-pr` job builds, tests and checks
 the release pull request; on the default branch `plan`, `build`, `tag`, `ship` and `announce` run in
 that order, each only after the one before succeeds. `build` gets no secret and `ship` gets
 `secrets: inherit`; each holds `contents: read` plus what its `pipeline.stages` entry adds. The
-optional repository secret `MODYARD_TOKEN` is the token of `plan`, `tag` and `announce`. Never make
+optional repository secret `TOLEOMOJA_TOKEN` is the token of `plan`, `tag` and `announce`. Never make
 `release-pr` a required check: the workflow does not start on an ordinary pull request, so a
 required check would stay pending on it. A release a failed run left unfinished is finished by
 running the workflow from the default branch with `workflow_dispatch`.
 
-With `pipeline.source: release`, the default, `modyard.yml` calls the reusable workflows of
-`vipengele/modyard` at the ref the running modyard pins: its moving major tag (`v1`) from v1.0.0
+With `pipeline.source: release`, the default, `toleomoja.yml` calls the reusable workflows of
+`toleomoja/toleomoja` at the ref the running toleomoja pins: its moving major tag (`v1`) from v1.0.0
 on, and its exact tag (`v0.4.2`, `v1.3.0-rc.1`) for a v0 release or a pre-release, which no moving
-major tag points at. A development build of modyard has no release to pin, so both commands fail
+major tag points at. A development build of toleomoja has no release to pin, so both commands fail
 with the code `dev-build`. With `pipeline.source: local` it calls this repository's own
-`./.github/workflows/*.yml` and builds modyard from source at the commit that runs.
+`./.github/workflows/*.yml` and builds toleomoja from source at the commit that runs.
 
-## modyard repo sync
+## toleomoja repo sync
 
-Writes every pipeline workflow that is missing and rewrites a drifted `modyard.yml`. A scaffold that
-exists is never touched. Overwriting a drifted `modyard.yml` is confirmed on the terminal, or with
+Writes every pipeline workflow that is missing and rewrites a drifted `toleomoja.yml`. A scaffold that
+exists is never touched. Overwriting a drifted `toleomoja.yml` is confirmed on the terminal, or with
 `--yes` when standard input is not one; without either it fails with the code `confirm` and writes
 nothing. A declined confirmation writes nothing and exits zero.
 
 ```sh
-modyard repo sync
-modyard repo sync --dry-run
-modyard repo sync --yes --json
+toleomoja repo sync
+toleomoja repo sync --dry-run
+toleomoja repo sync --yes --json
 ```
 
 | Flag | Meaning |
 |---|---|
-| `--yes` | Overwrite a drifted `modyard.yml` without asking. |
+| `--yes` | Overwrite a drifted `toleomoja.yml` without asking. |
 | `--dry-run` | Print each file that would be created or updated, write none, and exit zero. |
 | `--json` | Print the result as a JSON document. |
 
-## modyard repo check
+## toleomoja repo check
 
-Compares the pipeline workflows with what `.modyard.yaml` renders and lists each file as `ok`,
+Compares the pipeline workflows with what `.toleomoja.yaml` renders and lists each file as `ok`,
 `drifted` or `missing`. A scaffold that exists is `ok` whatever it holds. It exits non-zero, with
 the code `drift`, when any file is drifted or missing.
 
 ```sh
-modyard repo check
-modyard repo check --json
+toleomoja repo check
+toleomoja repo check --json
 ```
 
 | Flag | Meaning |
 |---|---|
 | `--json` | Print the result as a JSON document. |
 
-## modyard version
+## toleomoja version
 
 Prints the version and build information.
 
 ```sh
-modyard version
-modyard version --json
+toleomoja version
+toleomoja version --json
 ```
 
 | Flag | Meaning |
 |---|---|
 | `--json` | Print the build information as JSON. |
 
-## modyard update
+## toleomoja update
 
-Updates modyard by replacing the running executable with a release. A release is installed only
+Updates toleomoja by replacing the running executable with a release. A release is installed only
 after its `checksums.txt` verifies against the minisign key the binary embeds. Without flags,
-modyard is updated to its latest release after a confirmation. A release below the highest version
+toleomoja is updated to its latest release after a confirmation. A release below the highest version
 applied or running is refused unless `--allow-downgrade` is given; `--to` alone does not lift that.
 A development build and an install an external manager owns, such as Homebrew or Nix, are not
 updated.
@@ -367,13 +367,13 @@ Releases come in three channels, each receiving everything the ones before it do
 `beta`, then `edge`.
 
 With `--check`, nothing is installed: the result is printed on standard output, and the exit code is
-`10` when a newer release exists and `0` when modyard is up to date.
+`10` when a newer release exists and `0` when toleomoja is up to date.
 
 ```sh
-modyard update
-modyard update --check
-modyard update --to v1.2.3 --yes
-modyard update --channel beta
+toleomoja update
+toleomoja update --check
+toleomoja update --to v1.2.3 --yes
+toleomoja update --channel beta
 ```
 
 | Flag | Meaning |

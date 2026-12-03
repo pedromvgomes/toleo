@@ -1,11 +1,11 @@
 # Spike: go.sum before the tag
 
-Evidence for [ADR 0019](../../adr/0019-go-sum-before-tag.md): can modyard write correct `go.sum`
+Evidence for [ADR 0019](../../adr/0019-go-sum-before-tag.md): can toleomoja write correct `go.sum`
 lines for a workspace module version that is not tagged yet, and can a dependent build with
 `GOWORK=off` against that version before it exists?
 
 This directory is a throwaway prototype. It has its own `go.mod`, is not part of
-`source/modyard`, and no CI workflow builds or tests it.
+`source/toleomoja`, and no CI workflow builds or tests it.
 
 ## Run it
 

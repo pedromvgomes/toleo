@@ -1,3 +1,0 @@
-.modyard.yaml:3: pipeline.runner: unknown key
-.modyard.yaml:5: pipeline.stages.deploy: unknown key
-.modyard.yaml:8: pipeline.stages.build.env: unknown key

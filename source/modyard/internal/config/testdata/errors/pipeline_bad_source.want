@@ -1,1 +1,0 @@
-.modyard.yaml:3: pipeline.source: must be "release" or "local", not "remote"
