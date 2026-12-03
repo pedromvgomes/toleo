@@ -26,4 +26,5 @@ another is recorded as a new ADR that supersedes it.
 | [0018](0018-architecture.md) | Architecture | accepted |
 | [0019](0019-go-sum-before-tag.md) | go.sum before the tag | accepted |
 | [0020](0020-no-github-app-an-optional-token.md) | No GitHub App; an optional token | accepted |
-| [0021](0021-build-before-tag-draft-releases-one-shot-module-versions.md) | Build before tag, draft releases, one-shot module versions | accepted |
+| [0021](0021-build-before-tag-draft-releases-one-shot-module-versions.md) | Build before tag, draft releases, one-shot module versions | accepted, superseded in part by [0022](0022-a-polyglot-release-pipeline-for-any-forge-and-ci.md) |
+| [0022](0022-a-polyglot-release-pipeline-for-any-forge-and-ci.md) | A polyglot release pipeline for any forge and CI platform | accepted |
