@@ -16,10 +16,17 @@ const (
 )
 
 type workflowStep struct {
-	ID   string            `yaml:"id"`
-	Uses string            `yaml:"uses"`
-	Run  string            `yaml:"run"`
-	With map[string]string `yaml:"with"`
+	ID              string            `yaml:"id"`
+	Uses            string            `yaml:"uses"`
+	Run             string            `yaml:"run"`
+	With            map[string]string `yaml:"with"`
+	Env             map[string]string `yaml:"env"`
+	ContinueOnError bool              `yaml:"continue-on-error"`
+}
+
+type concurrency struct {
+	Group            string `yaml:"group"`
+	CancelInProgress *bool  `yaml:"cancel-in-progress"`
 }
 
 type workflowJob struct {
@@ -27,11 +34,9 @@ type workflowJob struct {
 	Uses        string            `yaml:"uses"`
 	Permissions map[string]string `yaml:"permissions"`
 	Secrets     map[string]string `yaml:"secrets"`
-	Concurrency struct {
-		Group            string `yaml:"group"`
-		CancelInProgress *bool  `yaml:"cancel-in-progress"`
-	} `yaml:"concurrency"`
-	Steps []workflowStep `yaml:"steps"`
+	Concurrency concurrency       `yaml:"concurrency"`
+	Outputs     map[string]string `yaml:"outputs"`
+	Steps       []workflowStep    `yaml:"steps"`
 }
 
 type trigger struct {
@@ -55,6 +60,7 @@ type callTrigger struct {
 type rawWorkflow struct {
 	On          map[string]yaml.Node   `yaml:"on"`
 	Permissions map[string]string      `yaml:"permissions"`
+	Concurrency concurrency            `yaml:"concurrency"`
 	Jobs        map[string]workflowJob `yaml:"jobs"`
 }
 
