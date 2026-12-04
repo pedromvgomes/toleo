@@ -11,8 +11,7 @@ import (
 	"github.com/pedromvgomes/toleo/internal/language"
 )
 
-// Loader reads generic modules. It also implements [language.Stages], every
-// stage of which does nothing.
+// Loader reads generic modules.
 type Loader struct{}
 
 // Name is [config.LanguageGeneric].
