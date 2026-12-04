@@ -53,28 +53,32 @@ func TestParseFullFileAppliesEveryKey(t *testing.T) {
 				InitialVersion: "v0.2.0",
 				BootstrapSHA:   "0123abcdEF",
 				FloatMajor:     true,
-				Fetchable:      true,
+				Language:       LanguageGo,
+				Distribution:   DistributionRegistry,
 			},
 			{
 				Path:           "libs/b",
 				TagPrefix:      "libs/b/",
 				BumpOn:         BumpOn{Modules: []string{"libs/b"}},
 				InitialVersion: "v1.0.0",
-				Fetchable:      true,
+				Language:       LanguageGo,
+				Distribution:   DistributionRegistry,
 			},
 			{
 				Path:           "libs/c",
 				TagPrefix:      "libs/c/",
 				BumpOn:         BumpOn{},
 				InitialVersion: "v1.0.0",
-				Fetchable:      false,
+				Language:       LanguageGo,
+				Distribution:   DistributionAssets,
 			},
 			{
 				Path:           ".",
 				TagPrefix:      "",
 				BumpOn:         BumpOn{Modules: []string{"libs/b"}},
 				InitialVersion: "v1.0.0",
-				Fetchable:      true,
+				Language:       LanguageGo,
+				Distribution:   DistributionRegistry,
 			},
 		},
 	}
@@ -110,8 +114,8 @@ func TestParseRootModuleHasBareTags(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []Module{
-		{Path: ".", TagPrefix: "", BumpOn: BumpOn{All: true}, InitialVersion: DefaultInitialVersion, Fetchable: true},
-		{Path: "libs/a", TagPrefix: "libs/a/", BumpOn: BumpOn{Modules: []string{"."}}, InitialVersion: DefaultInitialVersion, Fetchable: true},
+		{Path: ".", TagPrefix: "", BumpOn: BumpOn{All: true}, InitialVersion: DefaultInitialVersion, Language: LanguageGo, Distribution: DistributionRegistry},
+		{Path: "libs/a", TagPrefix: "libs/a/", BumpOn: BumpOn{Modules: []string{"."}}, InitialVersion: DefaultInitialVersion, Language: LanguageGo, Distribution: DistributionRegistry},
 	}
 	if !reflect.DeepEqual(got.Modules, want) {
 		t.Errorf("modules mismatch : got %#v, want %#v", got.Modules, want)

@@ -1,8 +1,11 @@
 version: 1
 modules:
   - path: libs/a
+    language: go
     tag_prefix: libs/a
   - path: libs/b
+    language: go
     tag_prefix: libs/b/
   - path: .
+    language: go
     tag_prefix: ""

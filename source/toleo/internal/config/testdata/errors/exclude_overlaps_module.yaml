@@ -4,5 +4,8 @@ exclude:
   - tools/x
 modules:
   - path: libs/a
+    language: go
   - path: tools
+    language: go
   - path: tools/x
+    language: go

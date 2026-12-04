@@ -3,4 +3,5 @@ release:
   branch: ~
 modules:
   - path: a
+    language: go
     tag_prefix:

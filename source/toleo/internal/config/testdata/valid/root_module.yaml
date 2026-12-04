@@ -3,5 +3,7 @@ defaults:
   bump_on: all
 modules:
   - path: .
+    language: go
   - path: libs/a
+    language: go
     bump_on: [.]

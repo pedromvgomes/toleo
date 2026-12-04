@@ -1,0 +1,2 @@
+.toleo.yaml:4: modules[0].language: must be a string
+.toleo.yaml:7: modules[1].distribution: must be a string

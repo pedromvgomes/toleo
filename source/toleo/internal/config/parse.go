@@ -393,14 +393,13 @@ func (p *parser) modules(n *yaml.Node, cfg *Config) {
 	prefixes := map[string]int{}
 	for i, item := range items {
 		key := fmt.Sprintf("modules[%d]", i)
-		m, ok := p.mapping(item, key, "path", "tag_prefix", "bump_on", "initial_version", "bootstrap_sha", "float_major", "fetchable")
+		m, ok := p.mapping(item, key, "path", "tag_prefix", "bump_on", "initial_version", "bootstrap_sha", "float_major", "language", "distribution")
 		if !ok {
 			continue
 		}
 		mod := Module{
 			BumpOn:         cfg.Defaults.BumpOn,
 			InitialVersion: cfg.Defaults.InitialVersion,
-			Fetchable:      true,
 		}
 
 		// The tag prefix defaults from the path, so a path that is missing,
@@ -459,11 +458,54 @@ func (p *parser) modules(n *yaml.Node, cfg *Config) {
 		if v, ok := m["float_major"]; ok {
 			mod.FloatMajor = p.boolean(v, key+".float_major")
 		}
-		if v, ok := m["fetchable"]; ok {
-			mod.Fetchable = p.boolean(v, key+".fetchable")
-		}
+		p.language(m, key, &mod, item)
 		cfg.Modules = append(cfg.Modules, mod)
 	}
+}
+
+// language reads the language and distribution of a module and checks that
+// the pair is one [Distributions] lists. The distribution is the language's
+// default when the module sets none.
+func (p *parser) language(m map[string]*yaml.Node, key string, mod *Module, item *yaml.Node) {
+	langNode, ok := m["language"]
+	if !ok {
+		p.fail(item, key+".language", "is required")
+		return
+	}
+	lang, ok := p.text(langNode, key+".language")
+	if !ok {
+		return
+	}
+	set, known := Distributions[lang]
+	if !known {
+		p.fail(langNode, key+".language", "unknown language %q: use one of %s", lang, strings.Join(languageNames(), ", "))
+		return
+	}
+	mod.Language = lang
+	mod.Distribution = set.Default
+	v, ok := m["distribution"]
+	if !ok {
+		return
+	}
+	dist, ok := p.text(v, key+".distribution")
+	if !ok {
+		return
+	}
+	if !slices.Contains(set.Supported, dist) {
+		p.fail(v, key+".distribution", "%q is not supported for %s; supported: %s: %s", dist, lang, lang, strings.Join(set.Supported, ", "))
+		return
+	}
+	mod.Distribution = dist
+}
+
+// languageNames lists the declarable languages in a stable order.
+func languageNames() []string {
+	names := make([]string, 0, len(Distributions))
+	for name := range Distributions {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
 }
 
 func defaultTagPrefix(path string) string {

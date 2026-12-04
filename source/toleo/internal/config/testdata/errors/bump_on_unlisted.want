@@ -1,2 +1,2 @@
 .toleo.yaml:3: defaults.bump_on[0]: "missing" is not a listed module
-.toleo.yaml:8: modules[0].bump_on[1]: "elsewhere" is not a listed module
+.toleo.yaml:9: modules[0].bump_on[1]: "elsewhere" is not a listed module

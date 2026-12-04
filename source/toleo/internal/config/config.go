@@ -47,6 +47,39 @@ const (
 	DefaultTestCommand = "go test ./..."
 )
 
+// The languages a module may declare.
+const (
+	LanguageGo = "go"
+)
+
+// The ways a module's releases reach their consumers.
+const (
+	// DistributionRegistry publishes to the language's package registry.
+	DistributionRegistry = "registry"
+	// DistributionAssets attaches the release to its GitHub Release.
+	DistributionAssets = "assets"
+	// DistributionTag publishes nothing beyond the tag.
+	DistributionTag = "tag"
+)
+
+// DistributionSet is the distributions a language supports.
+type DistributionSet struct {
+	// Default is the distribution of a module that sets none.
+	Default string
+	// Supported lists every distribution the language supports, Default
+	// included, in the order a message names them.
+	Supported []string
+}
+
+// Distributions maps each language to the distributions it supports. A pair
+// of language and distribution outside it is a configuration problem.
+var Distributions = map[string]DistributionSet{
+	LanguageGo: {
+		Default:   DistributionRegistry,
+		Supported: []string{DistributionRegistry, DistributionAssets},
+	},
+}
+
 // The values of pipeline.source.
 const (
 	// PipelineSourceRelease runs a released toleo and calls the reusable
@@ -152,13 +185,17 @@ type Module struct {
 	BootstrapSHA string
 	// FloatMajor moves a floating <prefix>vN tag on release.
 	FloatMajor bool
-	// Fetchable is false for a module the go command cannot fetch from its
-	// origin, such as one whose path is not its directory in the repository.
-	// Nothing that needs the module's released versions to resolve from the
-	// network is done for it: no go.sum lines in its dependents, no seeded
-	// proxy entry and no network verification. It is true unless the module
-	// sets it.
-	Fetchable bool
+	// Language is the language of the module's ecosystem, one of the keys of
+	// [Distributions].
+	Language string
+	// Distribution is how the module's releases reach their consumers, one
+	// of the values [Distributions] lists for its language. It is the
+	// language's default unless the module sets it. A module distributed as
+	// [DistributionAssets] is not resolved from a registry, so nothing that
+	// needs its released versions to resolve from the network is done for it:
+	// no go.sum lines in its dependents, no seeded proxy entry and no network
+	// verification.
+	Distribution string
 }
 
 // Error is one problem found in the configuration file.

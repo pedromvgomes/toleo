@@ -1,6 +1,8 @@
 version: 1
 modules:
   - path: a
+    language: go
     float_major: "true"
   - path: b
+    language: go
     float_major: [true]

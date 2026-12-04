@@ -1,6 +1,8 @@
 version: 1
 modules:
   - path: libs/a
+    language: go
     tag_prefix: shared/
   - path: libs/b
+    language: go
     tag_prefix: shared/
