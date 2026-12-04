@@ -28,3 +28,6 @@ another is recorded as a new ADR that supersedes it.
 | [0020](0020-no-github-app-an-optional-token.md) | No GitHub App; an optional token | accepted |
 | [0021](0021-build-before-tag-draft-releases-one-shot-module-versions.md) | Build before tag, draft releases, one-shot module versions | accepted, superseded in part by [0022](0022-a-polyglot-release-pipeline-for-any-forge-and-ci.md) |
 | [0022](0022-a-polyglot-release-pipeline-for-any-forge-and-ci.md) | A polyglot release pipeline for any forge and CI platform | accepted |
+| [0023](0023-actions-repository-contract-and-first-releases.md) | The actions repository's contract with the tool, and the first releases | accepted |
+| [0024](0024-typescript-lockfiles-are-edited-not-regenerated.md) | TypeScript lockfiles are edited, not regenerated | accepted |
+| [0025](0025-a-go-module-distributed-as-assets-is-not-resolved-by-the-go-command.md) | A Go module distributed as assets is not resolved by the go command | accepted |
