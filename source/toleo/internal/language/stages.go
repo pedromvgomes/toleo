@@ -299,8 +299,9 @@ type CheckRequest struct {
 	// FS is the tree whose manifests are judged and Config its configuration.
 	FS     fs.FS
 	Config config.Config
-	// Units are the modules judged. A unit with a Version releases as that
-	// version in this plan.
+	// Units are the modules judged. The units with a Version release together
+	// as those versions in this plan; each unit without one is judged as if
+	// it alone were tagged now.
 	Units []Unit
 	// Tags maps a module directory to the versions it is tagged at.
 	Tags map[string][]string

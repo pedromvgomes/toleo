@@ -54,3 +54,21 @@ func TestCheckReportsATreeItCannotLoad(t *testing.T) {
 		t.Errorf("violations = %+v", got)
 	}
 }
+
+func TestCheckJudgesEveryUnitWithoutAVersionAlone(t *testing.T) {
+	us := units()
+	for i := range us {
+		us[i].Version = ""
+	}
+	// b and c require a version nothing is tagged at. Judged together as releasing they would
+	// be stale; each alone, they are unreleased.
+	got := Stages{}.Check(language.CheckRequest{FS: tree(), Config: treeConfig(), Units: us})
+	for _, v := range got {
+		if v.ID != "unreleased-dependency" {
+			t.Errorf("violation = %+v, want only unreleased dependencies", v)
+		}
+	}
+	if len(got) != 3 {
+		t.Errorf("violations = %v, want b's require of a and c's requires of a and b", got)
+	}
+}

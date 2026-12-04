@@ -233,13 +233,17 @@ func versions(g git.Git, prefix string) ([]string, error) {
 // sorted by module, ID and detail. No module's dependency is releasing, so a require on a
 // workspace module passes only when it names an existing tag.
 func violations(fsys fs.FS, cfg config.Config, ws *workspace.Workspace, tags map[string][]string) ([]Violation, error) {
-	out := []Violation{}
+	var units []language.Unit
 	for _, m := range ws.Modules {
-		stages, err := language.RequireStages(m.Language())
+		units = append(units, m.Unit(""))
+	}
+	out := []Violation{}
+	for _, g := range language.GroupBy(units, func(u language.Unit) string { return u.Language }) {
+		stages, err := language.RequireStages(g.Language)
 		if err != nil {
 			return nil, err
 		}
-		for _, v := range stages.Check(language.CheckRequest{FS: fsys, Config: cfg, Units: []language.Unit{m.Unit("")}, Tags: tags}) {
+		for _, v := range stages.Check(language.CheckRequest{FS: fsys, Config: cfg, Units: g.Items, Tags: tags}) {
 			out = append(out, Violation(v))
 		}
 	}

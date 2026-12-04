@@ -11,9 +11,9 @@ import (
 const IDWorkspace = "workspace-unreadable"
 
 // Check judges the go.mod of every Go unit of req against the release
-// guardrails. A unit with a version releases as it in this plan, and the
-// requires of the other units are judged against it; a unit without one is
-// judged as if it alone were tagged now.
+// guardrails. The units with a version release together as those versions in
+// this plan, and their requires are judged against them; each unit without
+// one is judged as if it alone were tagged now. The tree is loaded once.
 func (Stages) Check(req language.CheckRequest) []language.Violation {
 	units := supported(req.Units)
 	if len(units) == 0 {
@@ -23,13 +23,23 @@ func (Stages) Check(req language.CheckRequest) []language.Violation {
 	if err != nil {
 		return []language.Violation{{ID: IDWorkspace, Module: units[0].Dir, Detail: err.Error()}}
 	}
+	unpinned := guard.Unpinned(*ws)
 	releasing := map[string]string{}
+	var out []language.Violation
+	judge := func(releasing map[string]string) {
+		for _, v := range guard.CheckUnpinned(*ws, releasing, req.Tags, unpinned) {
+			out = append(out, language.Violation(v))
+		}
+	}
 	for _, u := range units {
+		if u.Version == "" {
+			judge(map[string]string{u.Dir: ""})
+			continue
+		}
 		releasing[u.Dir] = u.Version
 	}
-	var out []language.Violation
-	for _, v := range guard.CheckUnpinned(*ws, releasing, req.Tags, guard.Unpinned(*ws)) {
-		out = append(out, language.Violation(v))
+	if len(releasing) > 0 {
+		judge(releasing)
 	}
 	return out
 }

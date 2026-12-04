@@ -56,12 +56,12 @@ func releaseGuardrails(c *Context) ([]Finding, error) {
 			return nil, err
 		}
 	} else {
+		var units []language.Unit
 		for _, m := range c.Workspace.Modules {
-			v, err := check(c, []language.Unit{m.Unit("")}, tags)
-			if err != nil {
-				return nil, err
-			}
-			violations = append(violations, v...)
+			units = append(units, m.Unit(""))
+		}
+		if violations, err = check(c, units, tags); err != nil {
+			return nil, err
 		}
 	}
 	var out []Finding
