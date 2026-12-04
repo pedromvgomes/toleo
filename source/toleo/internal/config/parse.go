@@ -496,6 +496,7 @@ func (p *parser) language(m map[string]*yaml.Node, key string, mod *Module, item
 		return
 	}
 	mod.Distribution = dist
+	mod.DistributionDeclared = true
 }
 
 // languageNames lists the declarable languages in a stable order.

@@ -50,7 +50,17 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   the `generic` language, a folder with no manifest: its loader names the module after its directory
   and returns no requirements, no manifest and major 0 (every major admitted, never a migration),
   with `tag` as the default distribution and `assets` the other, and every stage returns nothing.
-  `internal/app` registers the Go and generic loaders and stages.
+  `internal/language/typescript` is the `typescript` language of npm, pnpm and yarn (v1 and berry)
+  workspaces: `Load` reads a package's `package.json` (name required, `private` choosing the `tag`
+  default over `registry`, requirements only on sibling packages, exact only for a bare version,
+  major 0), finds the workspace root and identifies the manager by its single lockfile, and
+  `Discover` expands the root's workspace globs for `toleo init`. Its `Pin` edits the `version` and
+  the sibling specifiers textually (`edit.go` finds the byte spans of the JSON values), and its
+  `Seal` runs once, at the first level with a package, editing the workspace's lockfile in place
+  (`lock_npm.go`, `lock_pnpm.go`, `lock_yarn.go`) with no package manager: ADR 0024. Resolve, Verify
+  and Check do nothing. A `config.Module` records `DistributionDeclared` so that a language whose
+  default depends on the manifest supplies it only when the entry names none.
+  `internal/app` registers the Go, generic and TypeScript loaders and stages.
 - `internal/workspace` builds the module graph from the configuration and each module's manifest:
   `Load` loads each module through the loader of its language and links modules of the same
   language by `Module.Name` (the module path for Go, a `/vN` suffix included), `Levels` orders them for release

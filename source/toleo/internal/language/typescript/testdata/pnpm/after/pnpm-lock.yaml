@@ -1,0 +1,23 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .: {}
+
+  packages/a: {}
+
+  packages/b:
+    dependencies:
+      '@acme/a':
+        specifier: ^1.3.0
+        version: link:../a
+
+  packages/c:
+    devDependencies:
+      '@acme/a':
+        specifier: 1.3.0
+        version: link:../a

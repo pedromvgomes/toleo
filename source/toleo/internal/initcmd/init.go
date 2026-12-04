@@ -1,7 +1,8 @@
 // Package initcmd implements "toleo init", which prepares a repository for
-// toleo: it writes a .toleo.yaml listing every Go module when the
-// repository has none, the go.work that joins the configured modules, and the
-// .gitignore lines that keep go.work and go.work.sum out of git.
+// toleo: it writes a .toleo.yaml listing every Go module and every package of
+// the workspace its root declares when the repository has none, the go.work
+// that joins the configured Go modules, and the .gitignore lines that keep
+// go.work and go.work.sum out of git.
 //
 // Once the configuration exists and .gitignore carries its lines, init writes
 // no tracked file: go.work is ignored by git and regenerated on every run.
@@ -26,6 +27,7 @@ import (
 	"golang.org/x/mod/modfile"
 
 	"github.com/pedromvgomes/toleo/internal/config"
+	"github.com/pedromvgomes/toleo/internal/language/typescript"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/workspace"
 )
@@ -44,8 +46,8 @@ const (
 	// StackEntry is the agentic toolkit stack that teaches agents to release
 	// with toleo.
 	StackEntry = "github.com/pedromvgomes/toleo.git/agentic/stacks/toleo.yaml"
-	// CodeNoModules is the error code of a repository without a go.mod to
-	// configure.
+	// CodeNoModules is the error code of a repository without a go.mod or a
+	// workspace package to configure.
 	CodeNoModules = "no-modules"
 )
 
@@ -76,7 +78,7 @@ var CheckFlag = spec.BoolFlag("check", "exit non-zero when a file is out of date
 var gitignoreLines = []string{"/" + WorkFileName, "/" + WorkFileName + ".sum"}
 
 // configHeader opens a generated .toleo.yaml.
-const configHeader = `# toleo configuration: the Go modules of this repository that toleo
+const configHeader = `# toleo configuration: the modules of this repository that toleo
 # versions, releases and tags. Each module takes the defaults unless its entry
 # says otherwise. Written by "toleo init", which never rewrites it.
 `
@@ -146,8 +148,9 @@ func Command() *spec.Command {
 	return &spec.Command{
 		Name:    Name,
 		Summary: "Write .toleo.yaml, go.work and the .gitignore lines they need",
-		Description: "Write a .toleo.yaml listing every Go module of the repository when it has none,\n" +
-			"a go.work using every configured module at the highest go version among them, and\n" +
+		Description: "Write a .toleo.yaml listing every Go module and every package of the root's npm,\n" +
+			"pnpm or yarn workspace when the repository has none, a go.work using every\n" +
+			"configured Go module at the highest go version among them, and\n" +
 			"the /go.work and /go.work.sum lines of .gitignore. An existing .toleo.yaml is\n" +
 			"never changed, and a file already up to date is not rewritten.\n\n" +
 			"With --release, write none of them and instead set up the environment in which a\n" +
@@ -317,20 +320,36 @@ func (r *Result) put(fsys FS, eff output.Effects, name string, old []byte, exist
 }
 
 // generateConfig returns a configuration listing the directory of every go.mod
-// in fsys, sorted, with every option at its default.
+// in fsys and every package of the workspace its root declares, sorted, with
+// every option at its default. A directory holding both is a Go module.
 func generateConfig(fsys fs.FS) ([]byte, error) {
 	dirs, err := workspace.Scan(fsys, nil)
 	if err != nil {
 		return nil, fmt.Errorf("scan for go.mod files: %w", err)
 	}
-	if len(dirs) == 0 {
-		return nil, &output.Error{Code: CodeNoModules, Message: "no go.mod found in the repository"}
+	packages, err := typescript.Discover(fsys)
+	if err != nil {
+		return nil, fmt.Errorf("discover workspace packages: %w", err)
 	}
+	type entry struct{ dir, language string }
+	var entries []entry
+	for _, d := range dirs {
+		entries = append(entries, entry{d, config.LanguageGo})
+	}
+	for _, d := range packages {
+		if !slices.Contains(dirs, d) {
+			entries = append(entries, entry{d, config.LanguageTypeScript})
+		}
+	}
+	if len(entries) == 0 {
+		return nil, &output.Error{Code: CodeNoModules, Message: "no go.mod or workspace package found in the repository"}
+	}
+	slices.SortFunc(entries, func(a, b entry) int { return strings.Compare(a.dir, b.dir) })
 	var b strings.Builder
 	b.WriteString(configHeader)
 	fmt.Fprintf(&b, "version: %d\nmodules:\n", config.SchemaVersion)
-	for _, d := range dirs {
-		fmt.Fprintf(&b, "  - path: %s\n    language: %s\n", yamlScalar(d), config.LanguageGo)
+	for _, e := range entries {
+		fmt.Fprintf(&b, "  - path: %s\n    language: %s\n", yamlScalar(e.dir), e.language)
 	}
 	return []byte(b.String()), nil
 }

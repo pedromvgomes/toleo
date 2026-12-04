@@ -76,7 +76,8 @@ message includes the body.
   says.
 - A `bump_on` entry that is not a `go.mod` edge of the module is a configuration error, which
   `toleo check` reports instead of ignoring it. A `generic` module has no edges, so `bump_on` cannot
-  name it.
+  name it. The edges of a `typescript` package are its requirements on other packages of its
+  workspace, in any dependency section and whatever the specifier.
 
 ## First releases
 
@@ -89,7 +90,8 @@ changes from.
   `defaults`, when set.
 
 A `generic` module has no manifest, so the history of an untagged one starts at the first commit
-under its directory. A module that moved, or was imported with history, sets `bootstrap_sha` to avoid inheriting
+under its directory. A `typescript` package has a `package.json`, but its `version` there is
+informational: its releases are its tags, and a `version` the manifest has is stamped from the plan. A module that moved, or was imported with history, sets `bootstrap_sha` to avoid inheriting
 unrelated commits. Adopting toleo in an existing repository needs no tags beforehand. A module
 with tags only of an earlier major than its module path admits starts after the latest of those
 tags.
@@ -118,7 +120,13 @@ marks the migration, and `toleo status --json` carries `major_migration`. The gu
 
 When looking for a module's latest release, only tags within the major its module path admits count:
 a path ending in `/vN` takes only `vN` tags, and a path with no suffix takes `v0` and `v1` tags. A
-`generic` module admits every major, so its latest tag of any major counts and it never migrates.
+`generic` module admits every major, so its latest tag of any major counts and it never migrates,
+and neither does a `typescript` package, whose name pins no major.
+
+A release of a `typescript` package stamps its `version` in `package.json`, moves its requirements on
+the other released packages (`^1.2.0` to `^1.3.0`, an exact version to the new exact version, and
+`workspace:`, `file:`, `link:` and `*` untouched) and edits the workspace lockfile of npm, pnpm or
+yarn to match. See [configuration](config.md#language).
 
 ## Floating major tags
 

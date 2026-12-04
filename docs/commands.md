@@ -27,8 +27,9 @@ A failed command with `--json` prints an error envelope with a stable `code` and
 
 ## toleo init
 
-Writes a `.toleo.yaml` listing every Go module of the repository when it has none, a `go.work`
-using every configured module at the highest `go` version among them, and the `/go.work` and
+Writes a `.toleo.yaml` listing every Go module of the repository, and every package of the npm,
+pnpm or yarn workspace its root declares (as `language: typescript`), when it has none, a `go.work`
+using every configured Go module at the highest `go` version among them, and the `/go.work` and
 `/go.work.sum` lines of `.gitignore`. An existing `.toleo.yaml` is never changed, and a file that
 is already up to date is not rewritten.
 
