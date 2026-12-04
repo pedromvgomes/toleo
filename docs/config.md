@@ -36,8 +36,10 @@ modules:
     initial_version: v0.1.0
     bootstrap_sha: 0123abcd
     float_major: true
-    fetchable: true
+    language: go
+    distribution: registry
   - path: libs/bar
+    language: go
 ```
 
 ## Rules for the whole file
@@ -160,12 +162,13 @@ not released, and `toleo check` reports it.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `path` | path | none, required | The module's directory. |
+| `language` | string | none, required | The module's language: `go`. |
+| `distribution` | string | the language's default | How the module's releases reach their consumers: `registry` or `assets` for `go`. |
 | `tag_prefix` | string | `path` | What precedes the version in the module's tag names. |
 | `bump_on` | `all` or list of module paths | `defaults.bump_on` | Dependencies whose release forces a patch release of this module. |
 | `initial_version` | semver string | `defaults.initial_version` | The first version suggested for the module. |
 | `bootstrap_sha` | hexadecimal commit id | unset | Where the history of an untagged module starts. |
 | `float_major` | boolean | `false` | Keep a floating major tag current. |
-| `fetchable` | boolean | `true` | Whether the go command can fetch the module from its origin. |
 
 ### `path`
 
@@ -229,12 +232,37 @@ A boolean, `false` unless set. When `true`, `toleo publish` moves a floating maj
 `<prefix>vN` (`vN` for an empty prefix) to each release of the module from `v1.0.0` on. See
 [versioning](versioning.md#floating-major-tags).
 
-### `fetchable`
+### `language`
 
-A boolean, `true` unless set. Set it to `false` for a module the go command cannot fetch, such as a
-module whose path is not its directory in the repository. Nothing that needs the module's released
-versions to resolve from the network is done for it: no `go.sum` lines in its dependents, no seeded
-proxy entry and no network verification, and its dependents' requires of it are left unbumped.
+Required. The language of the module's ecosystem. `go` is the only value. Any other value is an
+error.
+
+### `distribution`
+
+```yaml
+modules:
+  - path: libs/foo
+    language: go                 # distribution: registry
+  - path: source/toleo
+    language: go
+    distribution: assets
+```
+
+How the module's releases reach their consumers, from the values its language supports
+([ADR 0025](adr/0025-a-go-module-distributed-as-assets-is-not-resolved-by-the-go-command.md)). It
+defaults to the language's default; a pair the language does not support is an error that names the
+supported ones, such as `go: registry, assets`.
+
+| Language | Default | Supported |
+|---|---|---|
+| `go` | `registry` | `registry`, `assets` |
+
+`registry` is a Go module the go command resolves from its tag. `assets` is a Go module the go
+command does not resolve, such as one whose path is not its directory in the repository: nothing
+that needs its released versions to resolve from the network is done for it, so there are no
+`go.sum` lines in its dependents, no seeded proxy entry and no network verification, and its
+dependents' requires of it are left unbumped. A resolvable Go module declared `assets` loses its
+`go.sum` lines and verification.
 
 ## Errors
 
@@ -245,6 +273,9 @@ A problem is reported with the line it is on. Examples of messages:
 | `version: is required` | The `version` key is missing. |
 | `version: must be 1` | An unknown schema version. |
 | `modules[0].path: is required` | A module entry without a path. |
+| `modules[0].language: is required` | A module entry without a language. |
+| `modules[0].language: unknown language "cobol": use one of go` | A language toleo does not support. |
+| `modules[0].distribution: "tag" is not supported for go; supported: go: registry, assets` | A distribution the language does not support. |
 | `modules[1].path: duplicates modules[0].path` | The same path listed twice. |
 | `modules[1].tag_prefix: duplicates modules[0].tag_prefix "libs/"` | Two modules share a prefix. |
 | `modules[0].bump_on[0]: "x" is not a listed module` | `bump_on` names an unlisted module. |

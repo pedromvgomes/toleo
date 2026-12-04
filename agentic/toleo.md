@@ -179,7 +179,9 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   `pipeline.source: local` the files call this repository's own workflows with `version: source`.
   Statuses are `ok`, `drifted` and `missing`; `repo check` exits non-zero on drift, `--dry-run`
   writes nothing. It works on a `FS` seam over the repository root.
-- `internal/config` loads and validates `.toleo.yaml`: an unknown or repeated key is an error.
+- `internal/config` loads and validates `.toleo.yaml`: an unknown or repeated key is an error. Each
+  module declares its `language` and may declare its `distribution`; `config.Distributions` lists the
+  distributions each language supports, and a pair outside it is an error.
   The optional `pipeline` key (`source`, `default_branch`, `go_version`, `build_command`,
   `test_command` and the additive `stages.build` and `stages.ship` `permissions`) is what
   `internal/repocmd` renders.
@@ -216,8 +218,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   (`source/toleo/.goreleaser.yaml`) at the release commit, before any tag exists, and uploads
   them; `toleo-ship.yml` signs `checksums.txt` with minisign and uploads the signature to the
   draft Release before `announce` publishes it. The root `.toleo.yaml` configures
-  `source/toleo` with bare `vX.Y.Z` tags, `float_major` and `fetchable: false`: the module path is
-  the repository, so the go command cannot fetch it, and the go.sum, seeded-proxy and
+  `source/toleo` with bare `vX.Y.Z` tags, `float_major`, `language: go` and `distribution: assets`: the module path is
+  the repository, so the go command cannot resolve it, and the go.sum, seeded-proxy and
   network-verification steps skip it and its dependents' requires of it are left unbumped.
 - `agentic/` holds the agent tooling, both what this repository uses and what it publishes.
   `agentic/stacks/toleo.yaml` (with `root: agentic`) is the stack other repositories adopt as
