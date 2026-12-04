@@ -80,7 +80,8 @@ type Violation struct {
 // the planned version, or on a tag of a module not releasing, passes.
 //
 // A releasing module whose version has a major that disagrees with its module
-// path's reports major-path-mismatch. An empty or invalid version is not judged.
+// path's reports major-path-mismatch. An empty or invalid version is not judged, and
+// neither is a module whose name pins no major.
 //
 // The violations are sorted by module directory, then ID, then detail.
 func Check(ws workspace.Workspace, releasing map[string]string, tags map[string][]string) []Violation {
@@ -117,7 +118,7 @@ func CheckUnpinned(ws workspace.Workspace, releasing map[string]string, tags map
 		add := func(id, format string, args ...any) {
 			out = append(out, Violation{ID: id, Module: m.Dir, Detail: fmt.Sprintf(format, args...)})
 		}
-		if v := releasing[m.Dir]; semver.IsValid(v) {
+		if v := releasing[m.Dir]; semver.IsValid(v) && m.Major() != 0 {
 			if major, err := strconv.Atoi(strings.TrimPrefix(semver.Major(v), "v")); err == nil && max(major, 1) != m.Major() {
 				add(MajorPathMismatch, "version %s does not match module path %s", v, m.Name)
 			}

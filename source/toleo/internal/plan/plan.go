@@ -184,10 +184,10 @@ func next(e *Module, m *workspace.Module, cfg config.Config) string {
 	return v
 }
 
-// migration reports the major migration of releasing next from a module path of major
-// pathMajor, nil when there is none.
+// migration reports the major migration of releasing next from a module name that pins
+// the major pathMajor, nil when there is none. A name that pins none, 0, never migrates.
 func migration(next string, pathMajor int) *MajorMigration {
-	if !semver.IsValid(next) {
+	if pathMajor == 0 || !semver.IsValid(next) {
 		return nil
 	}
 	to, err := strconv.Atoi(strings.TrimPrefix(semver.Major(next), "v"))

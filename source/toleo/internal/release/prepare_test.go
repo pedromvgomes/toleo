@@ -13,6 +13,7 @@ import (
 
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/git/gittest"
+	"github.com/pedromvgomes/toleo/internal/language/languagetest"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/plan"
 	"github.com/pedromvgomes/toleo/internal/planfile"
@@ -902,5 +903,21 @@ func TestMajorMigrationWritesTheMigratedModuleAndItsDependents(t *testing.T) {
 	}
 	if body := PRBody(res); !strings.Contains(body, "> major migration: import path changed to `example.com/a/v2`.") {
 		t.Errorf("PR body does not mark the migration:\n%s", body)
+	}
+}
+
+func TestAModuleWhoseNamePinsNoMajorReleasesAnyMajorWithoutMigrating(t *testing.T) {
+	languagetest.Use(t, languagetest.Stub{})
+	fsys := fstest.MapFS{".toleo.yaml": {Data: []byte("version: 1\nmodules:\n  - path: s\n    language: stub\n")}}
+	g := gittest.NewFake()
+	g.AddCommit("feat: start", "", "s/s.txt")
+	a := prompt.ScriptedAnswers{Yes: true, Bump: map[string]string{"s": "v2.0.0"}}
+
+	res, err := Prepare(deps(fsys, g, scripted(a), &writes{}), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := res.Releases[0]; got.Version != "v2.0.0" || got.MigratedFrom != "" {
+		t.Errorf("release %+v, want v2.0.0 without a migration", got)
 	}
 }

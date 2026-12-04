@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -141,6 +142,25 @@ func TestUseRegistersForOneTestAndRestores(t *testing.T) {
 	if _, ok := language.LoaderFor(StubName); ok {
 		t.Error("loader still registered after the test")
 	}
+}
+
+func TestUseListsAnUnlistedLanguageForTheTest(t *testing.T) {
+	t.Run("stub", func(t *testing.T) {
+		Use(t, Stub{})
+		if got, ok := config.Distributions[StubName]; !ok || got.Default != config.DistributionTag {
+			t.Errorf("Distributions[%q] = %+v, %v", StubName, got, ok)
+		}
+	})
+	if _, ok := config.Distributions[StubName]; ok {
+		t.Error("the stub's distributions outlive the test")
+	}
+	t.Run("listed language", func(t *testing.T) {
+		before := config.Distributions[config.LanguageGo]
+		Use(t, scripted{name: config.LanguageGo, called: new(int)})
+		if got := config.Distributions[config.LanguageGo]; !reflect.DeepEqual(got, before) {
+			t.Errorf("Distributions[go] = %+v, want it untouched", got)
+		}
+	})
 }
 
 func TestStubHasNoManifestAndPinsNoMajor(t *testing.T) {

@@ -5,7 +5,6 @@ package history
 
 import (
 	"fmt"
-	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,8 +26,9 @@ const (
 	// FromBootstrap starts at the module's configured bootstrap_sha, which is among the
 	// module's commits when it touches the module's directory.
 	FromBootstrap
-	// FromGoMod starts at the commit that added the module's go.mod, which is among the
-	// module's commits.
+	// FromGoMod starts at the commit that added the module's manifest, go.mod for a Go
+	// module, or for a module without one the commit that first added anything under
+	// its directory. It is among the module's commits.
 	FromGoMod
 )
 
@@ -60,10 +60,11 @@ type Module struct {
 	Dir string
 	// TagPrefix precedes the version in the module's tag names.
 	TagPrefix string
-	// Latest is the module's tag with the highest version within the major its module
-	// path admits, pre-releases included in the ordering: a path ending in /vN takes
-	// only vN tags, and a path without a suffix takes v0 and v1 tags. It is the zero Tag
-	// when the module has no release tag within its major.
+	// Latest is the module's tag with the highest version within the major its name
+	// pins, pre-releases included in the ordering: a Go path ending in /vN takes only vN
+	// tags, and a path without a suffix takes v0 and v1 tags. A name that pins no major
+	// takes the highest tag of any major. It is the zero Tag when the module has no
+	// release tag within its major.
 	Latest git.Tag
 	// Version is Latest's version, such as "v1.2.0" or "v1.3.0-rc.1", and empty when the
 	// module has no release tag within its major.
@@ -81,10 +82,11 @@ type Module struct {
 }
 
 // Collect gathers the history of every module in ws up to head. A module's history
-// starts after its latest release tag within its major. A module with none, whose path
+// starts after its latest release tag within its major. A module with none, whose name
 // has moved to a new major, starts after the latest tag of an earlier major; an
 // untagged module's starts at its bootstrap_sha when one is configured, and otherwise
-// at the commit that added its go.mod.
+// at the commit that added its manifest, or anything under its directory when its
+// language has no manifest.
 //
 // A *git.ShallowError from g comes back wrapped, so errors.As still finds it and its
 // message still says how to deepen the clone.
@@ -107,9 +109,10 @@ func collectModule(g git.Git, m *workspace.Module, head string) (Module, error) 
 	if err != nil {
 		return Module{}, err
 	}
-	major := "v" + strconv.Itoa(m.Major())
-	hm.Latest, hm.Version = latest(tags, hm.TagPrefix, func(v string) bool { return withinMajor(v, major) })
-	earlier, earlierVersion := latest(tags, hm.TagPrefix, func(v string) bool { return semver.Compare(semver.Major(v), major) == -1 })
+	pinned := m.Major()
+	major := "v" + strconv.Itoa(pinned)
+	hm.Latest, hm.Version = latest(tags, hm.TagPrefix, func(v string) bool { return pinned == 0 || withinMajor(v, major) })
+	earlier, earlierVersion := latest(tags, hm.TagPrefix, func(v string) bool { return pinned != 0 && semver.Compare(semver.Major(v), major) == -1 })
 
 	switch {
 	case hm.Version != "":
@@ -119,7 +122,7 @@ func collectModule(g git.Git, m *workspace.Module, head string) (Module, error) 
 	case m.Config.BootstrapSHA != "":
 		hm.Start, hm.StartKind = m.Config.BootstrapSHA, FromBootstrap
 	default:
-		if hm.Start, err = g.FirstCommitAdding(path.Join(m.Dir, "go.mod")); err != nil {
+		if hm.Start, err = g.FirstCommitAdding(manifestOrDir(m)); err != nil {
 			return Module{}, err
 		}
 		hm.StartKind = FromGoMod
@@ -137,6 +140,15 @@ func collectModule(g git.Git, m *workspace.Module, head string) (Module, error) 
 		hm.Commits = append(hm.Commits, own...)
 	}
 	return hm, nil
+}
+
+// manifestOrDir is the path whose first commit starts the history of an untagged
+// module: its manifest, or its directory when its language has none.
+func manifestOrDir(m *workspace.Module) string {
+	if m.ManifestPath != "" {
+		return m.ManifestPath
+	}
+	return m.Dir
 }
 
 // startOnly is the revision range "<sha>^!": the start commit and none of its ancestors,

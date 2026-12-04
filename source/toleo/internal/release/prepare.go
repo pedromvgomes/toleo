@@ -385,8 +385,9 @@ func (d *decider) decide(pm plan.Module) (Release, bool, error) {
 	// A valid version's major is "v" followed by digits.
 	to, _ := strconv.Atoi(strings.TrimPrefix(semver.Major(v), "v"))
 	// An untagged module's path is held to the same rule: a first release at v2.0.0 of a
-	// path without a /v2 suffix migrates it.
-	if to >= 2 && to != m.Major() {
+	// path without a /v2 suffix migrates it. A module whose name pins no major never
+	// migrates.
+	if pinned := m.Major(); pinned != 0 && to >= 2 && to != pinned {
 		if err := d.migrate(m, v, to); err != nil {
 			return Release{}, false, err
 		}

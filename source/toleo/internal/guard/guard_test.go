@@ -6,6 +6,7 @@ import (
 	"testing/fstest"
 
 	"github.com/pedromvgomes/toleo/internal/config"
+	"github.com/pedromvgomes/toleo/internal/language/languagetest"
 	"github.com/pedromvgomes/toleo/internal/workspace"
 )
 
@@ -246,5 +247,17 @@ func TestUnpinnedNamesTheModulesDistributedAsAssets(t *testing.T) {
 	got := Unpinned(ws)
 	if len(got) != 1 || !got[ws.Modules[1].Name] {
 		t.Errorf("Unpinned() = %v", got)
+	}
+}
+
+func TestCheckDoesNotJudgeTheMajorOfAModuleWhoseNamePinsNone(t *testing.T) {
+	languagetest.Use(t, languagetest.Stub{})
+	cfg := config.Config{Modules: []config.Module{{Path: "s", Language: languagetest.StubName}}}
+	ws, err := workspace.Load(fstest.MapFS{}, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := Check(*ws, map[string]string{"s": "v2.0.0"}, nil); len(got) != 0 {
+		t.Errorf("Check = %v, want no violations", got)
 	}
 }
