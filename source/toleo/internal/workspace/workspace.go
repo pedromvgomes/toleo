@@ -96,8 +96,9 @@ func Load(fsys fs.FS, cfg config.Config) (*Workspace, error) {
 	}
 	var errs []error
 	byPath := map[string]*Module{}
+	loaders := map[string]language.Loader{}
 	for _, cm := range cfg.Modules {
-		m, err := loadModule(fsys, cm)
+		m, err := loadModule(fsys, cm, loaders)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -139,11 +140,19 @@ func Load(fsys fs.FS, cfg config.Config) (*Workspace, error) {
 }
 
 // loadModule reads one module through the loader of its language.
-func loadModule(fsys fs.FS, cm config.Module) (*Module, error) {
+// A loader that can scope itself to the tree is scoped once per load and
+// kept in loaders.
+func loadModule(fsys fs.FS, cm config.Module, loaders map[string]language.Loader) (*Module, error) {
 	lang := languageOf(cm)
-	l, ok := language.LoaderFor(lang)
+	l, ok := loaders[lang]
 	if !ok {
-		return nil, fmt.Errorf("module %s: no loader for language %q", cm.Path, lang)
+		if l, ok = language.LoaderFor(lang); !ok {
+			return nil, fmt.Errorf("module %s: no loader for language %q", cm.Path, lang)
+		}
+		if sc, ok := l.(language.Scoper); ok {
+			l = sc.Scope(fsys)
+		}
+		loaders[lang] = l
 	}
 	loaded, err := l.Load(fsys, cm)
 	if err != nil {

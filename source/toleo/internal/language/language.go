@@ -27,6 +27,14 @@ type Loader interface {
 	Load(fsys fs.FS, m config.Module) (Loaded, error)
 }
 
+// Scoper is implemented by a loader that can share what it reads across the
+// modules of one load of one tree, such as the members of a workspace.
+type Scoper interface {
+	// Scope returns a loader that reads fsys and is dropped once every
+	// module of that tree is loaded.
+	Scope(fsys fs.FS) Loader
+}
+
 // Loaded is what a [Loader] learned about one module.
 type Loaded struct {
 	// Name identifies the module among its siblings. For Go it is the module

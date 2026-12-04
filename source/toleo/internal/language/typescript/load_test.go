@@ -188,3 +188,42 @@ func TestLoadFindsTheRootThroughAPnpmWorkspaceFileAndSkipsSiblingsWithoutAName(t
 		t.Errorf("Requires = %+v, want %+v", got.Requires, want)
 	}
 }
+
+func TestScopedLoaderReadsTheWorkspaceMembersOnce(t *testing.T) {
+	fsys := fstest.MapFS{
+		"package.json":      {Data: []byte(`{"workspaces":["p/*"]}`)},
+		"package-lock.json": {Data: []byte(`{}`)},
+		"p/x/package.json":  {Data: []byte(`{"name":"x","dependencies":{"y":"1.0.0"}}`)},
+		"p/y/package.json":  {Data: []byte(`{"name":"y","dependencies":{"x":"1.0.0"}}`)},
+	}
+	l := Loader{}.Scope(fsys)
+	x, err := l.Load(fsys, config.Module{Path: "p/x", Language: config.LanguageTypeScript})
+	if err != nil || len(x.Requires) != 1 {
+		t.Fatalf("Load x = %+v, %v", x, err)
+	}
+	// The members were read for x; a tree that no longer lists them still
+	// serves y from what was read.
+	delete(fsys, "p/x/package.json")
+	y, err := l.Load(fsys, config.Module{Path: "p/y", Language: config.LanguageTypeScript})
+	if err != nil || len(y.Requires) != 1 || y.Requires[0].Name != "x" {
+		t.Errorf("Load y = %+v, %v, want its requirement on x", y, err)
+	}
+}
+
+func TestScopedLoaderDoesNotRememberAFailure(t *testing.T) {
+	fsys := fstest.MapFS{
+		"package.json":      {Data: []byte(`{"workspaces":["p/*"]}`)},
+		"package-lock.json": {Data: []byte(`{}`)},
+		"p/x/package.json":  {Data: []byte(`{"name":"x","dependencies":{"y":"1.0.0"}}`)},
+		"p/y/package.json":  {Data: []byte(`{`)},
+	}
+	l := Loader{}.Scope(fsys)
+	m := config.Module{Path: "p/x", Language: config.LanguageTypeScript}
+	if _, err := l.Load(fsys, m); err == nil {
+		t.Fatal("Load read a malformed sibling")
+	}
+	fsys["p/y/package.json"] = &fstest.MapFile{Data: []byte(`{"name":"y"}`)}
+	if got, err := l.Load(fsys, m); err != nil || len(got.Requires) != 1 {
+		t.Errorf("Load after the repair = %+v, %v", got, err)
+	}
+}

@@ -112,6 +112,41 @@ func readManifest(fsys fs.FS, dir string) (manifest, error) {
 // package.json, a missing name, a workspace without one lockfile of a manager
 // toleo edits, and the registry distribution of a private package are errors.
 func (l Loader) Load(fsys fs.FS, m config.Module) (language.Loaded, error) {
+	return load(fsys, m, packageNames)
+}
+
+// Scope returns a loader for the one tree fsys that finds the sibling names
+// of each workspace root once, however many of its packages are loaded. It
+// must not outlive the tree's contents.
+func (l Loader) Scope(fsys fs.FS) language.Loader {
+	return &scoped{Loader: l, names: map[string][]string{}}
+}
+
+// scoped is a [Loader] that remembers the package names of each workspace
+// root it has read.
+type scoped struct {
+	Loader
+	names map[string][]string
+}
+
+// Load reads the package like [Loader.Load], reading its workspace's package
+// names the first time a package of that workspace needs them.
+func (s *scoped) Load(fsys fs.FS, m config.Module) (language.Loaded, error) {
+	return load(fsys, m, func(fsys fs.FS, root string) ([]string, error) {
+		if names, ok := s.names[root]; ok {
+			return names, nil
+		}
+		names, err := packageNames(fsys, root)
+		if err == nil {
+			s.names[root] = names
+		}
+		return names, err
+	})
+}
+
+// load is [Loader.Load] with the way the names of a workspace's packages are
+// found given.
+func load(fsys fs.FS, m config.Module, packageNames func(fs.FS, string) ([]string, error)) (language.Loaded, error) {
 	pkg, err := readManifest(fsys, m.Path)
 	if err != nil {
 		return language.Loaded{}, fmt.Errorf("module %s: %w", m.Path, err)
