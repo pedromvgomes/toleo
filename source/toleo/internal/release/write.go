@@ -8,15 +8,12 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
-	"golang.org/x/mod/module"
-
-	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/gosum"
-	"github.com/pedromvgomes/toleo/internal/guard"
-	"github.com/pedromvgomes/toleo/internal/modrewrite"
+	"github.com/pedromvgomes/toleo/internal/language"
 	"github.com/pedromvgomes/toleo/internal/notes"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/planfile"
@@ -44,10 +41,10 @@ type Change struct {
 	Before, After []byte
 }
 
-// GuardError reports that a go.mod of a releasing module, with its requires pinned to the
+// GuardError reports that a manifest of a releasing module, with its requires pinned to the
 // planned versions, is not fit to be tagged. Nothing is written when it is returned.
 type GuardError struct {
-	Violations []guard.Violation
+	Violations []language.Violation
 }
 
 // Error lists every violation, one per line.
@@ -132,16 +129,17 @@ func (w *Writer) Write(p Prepared) error {
 	return w.apply(changes)
 }
 
-// compute returns every change p makes, in the order: changelogs, migrated files, go.mod
-// files, go.sum files, the plan file. A go.mod both migrated and pinned is one change.
+// compute returns every change p makes, in the order: changelogs, migrated files, the
+// manifests the languages pin, the files they seal, the plan file. A manifest both migrated
+// and pinned is one change.
+//
+// Each language that releases prepares its modules through the stages registered for it:
+// it pins the requires of its releasing modules in the migrated tree, which is then
+// reloaded as a workspace and judged by every language's guardrails, and it seals each
+// release level with the integrity data of the level's modules, computed from a commit of
+// a scratch repository that holds the lower levels' data.
 func (w *Writer) compute(p Prepared) (_ []Change, err error) {
 	s := &staging{base: w.fsys, at: map[string]int{}}
-	planned := map[string]string{}
-	releasing := map[string]string{}
-	for _, rel := range p.Result.Releases {
-		planned[rel.Module] = rel.Version
-		releasing[rel.Dir] = rel.Version
-	}
 	for _, rel := range p.Result.Releases {
 		name := path.Join(rel.Dir, changelogName)
 		before, err := s.before(name)
@@ -153,17 +151,21 @@ func (w *Writer) compute(p Prepared) (_ []Change, err error) {
 	for _, c := range p.Migrations {
 		s.add(Change(c))
 	}
-	// The requires are pinned in the migrated go.mod files, against the migrated workspace,
-	// so a migrated module and the requires of its new path are found.
-	// A module the go command cannot fetch has no go.sum lines, so a require of it stays at
-	// its version to keep go.mod and go.sum agreeing.
-	unpinned := guard.Unpinned(*p.Workspace)
-	rewrites, err := modrewrite.Rewrite(s, p.Workspace, planned, unpinned)
+
+	// The requires are pinned in the migrated manifests, against the migrated tree, so a
+	// migrated module and the requires of its new path are found.
+	langs, err := w.prepare(s, p)
 	if err != nil {
 		return nil, err
 	}
-	for _, c := range rewrites {
-		s.add(Change(c))
+	for _, l := range langs {
+		changes, err := l.session.Pin(s)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range changes {
+			s.add(Change(c))
+		}
 	}
 
 	ws, err := workspace.Load(s, p.Config)
@@ -174,8 +176,12 @@ func (w *Writer) compute(p Prepared) (_ []Change, err error) {
 	if err != nil {
 		return nil, err
 	}
-	if v := guard.CheckUnpinned(*ws, releasing, tags, unpinned); len(v) > 0 {
-		return nil, &GuardError{Violations: v}
+	var violations []language.Violation
+	for _, l := range langs {
+		violations = append(violations, l.stages.Check(language.CheckRequest{FS: s, Config: p.Config, Units: l.units, Tags: tags})...)
+	}
+	if len(violations) > 0 {
+		return nil, &GuardError{Violations: violations}
 	}
 
 	sc, err := w.openScratch(p.Result.Head)
@@ -188,49 +194,39 @@ func (w *Writer) compute(p Prepared) (_ []Change, err error) {
 	if err != nil {
 		return nil, err
 	}
-	required := requiredVersions(ws)
-	entries := map[string]gosum.Entry{}
-	commit := p.Result.Head
+	tree := &releaseTree{w: w, s: s, sc: sc, licence: licence}
 	releases := p.Result.Releases
 	for len(releases) > 0 {
 		n := 1
 		for n < len(releases) && releases[n].Level == releases[0].Level {
 			n++
 		}
-		level := releases[:n]
+		level := releases[0].Level
 		releases = releases[n:]
-		for _, rel := range level {
-			if err := updateSums(s, ws, rel, entries, required); err != nil {
-				return nil, err
+		for _, l := range langs {
+			var units []language.Unit
+			for _, u := range l.units {
+				if u.Level == level {
+					units = append(units, u)
+				}
 			}
-		}
-		if commit, err = sc.commit(s.changes); err != nil {
-			return nil, err
-		}
-		// A module zip holds only files under the module's directory and the root LICENSE,
-		// so the archive is limited to those.
-		var paths []string
-		for _, rel := range level {
-			paths = append(paths, rel.Dir)
-		}
-		if licence {
-			paths = append(paths, rootLicense)
-		}
-		tree, err := gosum.ArchiveWithRunner(w.run, sc.dir, commit, paths...)
-		if err != nil {
-			return nil, err
-		}
-		for _, rel := range level {
-			// A module distributed as assets has no go.sum lines to compute.
-			if ws.Module(rel.Dir).Config.Distribution == config.DistributionAssets {
+			if len(units) == 0 {
 				continue
 			}
-			if entries[rel.Dir], err = sc.entry(tree, commit, rel); err != nil {
+			changes, err := l.session.Seal(units, tree)
+			if err != nil {
 				return nil, err
+			}
+			for _, c := range changes {
+				s.add(Change(c))
 			}
 		}
 	}
 
+	commit, err := sc.commit(s.changes)
+	if err != nil {
+		return nil, err
+	}
 	f := p.Result.File()
 	for i := range f.Releases {
 		if f.Releases[i].Tree, err = sc.repo.TreeHash(commit, f.Releases[i].Path); err != nil {
@@ -247,6 +243,91 @@ func (w *Writer) compute(p Prepared) (_ []Change, err error) {
 	}
 	s.add(Change{File: planfile.FileName, Before: before, After: plan.Bytes()})
 	return s.changes, nil
+}
+
+// preparation is the release of the modules of one language.
+type preparation struct {
+	stages  language.Stages
+	session language.Session
+	// units are the language's modules that release, in release order.
+	units []language.Unit
+}
+
+// prepare starts the preparation of every language that releases a module of p, ordered by
+// language.
+func (w *Writer) prepare(s *staging, p Prepared) ([]preparation, error) {
+	var units []language.Unit
+	for _, rel := range p.Result.Releases {
+		m := p.Workspace.Module(rel.Dir)
+		if m == nil {
+			return nil, fmt.Errorf("release %s: not a workspace module", rel.Dir)
+		}
+		u := m.Unit(rel.Version)
+		u.Name, u.Level = rel.Module, rel.Level
+		units = append(units, u)
+	}
+	var out []preparation
+	for _, g := range language.GroupBy(units, func(u language.Unit) string { return u.Language }) {
+		stages, err := language.RequireStages(g.Language)
+		if err != nil {
+			return nil, err
+		}
+		session, err := stages.Prepare(language.PrepareRequest{FS: s, Config: p.Config, Units: g.Items})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, preparation{stages: stages, session: session, units: g.Items})
+	}
+	return out, nil
+}
+
+// releaseTree is the [language.Tree] of a release: the scratch repository with the staged
+// changes.
+type releaseTree struct {
+	w       *Writer
+	s       *staging
+	sc      *scratch
+	licence bool
+}
+
+// Snapshot stages changes, commits everything staged and archives the commit. A module zip
+// holds only files under the module's directory and the root LICENSE, so the archive is
+// limited to paths and the LICENSE.
+func (t *releaseTree) Snapshot(changes []language.Change, paths []string) (language.Snapshot, error) {
+	for _, c := range changes {
+		t.s.add(Change(c))
+	}
+	commit, err := t.sc.commit(t.s.changes)
+	if err != nil {
+		return nil, err
+	}
+	paths = slices.Clone(paths)
+	if t.licence {
+		paths = append(paths, rootLicense)
+	}
+	archive, err := gosum.ArchiveWithRunner(t.w.run, t.sc.dir, commit, paths...)
+	if err != nil {
+		return nil, err
+	}
+	return &snapshot{sc: t.sc, commit: commit, archive: archive}, nil
+}
+
+// snapshot is a commit of the scratch repository.
+type snapshot struct {
+	sc      *scratch
+	commit  string
+	archive fs.FS
+}
+
+func (s *snapshot) Archive() fs.FS { return s.archive }
+
+func (s *snapshot) ReadFile(name string) ([]byte, error) {
+	return s.sc.repo.ShowFile(s.commit, name)
+}
+
+func (s *snapshot) WriteScratch(name string, data []byte) (string, error) {
+	file := filepath.Join(s.sc.dir, name)
+	return file, s.sc.w.files.WriteFile(file, data, filePerm)
 }
 
 // prependNotes returns changelog with rel's notes as the section of rel's version.
@@ -274,59 +355,6 @@ func (w *Writer) tags(ws *workspace.Workspace) (map[string][]string, error) {
 		}
 	}
 	return out, nil
-}
-
-// requiredVersions returns every version of a module that a go.mod of ws requires. A go.sum
-// line of a workspace module at any of them is kept, since the module graph of a release
-// can reach it through another workspace module.
-func requiredVersions(ws *workspace.Workspace) []module.Version {
-	var out []module.Version
-	for _, m := range ws.Modules {
-		for _, r := range m.Requires {
-			out = append(out, module.Version{Path: r.Path, Version: r.Version})
-		}
-	}
-	return out
-}
-
-// updateSums stages the go.sum of rel with the lines of every planned version rel reaches
-// through releasing modules, whose entries are already computed because they sit at lower
-// levels. A releasing module's requires of releasing modules are pinned to their planned
-// versions, so each of those versions is in its module graph. Lines of the replaced versions
-// of those modules are dropped unless a go.mod of ws still requires them.
-func updateSums(s *staging, ws *workspace.Workspace, rel Release, entries map[string]gosum.Entry, required []module.Version) error {
-	m := ws.Module(rel.Dir)
-	if m == nil {
-		return fmt.Errorf("release %s: not a workspace module", rel.Dir)
-	}
-	var reached []gosum.Entry
-	var paths []string
-	seen := map[string]bool{}
-	var walk func(*workspace.Module)
-	walk = func(m *workspace.Module) {
-		for _, dep := range ws.Dependencies(m) {
-			e, ok := entries[dep.Dir]
-			if !ok || seen[dep.Dir] {
-				continue
-			}
-			seen[dep.Dir] = true
-			reached = append(reached, e)
-			paths = append(paths, e.Module)
-			walk(dep)
-		}
-	}
-	walk(m)
-	if len(reached) == 0 {
-		return nil
-	}
-	name := path.Join(rel.Dir, "go.sum")
-	before, err := s.before(name)
-	if err != nil {
-		return err
-	}
-	after := gosum.PruneSums(gosum.UpdateSums(before, reached), paths, required)
-	s.add(Change{File: name, Before: before, After: after})
-	return nil
 }
 
 // staging is the working tree with the changes computed so far applied. Each file has one
@@ -471,28 +499,6 @@ func (sc *scratch) hasRootLicense(rev string) (bool, error) {
 		return false, err
 	}
 	return strings.TrimSpace(string(out)) == rootLicense, nil
-}
-
-// entry returns the go.sum hashes of rel's planned version as the go command computes them
-// from commit, whose archived tree is tree.
-func (sc *scratch) entry(tree fs.FS, commit string, rel Release) (gosum.Entry, error) {
-	var zip bytes.Buffer
-	if err := gosum.ModuleZip(tree, rel.Dir, rel.Module, rel.Version, &zip); err != nil {
-		return gosum.Entry{}, err
-	}
-	zipPath := filepath.Join(sc.dir, "module.zip")
-	if err := sc.w.files.WriteFile(zipPath, zip.Bytes(), filePerm); err != nil {
-		return gosum.Entry{}, err
-	}
-	goMod, err := sc.repo.ShowFile(commit, path.Join(rel.Dir, "go.mod"))
-	if err != nil {
-		return gosum.Entry{}, err
-	}
-	zipHash, modHash, err := gosum.Hashes(zipPath, goMod)
-	if err != nil {
-		return gosum.Entry{}, err
-	}
-	return gosum.Entry{Module: rel.Module, Version: rel.Version, ZipHash: zipHash, ModHash: modHash}, nil
 }
 
 // gitIn runs one git command in dir and names its arguments in any failure.

@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/mod/modfile"
 
+	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/workspace"
 )
@@ -34,7 +35,7 @@ type WritableFS interface {
 	WriteFile(name string, data []byte) error
 }
 
-// Rewrite returns one [Change] per workspace module that is in the plan and
+// Rewrite returns one [Change] per Go workspace module that is in the plan and
 // has a require of a planned module at a version other than the planned one.
 // planned maps a module path to its release version. A module outside the
 // plan keeps its requires, and a require is set to the planned version
@@ -45,6 +46,9 @@ type WritableFS interface {
 func Rewrite(fsys fs.FS, ws *workspace.Workspace, planned map[string]string, unpinned map[string]bool) ([]Change, error) {
 	var changes []Change
 	for _, m := range ws.Modules {
+		if m.Language() != config.LanguageGo {
+			continue
+		}
 		if _, ok := planned[m.Name]; !ok {
 			continue
 		}

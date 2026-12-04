@@ -10,6 +10,7 @@ import (
 	"testing/fstest"
 
 	"github.com/pedromvgomes/toleo/internal/config"
+	"github.com/pedromvgomes/toleo/internal/language/languagetest"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/workspace"
 )
@@ -224,5 +225,23 @@ func TestRewriteLeavesARequireOfAnUnpinnedModule(t *testing.T) {
 	}
 	if len(got) != 0 {
 		t.Errorf("Rewrite = %v, want no change", got)
+	}
+}
+
+func TestRewriteLeavesModulesOfOtherLanguagesAlone(t *testing.T) {
+	languagetest.Use(t, languagetest.Stub{Requires: []string{"example.com/a"}})
+	fsys := files(map[string]string{"libs/a/go.mod": modA})
+	cfg := config.Config{Modules: []config.Module{
+		{Path: "libs/a", Language: config.LanguageGo},
+		{Path: "libs/s", Language: languagetest.StubName},
+	}}
+	ws, err := workspace.Load(fsys, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// libs/s has no go.mod, so reading one would fail.
+	changes, err := Rewrite(fsys, ws, map[string]string{"example.com/a": "v0.2.0", "libs/s": "v1.0.0"}, nil)
+	if err != nil || len(changes) != 0 {
+		t.Errorf("changes = %+v, %v; want none", changes, err)
 	}
 }
