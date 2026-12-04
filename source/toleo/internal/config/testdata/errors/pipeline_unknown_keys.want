@@ -1,0 +1,3 @@
+.toleo.yaml:3: pipeline.runner: unknown key
+.toleo.yaml:5: pipeline.stages.deploy: unknown key
+.toleo.yaml:8: pipeline.stages.build.env: unknown key

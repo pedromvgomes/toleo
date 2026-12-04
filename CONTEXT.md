@@ -1,4 +1,4 @@
-# Toleomoja
+# Toleo
 A release pipeline for repositories of one or many modules, in any language, on any forge and CI platform.
 
 ## Language
@@ -31,7 +31,7 @@ Where pull requests, Releases and their assets live.
 What runs the generated pipeline, and its permission and token model.
 
 **Actions repository**:
-`toleomoja/actions`, the home of the composite actions and reusable workflows that callers pin by floating major.
+`toleo/actions`, the home of the composite actions and reusable workflows that callers pin by floating major.
 
 ## Flagged ambiguities
 **"Module"** — also Go's unit, a Go module being one kind of **Module** here.

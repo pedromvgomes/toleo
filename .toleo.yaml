@@ -1,0 +1,20 @@
+# toleo releases itself: .github/workflows/toleo.yml, rendered from the pipeline key below by
+# `toleo repo sync`, runs toleo's own reusable workflows, building toleo from source at the
+# merge commit. toleo-build.yml builds the release binaries and toleo-ship.yml signs them.
+version: 1
+pipeline:
+  source: local            # this repository's own reusable workflows, toleo built from source at the merge commit
+  stages:
+    ship:
+      permissions:
+        contents: write    # ship signs checksums.txt and uploads the signature to the draft Release
+exclude:
+  - docs/spikes
+modules:
+  # The module path is the repository, not this directory, so its tags are bare vX.Y.Z and the
+  # floating v1 follows the latest v1.x.y. The go command cannot fetch a module whose path is not
+  # the directory that holds it, so publish does not try.
+  - path: source/toleo
+    tag_prefix: ""
+    float_major: true
+    fetchable: false

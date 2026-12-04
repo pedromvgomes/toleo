@@ -6,17 +6,17 @@ Date: 2026-12-01
 
 ## Context
 
-toleomoja has to know which Go modules in the repository it releases. Modules can be found by
+toleo has to know which Go modules in the repository it releases. Modules can be found by
 scanning for `go.mod` files, by matching globs, or by reading a list. A common criticism of
 multi-module tooling (raised against gover and in the multimod RFC) is that YAML configuration
 ends up duplicating what `go.mod` already says.
 
 ## Decision
 
-`.toleomoja.yaml` lists the modules explicitly.
+`.toleo.yaml` lists the modules explicitly.
 
-- `toleomoja init` fills the list by scanning the repository for `go.mod` files.
-- `toleomoja check` fails when it finds a `go.mod` that is neither listed under `modules` nor under a
+- `toleo init` fills the list by scanning the repository for `go.mod` files.
+- `toleo check` fails when it finds a `go.mod` that is neither listed under `modules` nor under a
   path in `exclude`.
 - Nothing is discovered by glob at runtime.
 
@@ -35,6 +35,6 @@ configuration does not restate anything `go.mod` already records.
 
 ## Consequences
 
-- Adding a module is a deliberate edit to `.toleomoja.yaml`, and `check` reports one that was missed.
+- Adding a module is a deliberate edit to `.toleo.yaml`, and `check` reports one that was missed.
 - Fixture and example modules go under `exclude`.
-- `init` does the initial scan, so adopting toleomoja does not mean writing the list by hand.
+- `init` does the initial scan, so adopting toleo does not mean writing the list by hand.

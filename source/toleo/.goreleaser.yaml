@@ -1,0 +1,39 @@
+# GoReleaser v2.6 or later: toleo's release binaries, built in this directory by
+# .github/workflows/toleo-build.yml with
+# `goreleaser release --clean --skip=publish --config .goreleaser.yaml`, at the release commit and
+# before its tag is pushed.
+#
+# version, project_name, builds, archives and checksum hold what go.vipengele.org/update/goreleaser
+# renders from toleo's update.Config: the archive, checksum and binary names are the ones
+# `toleo update` and the action at the repository root select, verify and extract. The build
+# also sets -trimpath, as the action's source build does.
+#
+# goreleaser signs nothing and uploads nothing. toleo-build.yml hands the archives and
+# checksums.txt to the tag stage, which attaches them to the release's draft GitHub Release;
+# .github/workflows/toleo-ship.yml then signs checksums.txt with minisign and uploads
+# checksums.txt.minisig to that draft, and the Release is made public only after it succeeds, so a
+# public release never holds a checksums file without its signature.
+# The changelog and release blocks keep any run that does publish from rewriting that release:
+# it appends to the release's assets and leaves its notes alone.
+version: 2
+project_name: "toleo"
+builds:
+  - binary: "toleo"
+    main: "./cmd/toleo"
+    env: ["CGO_ENABLED=0"]
+    flags: ["-trimpath"]
+    ldflags: ["-s -w", "-X go.vipengele.org/cli/core/buildinfo.version={{ .Tag }}", "-X go.vipengele.org/cli/core/buildinfo.commit={{ .FullCommit }}", "-X go.vipengele.org/cli/core/buildinfo.date={{ .Date }}"]
+    goos: ["linux", "darwin"]
+    goarch: ["amd64", "arm64"]
+    ignore: []
+archives:
+  - name_template: "toleo_{{ .Os }}_{{ .Arch }}"
+    formats: ["tar.gz"]
+checksum:
+  name_template: "checksums.txt"
+  algorithm: sha256
+changelog:
+  disable: true
+release:
+  mode: append
+  replace_existing_artifacts: true

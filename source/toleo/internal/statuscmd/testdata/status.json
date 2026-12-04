@@ -1,0 +1,68 @@
+{
+  "schema": 6,
+  "command": "status",
+  "data": {
+    "head": "24e981bd4a4fb73f55a21954fea23757fc489fda",
+    "modules": [
+      {
+        "path": "libs/a",
+        "module": "example.com/a",
+        "tag_prefix": "libs/a/",
+        "current": "v0.1.0",
+        "next": "v0.2.0",
+        "bump": "major",
+        "major_migration": null,
+        "level": 0,
+        "changed": true,
+        "cascade": false,
+        "affected_by": [],
+        "commits": [
+          {
+            "sha": "24e981bd4a4fb73f55a21954fea23757fc489fda",
+            "subject": "fix(a)!: repair b",
+            "type": "fix",
+            "breaking": true
+          },
+          {
+            "sha": "233f99613ab3d63a47886fd3908202116e204b53",
+            "subject": "feat: add a",
+            "type": "feat",
+            "breaking": false
+          }
+        ]
+      },
+      {
+        "path": "libs/b",
+        "module": "example.com/b",
+        "tag_prefix": "libs/b/",
+        "current": "v0.1.0",
+        "next": "v0.1.1",
+        "bump": "patch",
+        "major_migration": null,
+        "level": 1,
+        "changed": false,
+        "cascade": true,
+        "affected_by": [
+          "libs/a"
+        ],
+        "commits": []
+      },
+      {
+        "path": "libs/c",
+        "module": "example.com/c",
+        "tag_prefix": "libs/c/",
+        "current": "v0.1.0",
+        "next": "",
+        "bump": "none",
+        "major_migration": null,
+        "level": 1,
+        "changed": false,
+        "cascade": false,
+        "affected_by": [
+          "libs/a"
+        ],
+        "commits": []
+      }
+    ]
+  }
+}

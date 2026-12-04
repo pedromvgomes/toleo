@@ -1,12 +1,12 @@
 # Commands
 
 ```text
-toleomoja <command> [flags]
+toleo <command> [flags]
 ```
 
-toleomoja has eleven commands: `init`, `graph`, `status`, `check`, `verify`, `release`, `exec`,
+toleo has eleven commands: `init`, `graph`, `status`, `check`, `verify`, `release`, `exec`,
 `publish`, `repo` (with `repo sync` and `repo check`), `version` and `update`. Run
-`toleomoja <command> --help` for the same text in the terminal.
+`toleo <command> --help` for the same text in the terminal.
 
 ## Global flags
 
@@ -19,23 +19,23 @@ Two flags recur across commands and mean the same everywhere:
 - `--dry-run` reports what a command would change without changing it. When `--json` is also set,
   the report goes to standard error so the envelope stays the only thing on standard output.
 
-Commands that talk to GitHub authenticate as the user `GH_TOKEN` names (`toleomoja publish` also
+Commands that talk to GitHub authenticate as the user `GH_TOKEN` names (`toleo publish` also
 reads `GITHUB_TOKEN`), else as `gh auth token` reports. The repository is `GITHUB_REPOSITORY`, else
-the `origin` remote. Environment variables of toleomoja itself carry the prefix `TOLEOMOJA_`.
+the `origin` remote. Environment variables of toleo itself carry the prefix `TOLEO_`.
 
 A failed command with `--json` prints an error envelope with a stable `code` and exits non-zero.
 
-## toleomoja init
+## toleo init
 
-Writes a `.toleomoja.yaml` listing every Go module of the repository when it has none, a `go.work`
+Writes a `.toleo.yaml` listing every Go module of the repository when it has none, a `go.work`
 using every configured module at the highest `go` version among them, and the `/go.work` and
-`/go.work.sum` lines of `.gitignore`. An existing `.toleomoja.yaml` is never changed, and a file that
+`/go.work.sum` lines of `.gitignore`. An existing `.toleo.yaml` is never changed, and a file that
 is already up to date is not rewritten.
 
 ```sh
-toleomoja init
-toleomoja init --check            # CI: fail when a file is out of date
-toleomoja init --dry-run --json
+toleo init
+toleo init --check            # CI: fail when a file is out of date
+toleo init --dry-run --json
 ```
 
 | Flag | Meaning |
@@ -44,47 +44,47 @@ toleomoja init --dry-run --json
 | `--dry-run` | Report what would change without changing it. |
 | `--json` | Print the result as a JSON document. |
 
-`toleomoja init --release` sets up the environment in which a release builds its modules as
+`toleo init --release` sets up the environment in which a release builds its modules as
 consumers will, and writes none of the workspace files. It sets `GOWORK=off` and serves the
-planned versions of `.toleomoja/release.yaml` from a local module proxy, exporting `GOFLAGS`,
+planned versions of `.toleo/release.yaml` from a local module proxy, exporting `GOFLAGS`,
 `GOPROXY` and `GONOSUMDB`. The environment is appended to the file `GITHUB_ENV` names, or printed as
 `export` lines when it is unset.
 
 ```sh
-toleomoja init --release --proxy-dir "$RUNNER_TEMP/toleomoja-proxy"
+toleo init --release --proxy-dir "$RUNNER_TEMP/toleo-proxy"
 ```
 
 | Flag | Meaning |
 |---|---|
 | `--release` | Set up the environment that builds modules as consumers will: no workspace, planned versions served by a local module proxy. |
-| `--proxy-dir` | The module proxy directory `--release` seeds. `$RUNNER_TEMP/toleomoja-proxy` when `RUNNER_TEMP` is set, a new temporary directory otherwise. |
+| `--proxy-dir` | The module proxy directory `--release` seeds. `$RUNNER_TEMP/toleo-proxy` when `RUNNER_TEMP` is set, a new temporary directory otherwise. |
 
-## toleomoja graph
+## toleo graph
 
-A read-only view of the workspace: every module of `.toleomoja.yaml` with its module path, `go`
+A read-only view of the workspace: every module of `.toleo.yaml` with its module path, `go`
 version, tag prefix, dependency level and the workspace modules it requires, a dependency marked
 `bump_on` showing that a release of it forces a patch release of the module. Level 0 depends on no
 other workspace module.
 
 ```sh
-toleomoja graph
-toleomoja graph --json
+toleo graph
+toleo graph --json
 ```
 
 | Flag | Meaning |
 |---|---|
 | `--json` | Print the result as a JSON document. |
 
-## toleomoja status
+## toleo status
 
 A read-only view of what every module would release at HEAD: its latest version, the version it
 would release as and why. A module is `changed` (commits of its own), `cascade` (a `bump_on`
 dependency releases), `affected` (a dependency changed but the module does not release) or clean.
 
 ```sh
-toleomoja status
-toleomoja status -v
-toleomoja status --since v1.4.0 --json
+toleo status
+toleo status -v
+toleo status --since v1.4.0 --json
 ```
 
 | Flag | Meaning |
@@ -93,7 +93,7 @@ toleomoja status --since v1.4.0 --json
 | `-v`, `--verbose` | List the commits of every changed module. |
 | `--json` | Print the result as a JSON document. |
 
-## toleomoja check
+## toleo check
 
 The CI gate. It runs every check of the workspace (`unlisted-module`, `bump-on-edge`,
 `go-directive-lower`, `go-directive-divergent` and `release-guardrails`), and on the release branch
@@ -101,9 +101,9 @@ The CI gate. It runs every check of the workspace (`unlisted-module`, `bump-on-e
 `changed-not-planned`, `tree-drift`). It exits non-zero when a check reports an error.
 
 ```sh
-toleomoja check
-toleomoja check --strict
-toleomoja check --release --json
+toleo check
+toleo check --strict
+toleo check --release --json
 ```
 
 | Flag | Meaning |
@@ -112,7 +112,7 @@ toleomoja check --release --json
 | `--release` | Also run the checks of a release branch, whatever branch is checked out. |
 | `--json` | Print the result as a JSON document. |
 
-## toleomoja verify
+## toleo verify
 
 A read-only, network-free check that HEAD is consistent with the existing tags. It checks every
 module's `go.mod` against the release guardrails (replace directives, local paths,
@@ -122,18 +122,18 @@ against the tags that exist, reports the modules changed since their latest tag,
 order a release would tag them in. It exits non-zero on a violation or a require that names no tag.
 
 ```sh
-toleomoja verify
-toleomoja verify --json
+toleo verify
+toleo verify --json
 ```
 
 | Flag | Meaning |
 |---|---|
 | `--json` | Print the result as a JSON document. |
 
-## toleomoja release
+## toleo release
 
 Selects the modules to release, confirms their versions and notes, and writes the changelogs, the
-`go.mod` and `go.sum` updates and the release plan `.toleomoja/release.yaml`. By default it works on
+`go.mod` and `go.sum` updates and the release plan `.toleo/release.yaml`. By default it works on
 the release branch, reset from the base branch, which must be checked out, clean and up to date
 with `origin`: it commits, force-pushes the branch and opens the release pull request, or updates
 the one already open. With `--no-pr` it writes the release to the working tree instead and leaves
@@ -147,11 +147,11 @@ On a terminal it asks each question; with `--yes`, or when standard input is not
 answers from the flags and fails naming the flag that would have answered a question it cannot.
 
 ```sh
-toleomoja release
-toleomoja release --dry-run
-toleomoja release --yes --bump libs/foo=minor,libs/bar=v1.0.0 --skip libs/baz
-toleomoja release --yes --migrate libs/foo --bump libs/foo=major
-toleomoja release --no-pr --yes
+toleo release
+toleo release --dry-run
+toleo release --yes --bump libs/foo=minor,libs/bar=v1.0.0 --skip libs/baz
+toleo release --yes --migrate libs/foo --bump libs/foo=major
+toleo release --no-pr --yes
 ```
 
 | Flag | Meaning |
@@ -168,7 +168,7 @@ toleomoja release --no-pr --yes
 
 A release whose `go.mod` files the guardrails reject fails with the code `guard`.
 
-## toleomoja exec
+## toleo exec
 
 Runs the command after `--` in each selected module's directory, every module by default or those
 `--planned`, `--changed` or `--module` select. Modules run level by level in dependency order, and
@@ -179,15 +179,15 @@ after the other modules of its level under `--parallel`, and `exec` exits non-ze
 `--planned`, `--changed` and `--module` are mutually exclusive.
 
 ```sh
-toleomoja exec -- go test ./...
-toleomoja exec --changed --parallel --jobs 4 -- go vet ./...
-toleomoja exec --module libs/foo,libs/bar -- go build ./...
-toleomoja exec --planned --dry-run -- go mod tidy
+toleo exec -- go test ./...
+toleo exec --changed --parallel --jobs 4 -- go vet ./...
+toleo exec --module libs/foo,libs/bar -- go build ./...
+toleo exec --planned --dry-run -- go mod tidy
 ```
 
 | Flag | Meaning |
 |---|---|
-| `--planned` | Run only in the modules `.toleomoja/release.yaml` releases. |
+| `--planned` | Run only in the modules `.toleo/release.yaml` releases. |
 | `--changed` | Run only in the modules that changed or cascade since their latest release. |
 | `--module` | Run only in these modules: directories, separated by commas. |
 | `--parallel` | Run the modules of one level concurrently. |
@@ -195,7 +195,7 @@ toleomoja exec --planned --dry-run -- go mod tidy
 | `--dry-run` | Report what would run without running it. |
 | `--json` | Print the result as a JSON document. |
 
-## toleomoja publish
+## toleo publish
 
 The step after a release pull request merges. It tags every version the release plan at HEAD calls
 for on the commit that merged the plan, which `--branch` must reach, in dependency order, and pushes
@@ -256,13 +256,13 @@ that is published already is never changed. `--plan`, `--assets`, `--finalize` a
 exclude each other, and `--verify` goes with a bare run or `--finalize`.
 
 ```sh
-toleomoja publish
-toleomoja publish --dry-run --json
-toleomoja publish --verify --build --timeout 10m
-toleomoja publish --verify-only --tags libs/foo/v1.2.3,libs/bar/v0.4.0
-toleomoja publish --plan --json
-toleomoja publish --assets dist
-toleomoja publish --finalize --verify
+toleo publish
+toleo publish --dry-run --json
+toleo publish --verify --build --timeout 10m
+toleo publish --verify-only --tags libs/foo/v1.2.3,libs/bar/v0.4.0
+toleo publish --plan --json
+toleo publish --assets dist
+toleo publish --finalize --verify
 ```
 
 | Flag | Meaning |
@@ -279,86 +279,86 @@ toleomoja publish --finalize --verify
 | `--dry-run` | Report the tags, releases, assets and floating tags that would be created. |
 | `--json` | Print the result as a JSON document. |
 
-## toleomoja repo
+## toleo repo
 
 Generates the workflows of the release pipeline from the [`pipeline`](config.md#pipeline) settings
-of `.toleomoja.yaml`. It renders three files:
+of `.toleo.yaml`. It renders three files:
 
 | File | Kind | Owner |
 |---|---|---|
-| `.github/workflows/toleomoja.yml` | managed | toleomoja. It opens with `# Managed by toleomoja`; any difference from the rendering is drift, and `repo sync` rewrites it. |
-| `.github/workflows/toleomoja-build.yml` | scaffold | The repository. toleomoja creates it once, as a stage that builds nothing, and never compares, rewrites or deletes it. |
-| `.github/workflows/toleomoja-ship.yml` | scaffold | The repository, as `toleomoja-build.yml`. |
+| `.github/workflows/toleo.yml` | managed | toleo. It opens with `# Managed by toleo`; any difference from the rendering is drift, and `repo sync` rewrites it. |
+| `.github/workflows/toleo-build.yml` | scaffold | The repository. toleo creates it once, as a stage that builds nothing, and never compares, rewrites or deletes it. |
+| `.github/workflows/toleo-ship.yml` | scaffold | The repository, as `toleo-build.yml`. |
 
-`toleomoja.yml` runs on a pull request or a push to `pipeline.default_branch` that changes
-`.toleomoja/release.yaml`, and on `workflow_dispatch`. Its `release-pr` job builds, tests and checks
+`toleo.yml` runs on a pull request or a push to `pipeline.default_branch` that changes
+`.toleo/release.yaml`, and on `workflow_dispatch`. Its `release-pr` job builds, tests and checks
 the release pull request; on the default branch `plan`, `build`, `tag`, `ship` and `announce` run in
 that order, each only after the one before succeeds. `build` gets no secret and `ship` gets
 `secrets: inherit`; each holds `contents: read` plus what its `pipeline.stages` entry adds. The
-optional repository secret `TOLEOMOJA_TOKEN` is the token of `plan`, `tag` and `announce`. Never make
+optional repository secret `TOLEO_TOKEN` is the token of `plan`, `tag` and `announce`. Never make
 `release-pr` a required check: the workflow does not start on an ordinary pull request, so a
 required check would stay pending on it. A release a failed run left unfinished is finished by
 running the workflow from the default branch with `workflow_dispatch`.
 
-With `pipeline.source: release`, the default, `toleomoja.yml` calls the reusable workflows of
-`toleomoja/toleomoja` at the ref the running toleomoja pins: its moving major tag (`v1`) from v1.0.0
+With `pipeline.source: release`, the default, `toleo.yml` calls the reusable workflows of
+`pedromvgomes/toleo` at the ref the running toleo pins: its moving major tag (`v1`) from v1.0.0
 on, and its exact tag (`v0.4.2`, `v1.3.0-rc.1`) for a v0 release or a pre-release, which no moving
-major tag points at. A development build of toleomoja has no release to pin, so both commands fail
+major tag points at. A development build of toleo has no release to pin, so both commands fail
 with the code `dev-build`. With `pipeline.source: local` it calls this repository's own
-`./.github/workflows/*.yml` and builds toleomoja from source at the commit that runs.
+`./.github/workflows/*.yml` and builds toleo from source at the commit that runs.
 
-## toleomoja repo sync
+## toleo repo sync
 
-Writes every pipeline workflow that is missing and rewrites a drifted `toleomoja.yml`. A scaffold that
-exists is never touched. Overwriting a drifted `toleomoja.yml` is confirmed on the terminal, or with
+Writes every pipeline workflow that is missing and rewrites a drifted `toleo.yml`. A scaffold that
+exists is never touched. Overwriting a drifted `toleo.yml` is confirmed on the terminal, or with
 `--yes` when standard input is not one; without either it fails with the code `confirm` and writes
 nothing. A declined confirmation writes nothing and exits zero.
 
 ```sh
-toleomoja repo sync
-toleomoja repo sync --dry-run
-toleomoja repo sync --yes --json
+toleo repo sync
+toleo repo sync --dry-run
+toleo repo sync --yes --json
 ```
 
 | Flag | Meaning |
 |---|---|
-| `--yes` | Overwrite a drifted `toleomoja.yml` without asking. |
+| `--yes` | Overwrite a drifted `toleo.yml` without asking. |
 | `--dry-run` | Print each file that would be created or updated, write none, and exit zero. |
 | `--json` | Print the result as a JSON document. |
 
-## toleomoja repo check
+## toleo repo check
 
-Compares the pipeline workflows with what `.toleomoja.yaml` renders and lists each file as `ok`,
+Compares the pipeline workflows with what `.toleo.yaml` renders and lists each file as `ok`,
 `drifted` or `missing`. A scaffold that exists is `ok` whatever it holds. It exits non-zero, with
 the code `drift`, when any file is drifted or missing.
 
 ```sh
-toleomoja repo check
-toleomoja repo check --json
+toleo repo check
+toleo repo check --json
 ```
 
 | Flag | Meaning |
 |---|---|
 | `--json` | Print the result as a JSON document. |
 
-## toleomoja version
+## toleo version
 
 Prints the version and build information.
 
 ```sh
-toleomoja version
-toleomoja version --json
+toleo version
+toleo version --json
 ```
 
 | Flag | Meaning |
 |---|---|
 | `--json` | Print the build information as JSON. |
 
-## toleomoja update
+## toleo update
 
-Updates toleomoja by replacing the running executable with a release. A release is installed only
+Updates toleo by replacing the running executable with a release. A release is installed only
 after its `checksums.txt` verifies against the minisign key the binary embeds. Without flags,
-toleomoja is updated to its latest release after a confirmation. A release below the highest version
+toleo is updated to its latest release after a confirmation. A release below the highest version
 applied or running is refused unless `--allow-downgrade` is given; `--to` alone does not lift that.
 A development build and an install an external manager owns, such as Homebrew or Nix, are not
 updated.
@@ -367,13 +367,13 @@ Releases come in three channels, each receiving everything the ones before it do
 `beta`, then `edge`.
 
 With `--check`, nothing is installed: the result is printed on standard output, and the exit code is
-`10` when a newer release exists and `0` when toleomoja is up to date.
+`10` when a newer release exists and `0` when toleo is up to date.
 
 ```sh
-toleomoja update
-toleomoja update --check
-toleomoja update --to v1.2.3 --yes
-toleomoja update --channel beta
+toleo update
+toleo update --check
+toleo update --to v1.2.3 --yes
+toleo update --channel beta
 ```
 
 | Flag | Meaning |

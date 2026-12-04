@@ -1,4 +1,4 @@
-// A throwaway spike, outside source/toleomoja and outside every CI build. See
+// A throwaway spike, outside source/toleo and outside every CI build. See
 // README.md.
 module example.com/gosumspike
 

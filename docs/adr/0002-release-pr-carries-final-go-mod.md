@@ -20,16 +20,16 @@ The release pull request carries the final `go.mod` and `go.sum` of every module
 - **Verify before merge.** Pull request CI builds the modules level by level in dependency order,
   with `GOWORK=off`, against a `file://` module proxy seeded with the planned versions. A
   release that would not build fails before it is merged.
-- **Publish after merge.** `toleomoja publish` tags the pending versions in level order on the commit
-  that last changed `.toleomoja/release.yaml`, pushes all tags in one atomic push, creates the GitHub
+- **Publish after merge.** `toleo publish` tags the pending versions in level order on the commit
+  that last changed `.toleo/release.yaml`, pushes all tags in one atomic push, creates the GitHub
   Releases, and then verifies each version through `GOPROXY=direct`, polling with backoff until
   the version resolves.
 - **A release is the merge of its plan** (after agentic-toolkit ADR-0030). Merging the plan is the
   release; `publish` only makes the repository agree with it. `publish` is idempotent and sweeps:
   it creates whatever tags and releases the merged plans call for and are still missing, so a run
   that fails part-way is finished by the next one.
-- **Drift is refused.** The plan records each module's tree hash. `toleomoja check` and
-  `toleomoja publish` refuse when a module's tree no longer matches the hash its plan recorded.
+- **Drift is refused.** The plan records each module's tree hash. `toleo check` and
+  `toleo publish` refuse when a module's tree no longer matches the hash its plan recorded.
 
 This rests on `go.sum` being computable before the tags exist. ADR 0019 records the spike that
 tests that assumption; if it does not hold, ADR 0019 supersedes this decision with alternative (B).
@@ -50,7 +50,7 @@ tests that assumption; if it does not hold, ADR 0019 supersedes this decision wi
 - Every tag in a release points at the same merge commit, and `main` never receives an unreviewed
   commit.
 - A release that would not build is caught in pull request CI, before anything is tagged.
-- toleomoja computes module zips and `go.sum` hashes itself, and serves a `file://` proxy in CI.
-- `.toleomoja/release.yaml` is the plan's record in the repository, and its last change marks the
+- toleo computes module zips and `go.sum` hashes itself, and serves a `file://` proxy in CI.
+- `.toleo/release.yaml` is the plan's record in the repository, and its last change marks the
   commit to tag.
 - Recovery from a failed publish is to run `publish` again.

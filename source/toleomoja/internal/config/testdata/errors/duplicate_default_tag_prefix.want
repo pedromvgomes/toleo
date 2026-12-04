@@ -1,2 +1,0 @@
-.toleomoja.yaml:5: modules[1].tag_prefix: duplicates modules[0].tag_prefix "libs/a/"
-.toleomoja.yaml:9: modules[3].tag_prefix: duplicates modules[2].tag_prefix ""

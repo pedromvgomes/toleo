@@ -1,0 +1,132 @@
+# toleo-build — this file is yours.
+# toleo created it once and will never modify or delete it again.
+#
+# The build stage of the toleo pipeline. toleo.yml calls it after plan and before any tag
+# exists, so a build that fails leaves no tag behind. Here it builds toleo's release binaries
+# with goreleaser (source/toleo/.goreleaser.yaml): the archives and checksums.txt that
+# `toleo update` and the action at the repository root download and verify. toleo-ship.yml
+# signs checksums.txt once the tag stage has attached them to the draft Release.
+#
+# The contract with toleo.yml:
+#
+# - It keeps `on: workflow_call` and the inputs `pending` and `unfinished`. toleo.yml calls it
+#   with both, and fails when either is missing.
+# - It runs without credentials: toleo.yml passes it no secret, and its token holds exactly the
+#   permissions pipeline.stages.build in .toleo.yaml grants, `contents: read` and what that adds.
+#   This file declares no `permissions:` of its own, so it never narrows or widens that grant.
+# - `pending` and `unfinished` are JSON arrays of the versions to build, those with no tag yet and
+#   those whose tag exists but whose Release is still a draft or missing. Each entry has `tag`,
+#   `module`, `path`, `version`, `level` and `commit`, the release commit to build at.
+# - It uploads one artifact named `toleo-assets`, laid out `<tag>/<files>`, such as
+#   `v0.1.0/toleo_linux_amd64.tar.gz`. The tag stage attaches each tag's files to its draft
+#   Release.
+#
+# toleo is the workspace's one module and requires no other workspace module, so a release is
+# at most one entry and the build resolves nothing through the seeded module proxy that
+# `init --release` sets up. A plan with more than one entry, or a tag that is not vX.Y.Z, fails
+# the build.
+#
+# No expression is expanded into a script: the scripts read every value from `env:`.
+name: toleo-build
+
+on:
+  workflow_call:
+    inputs:
+      pending:
+        description: The versions with no tag yet, as a JSON array.
+        type: string
+        default: '[]'
+      unfinished:
+        description: The tagged versions whose Release is a draft or missing, as a JSON array.
+        type: string
+        default: '[]'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - id: entry
+        name: Read the release to build
+        env:
+          PENDING: ${{ inputs.pending }}
+          UNFINISHED: ${{ inputs.unfinished }}
+        run: |
+          entries="$(jq -c -n '(env.PENDING | fromjson) + (env.UNFINISHED | fromjson)')"
+          count="$(jq 'length' <<<"$entries")"
+          if [[ "$count" -ne 1 ]]; then
+            echo "::error::the plan lists ${count} releases to build; toleo releases one module, so want exactly one"
+            exit 1
+          fi
+          tag="$(jq -r '.[0].tag' <<<"$entries")"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::the release tag is not vX.Y.Z"
+            exit 1
+          fi
+          commit="$(jq -r '.[0].commit' <<<"$entries")"
+          if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::the release commit of ${tag} is not a full commit SHA"
+            exit 1
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "commit=${commit}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.entry.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: source/toleo/go.mod
+          cache: false
+
+      # goreleaser builds a tagged checkout, and a pending release has no tag yet: a lightweight
+      # tag at the release commit, local to this job and never pushed, stands in for it. An
+      # unfinished release is already tagged, and its tag must be on the release commit.
+      - id: tag
+        name: Tag the release commit locally
+        env:
+          TAG: ${{ steps.entry.outputs.tag }}
+        run: |
+          if git rev-parse --quiet --verify "refs/tags/${TAG}" >/dev/null; then
+            if [[ "$(git rev-parse "${TAG}^{commit}")" != "$(git rev-parse HEAD)" ]]; then
+              echo "::error::${TAG} exists on another commit than the release commit"
+              exit 1
+            fi
+          else
+            git tag "$TAG"
+          fi
+
+      # --skip=publish: goreleaser builds the archives and checksums.txt into source/toleo/dist
+      # and uploads nothing, so it needs no token. GORELEASER_CURRENT_TAG names the release among
+      # the tags of the commit, which can include the floating v1.
+      - id: goreleaser
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: v2.20.2
+          workdir: source/toleo
+          args: release --clean --skip=publish --config .goreleaser.yaml
+        env:
+          GORELEASER_CURRENT_TAG: ${{ steps.entry.outputs.tag }}
+
+      # The artifact holds the contents of the staging directory, so its root is `<tag>/`.
+      - id: stage
+        name: Stage the release assets
+        env:
+          TAG: ${{ steps.entry.outputs.tag }}
+        run: |
+          root="${RUNNER_TEMP}/toleo-assets"
+          mkdir -p "${root}/${TAG}"
+          dist=source/toleo/dist
+          cp "${dist}"/toleo_*.tar.gz "${dist}/checksums.txt" "${root}/${TAG}/"
+          echo "dir=${root}" >> "$GITHUB_OUTPUT"
+
+      - id: upload
+        name: Upload the release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: toleo-assets
+          path: ${{ steps.stage.outputs.dir }}/
+          if-no-files-found: error

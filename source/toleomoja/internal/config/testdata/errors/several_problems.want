@@ -1,9 +1,0 @@
-.toleomoja.yaml:1: version: must be 1
-.toleomoja.yaml:2: colour: unknown key
-.toleomoja.yaml:4: exclude[0]: excludes the listed module "libs/a"
-.toleomoja.yaml:4: exclude[0]: excludes the listed module "libs/b"
-.toleomoja.yaml:8: modules[0].bootstrap_sha: must be a hexadecimal commit id, not "zzz"
-.toleomoja.yaml:9: modules[1].path: duplicates modules[0].path
-.toleomoja.yaml:11: modules[2].tag_prefix: duplicates modules[0].tag_prefix "p/"
-.toleomoja.yaml:12: modules[2].bump_on[0]: "nowhere" is not a listed module
-.toleomoja.yaml:13: modules[2].initial_version: invalid semver "nope"

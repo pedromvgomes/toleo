@@ -1,3 +1,0 @@
-.toleomoja.yaml:3: defaults.bump_on: must be a list of module paths or "all"
-.toleomoja.yaml:7: modules[0].bump_on[0]: must be a string
-.toleomoja.yaml:9: modules[1].bump_on: must be a list of module paths or "all"

@@ -12,15 +12,15 @@ tagging, notes and the release pull request.
 
 ## Decision
 
-The version model accepts pre-release semantic versions: toleomoja parses, orders and preserves
-them. Schema v1 has no channel workflow; toleomoja does not create or promote pre-releases.
+The version model accepts pre-release semantic versions: toleo parses, orders and preserves
+them. Schema v1 has no channel workflow; toleo does not create or promote pre-releases.
 
 ## Alternatives considered
 
 - **Build channels into v1.** Rejected: it multiplies the cases every part of the release flow has
   to handle before the stable flow is proven.
 - **Reject pre-release versions.** Rejected: a repository with existing pre-release tags could not
-  adopt toleomoja, and adding channels would mean changing the version model.
+  adopt toleo, and adding channels would mean changing the version model.
 
 ## Consequences
 

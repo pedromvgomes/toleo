@@ -1,0 +1,2 @@
+.toleo.yaml:3: release.branch: must be a string
+.toleo.yaml:6: modules[0].tag_prefix: must be a string

@@ -15,9 +15,9 @@ is a step that gets skipped or done wrong.
 - **Notes are a changelog section.** Each module's notes are a section per version in
   `<folder>/CHANGELOG.md`, written into the release pull request, where they can be edited before
   merge.
-- **One GitHub Release per tag.** `toleomoja publish` creates a GitHub Release for each tag, using that
+- **One GitHub Release per tag.** `toleo publish` creates a GitHub Release for each tag, using that
   version's section of the module's changelog.
-- **The flow is `toleomoja release`, then merge.** There are no manual tags and no manual releases.
+- **The flow is `toleo release`, then merge.** There are no manual tags and no manual releases.
 
 ## Alternatives considered
 
@@ -33,5 +33,5 @@ is a step that gets skipped or done wrong.
 
 - Each module's history is readable from its own `CHANGELOG.md`.
 - Edits made in the release pull request are what the GitHub Release shows.
-- Nothing about a release happens outside `toleomoja release`, the merge, and the `publish` that the
+- Nothing about a release happens outside `toleo release`, the merge, and the `publish` that the
   merge triggers.
