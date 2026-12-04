@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -19,6 +20,9 @@ import (
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/git/gittest"
+	"github.com/pedromvgomes/toleo/internal/language"
+	"github.com/pedromvgomes/toleo/internal/language/golang"
+	"github.com/pedromvgomes/toleo/internal/language/languagetest"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/planfile"
 )
@@ -209,7 +213,7 @@ func TestReleasePrintsExportLinesAndJSON(t *testing.T) {
 	r := releaseRepo(t, true)
 	runnerTemp := t.TempDir()
 	proxy := filepath.Join(runnerTemp, "toleo-proxy")
-	vars := map[string]string{RunnerTempVar: runnerTemp}
+	vars := map[string]string{golang.RunnerTempVar: runnerTemp}
 
 	got := executeRelease(t, r.Path(), vars, testDeps(t, r.Runner()))
 	if got.code != 0 {
@@ -217,7 +221,7 @@ func TestReleasePrintsExportLinesAndJSON(t *testing.T) {
 	}
 	wantOut := "export GOWORK='off'\n" +
 		"export GOFLAGS='-mod=mod'\n" +
-		"export GOPROXY='file://" + filepath.ToSlash(proxy) + "," + DefaultGOPROXY + "'\n" +
+		"export GOPROXY='file://" + filepath.ToSlash(proxy) + "," + golang.DefaultGOPROXY + "'\n" +
 		"export GONOSUMDB='example.com/a'\n"
 	if got.stdout != wantOut {
 		t.Errorf("stdout =\n%s\nwant\n%s", got.stdout, wantOut)
@@ -232,7 +236,7 @@ func TestReleasePrintsExportLinesAndJSON(t *testing.T) {
 		Env: map[string]string{
 			"GOWORK":    "off",
 			"GOFLAGS":   "-mod=mod",
-			"GOPROXY":   "file://" + filepath.ToSlash(proxy) + "," + DefaultGOPROXY,
+			"GOPROXY":   "file://" + filepath.ToSlash(proxy) + "," + golang.DefaultGOPROXY,
 			"GONOSUMDB": "example.com/a",
 		},
 		ProxyDir: proxy,
@@ -334,7 +338,7 @@ func TestReleaseWithoutPlanSetsOnlyGOWORK(t *testing.T) {
 	r := releaseRepo(t, false)
 	runnerTemp := t.TempDir()
 	ghEnv := filepath.Join(t.TempDir(), "github_env")
-	vars := map[string]string{RunnerTempVar: runnerTemp}
+	vars := map[string]string{golang.RunnerTempVar: runnerTemp}
 
 	got := executeRelease(t, r.Path(), vars, testDeps(t, r.Runner()))
 	if got.code != 0 || got.stdout != "export GOWORK='off'\n" || got.stderr != "" {
@@ -364,7 +368,7 @@ func TestReleaseSeedsNoProxyEntryForAModuleDistributedAsAssets(t *testing.T) {
 	r := releaseRepo(t, true)
 	r.Write(config.FileName, "version: 1\nmodules:\n  - path: libs/a\n    language: go\n    distribution: assets\n  - path: libs/b\n    language: go\n")
 	runnerTemp := t.TempDir()
-	got := executeRelease(t, r.Path(), map[string]string{RunnerTempVar: runnerTemp}, testDeps(t, r.Runner()), "--json")
+	got := executeRelease(t, r.Path(), map[string]string{golang.RunnerTempVar: runnerTemp}, testDeps(t, r.Runner()), "--json")
 	if got.code != 0 {
 		t.Fatalf("exit %d: %s", got.code, got.stderr)
 	}
@@ -391,13 +395,13 @@ func TestReleaseDryRunCreatesAndWritesNothing(t *testing.T) {
 	runnerTemp := t.TempDir()
 	proxy := filepath.Join(runnerTemp, "toleo-proxy")
 	ghEnv := filepath.Join(t.TempDir(), "github_env")
-	vars := map[string]string{RunnerTempVar: runnerTemp, GitHubEnvVar: ghEnv}
+	vars := map[string]string{golang.RunnerTempVar: runnerTemp, GitHubEnvVar: ghEnv}
 
 	got := executeRelease(t, r.Path(), vars, testDeps(t, r.Runner()), "--dry-run")
 	if got.code != 0 {
 		t.Fatalf("exit %d: %s", got.code, got.stderr)
 	}
-	goproxy := "file://" + filepath.ToSlash(proxy) + "," + DefaultGOPROXY
+	goproxy := "file://" + filepath.ToSlash(proxy) + "," + golang.DefaultGOPROXY
 	wantOut := "would create " + proxy + "\n" +
 		"would seed " + proxy + " with example.com/a@v0.2.0\n" +
 		"would append GOWORK, GOFLAGS, GOPROXY, GONOSUMDB to " + ghEnv + "\n" +
@@ -448,7 +452,7 @@ func TestReleaseDryRunReportsTemporaryDirectoryPattern(t *testing.T) {
 func TestReleaseDryRunWithProxyDirReportsGOPROXYWithoutRunnerTemp(t *testing.T) {
 	r := releaseRepo(t, true)
 	proxy := filepath.Join(t.TempDir(), "proxy")
-	goproxy := "file://" + filepath.ToSlash(proxy) + "," + DefaultGOPROXY
+	goproxy := "file://" + filepath.ToSlash(proxy) + "," + golang.DefaultGOPROXY
 
 	got := executeRelease(t, r.Path(), nil, testDeps(t, r.Runner()), "--dry-run", "--json", "--proxy-dir", proxy)
 	if got.code != 0 {
@@ -605,25 +609,6 @@ func TestAppendFileCreatesThenAppends(t *testing.T) {
 	}
 }
 
-func TestProxyFilesEscapePathAndVersion(t *testing.T) {
-	got, err := proxyFiles("example.com/Upper", "v1.0.0-RC")
-	want := []string{
-		"example.com/!upper/@v/v1.0.0-!r!c.info",
-		"example.com/!upper/@v/v1.0.0-!r!c.mod",
-		"example.com/!upper/@v/v1.0.0-!r!c.zip",
-		"example.com/!upper/@v/list",
-	}
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Errorf("proxyFiles = %v, %v", got, err)
-	}
-	if _, err := proxyFiles("example.com/a b", "v1.0.0"); err == nil {
-		t.Error("invalid path: no error")
-	}
-	if _, err := proxyFiles("example.com/a", "v1.0.0+!"); err == nil {
-		t.Error("invalid version: no error")
-	}
-}
-
 func TestReleaseReportsUnescapableModulePath(t *testing.T) {
 	r := gittest.NewRepo(t)
 	r.Write(config.FileName, "version: 1\nmodules:\n  - path: libs/a\n    language: go\n")
@@ -636,16 +621,62 @@ func TestReleaseReportsUnescapableModulePath(t *testing.T) {
 	}
 }
 
-func TestFileURLRootsEveryPath(t *testing.T) {
-	for in, want := range map[string]string{"/tmp/proxy": "file:///tmp/proxy", "C:/proxy": "file:///C:/proxy"} {
-		if got := fileURL(in); got != want {
-			t.Errorf("fileURL(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 func TestShellQuoteEscapesSingleQuotes(t *testing.T) {
 	if got, want := shellQuote("it's"), `'it'\''s'`; got != want {
 		t.Errorf("shellQuote = %s, want %s", got, want)
+	}
+}
+
+func TestReleaseResolvesEveryLanguageOfTheWorkspace(t *testing.T) {
+	languagetest.Use(t, languagetest.Stub{})
+	r := gittest.NewRepo(t)
+	r.Write(config.FileName, "version: 1\nmodules:\n  - path: libs/a\n    language: go\n  - path: stubs/s\n    language: stub\n")
+	r.Write("libs/a/go.mod", releaseModA)
+	r.Write("libs/a/a.go", releaseSrcA)
+	r.Write(planfile.FileName, releasePlan+`  - path: stubs/s
+    module: stubs/s
+    previous: v1.0.0
+    version: v1.1.0
+    level: 0
+    tree: "2222222222222222222222222222222222222222"
+    reason: changed
+`)
+	r.Commit("feat: release", ".")
+	got := executeRelease(t, r.Path(), nil, testDeps(t, r.Runner()), "--json")
+	if got.code != 0 {
+		t.Fatalf("exit %d: %s%s", got.code, got.stdout, got.stderr)
+	}
+	data := releaseData(t, got.stdout)
+	if len(data.Proxy) != 1 || data.Proxy[0].Module != "example.com/a" {
+		t.Errorf("proxy = %+v, want the Go module alone", data.Proxy)
+	}
+	if data.Env["GOWORK"] != "off" {
+		t.Errorf("env = %v", data.Env)
+	}
+}
+
+func TestReleaseFailsForALanguageWithoutStages(t *testing.T) {
+	languagetest.Use(t, languagetest.Stub{})
+	language.UnregisterStages(languagetest.StubName)
+	r := gittest.NewRepo(t)
+	r.Write(config.FileName, "version: 1\nmodules:\n  - path: stubs/s\n    language: stub\n")
+	r.Commit("feat: release", ".")
+	got := executeRelease(t, r.Path(), nil, testDeps(t, r.Runner()))
+	if got.code == 0 || !strings.Contains(got.stderr, `no stages registered for language "stub"`) {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestReleaseFailsWhenAStageCannotResolve(t *testing.T) {
+	r := releaseRepo(t, true)
+	run := func(dir string, args ...string) ([]byte, error) {
+		if slices.Contains(args, "--format=%ct") {
+			return nil, errors.New("boom")
+		}
+		return r.Runner()(dir, args...)
+	}
+	got := executeRelease(t, r.Path(), nil, testDeps(t, run))
+	if got.code == 0 || !strings.Contains(got.stderr, "commit time of") {
+		t.Errorf("got %+v", got)
 	}
 }

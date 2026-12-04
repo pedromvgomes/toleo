@@ -16,6 +16,7 @@ import (
 	"go.vipengele.org/cli/spec"
 
 	"github.com/pedromvgomes/toleo/internal/config"
+	"github.com/pedromvgomes/toleo/internal/language/languagetest"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/workspace"
 )
@@ -611,5 +612,43 @@ func TestGitignoreLines(t *testing.T) {
 				t.Errorf("got %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestWorkFileHoldsGoModulesOnly(t *testing.T) {
+	languagetest.Use(t, languagetest.Stub{})
+	fsys := fstest.MapFS{"libs/a/go.mod": {Data: []byte("module example.com/a\n\ngo 1.22\n")}}
+	cfg := config.Config{Modules: []config.Module{
+		{Path: "libs/a", Language: config.LanguageGo},
+		{Path: "stubs/s", Language: languagetest.StubName},
+	}}
+	ws, err := workspace.Load(fsys, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := workFile(ws)
+	if err != nil || !strings.Contains(string(got), "./libs/a") || strings.Contains(string(got), "stubs/s") {
+		t.Errorf("go.work = %q, %v", got, err)
+	}
+	cfg.Modules = cfg.Modules[1:]
+	if ws, err = workspace.Load(fsys, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := workFile(ws); got != nil || err != nil {
+		t.Errorf("go.work of a workspace without Go modules = %q, %v; want none", got, err)
+	}
+}
+
+func TestInitWritesNoGoWorkWithoutGoModules(t *testing.T) {
+	languagetest.Use(t, languagetest.Stub{})
+	dir := newRepo(t, map[string]string{config.FileName: "version: 1\nmodules:\n  - path: stubs/s\n    language: stub\n"})
+	res, err := apply(DirFS(dir), output.Real{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range res.Actions {
+		if a.File == WorkFileName {
+			t.Errorf("actions = %+v, want no go.work", res.Actions)
+		}
 	}
 }

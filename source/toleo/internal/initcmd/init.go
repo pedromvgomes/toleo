@@ -252,7 +252,7 @@ func apply(fsys FS, eff output.Effects) (Result, error) {
 		return res, err
 	}
 	work, err := workFile(ws)
-	if err == nil {
+	if err == nil && work != nil {
 		err = res.putIfChanged(fsys, eff, WorkFileName, work)
 	}
 	if err != nil {
@@ -351,16 +351,23 @@ func yamlScalar(s string) string {
 }
 
 // workFile returns the go.work of ws: a go directive at the highest go
-// version among the modules, omitted when none declares one, and a use
-// directive per module, sorted by directory.
+// version among its Go modules, omitted when none declares one, and a use
+// directive per Go module, sorted by directory. Modules of another language
+// are not in a go.work, and nil is returned when there are no Go modules.
 func workFile(ws *workspace.Workspace) ([]byte, error) {
 	goVersion := ""
-	dirs := make([]string, len(ws.Modules))
-	for i, m := range ws.Modules {
-		dirs[i] = m.Dir
+	var dirs []string
+	for _, m := range ws.Modules {
+		if m.Language() != config.LanguageGo {
+			continue
+		}
+		dirs = append(dirs, m.Dir)
 		if m.GoVersion != "" && (goVersion == "" || version.Compare("go"+m.GoVersion, "go"+goVersion) > 0) {
 			goVersion = m.GoVersion
 		}
+	}
+	if len(dirs) == 0 {
+		return nil, nil
 	}
 	return formatWorkFile(goVersion, dirs)
 }

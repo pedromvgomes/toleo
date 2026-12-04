@@ -9,17 +9,13 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
-	"strconv"
 	"strings"
-	"time"
 
 	"go.vipengele.org/cli/spec"
-	"golang.org/x/mod/module"
 
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/git"
-	"github.com/pedromvgomes/toleo/internal/gosum"
+	"github.com/pedromvgomes/toleo/internal/language"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/planfile"
 	"github.com/pedromvgomes/toleo/internal/workspace"
@@ -53,17 +49,9 @@ const (
 	// CodeInvalidPlan is the error code of a release plan that contradicts the
 	// workspace.
 	CodeInvalidPlan = "invalid-plan"
-	// DefaultGOPROXY is the GOPROXY the planned versions are placed in front
-	// of when the environment sets none, the go command's own default.
-	DefaultGOPROXY = "https://proxy.golang.org,direct"
 	// GitHubEnvVar names the file GitHub Actions reads the environment of the
 	// following steps from.
 	GitHubEnvVar = "GITHUB_ENV"
-	// RunnerTempVar names the temporary directory of a GitHub Actions runner.
-	RunnerTempVar = "RUNNER_TEMP"
-	// proxyDirName is the proxy directory under RUNNER_TEMP, and the prefix of
-	// a temporary one.
-	proxyDirName = "toleo-proxy"
 )
 
 // ReleaseResult is the data of "toleo init --release" in its JSON envelope.
@@ -202,16 +190,25 @@ func prepareRelease(inv *spec.Invocation, d releaseDeps, eff output.Effects) (Re
 		}
 	}
 
-	// The go command does not resolve a module distributed as assets, so no
-	// version of it is served.
-	plan.Releases = slices.DeleteFunc(plan.Releases, func(rel planfile.Release) bool {
-		return ws.Module(rel.Path).Config.Distribution == config.DistributionAssets
-	})
-
-	res.vars = []envVar{{"GOWORK", "off"}}
-	if len(plan.Releases) > 0 {
-		if err := res.seed(root, inv, d, eff, plan, getenv); err != nil {
+	res.vars = []envVar{}
+	for _, g := range language.GroupBy(ws.Modules, func(m *workspace.Module) string { return m.Language() }) {
+		stages, err := language.RequireStages(g.Language)
+		if err != nil {
 			return res, err
+		}
+		vars, err := stages.Resolve(language.ResolveRequest{
+			FS: fsys, Config: cfg, Units: plannedUnits(ws, plan, g.Language), Root: root,
+			Getenv: getenv, Dir: ProxyDirFlag.Get(inv), Effects: eff, Deps: d.resolveDeps(),
+			Serve: func(s language.Served, dir string) {
+				res.Proxy = append(res.Proxy, ProxyVersion{Module: s.Name, Version: s.Version, Dir: s.Dir, Files: s.Files})
+				res.ProxyDir = dir
+			},
+		})
+		if err != nil {
+			return res, err
+		}
+		for _, v := range vars {
+			res.vars = append(res.vars, envVar{v.Key, v.Value})
 		}
 	}
 	res.Env = map[string]string{}
@@ -242,146 +239,24 @@ func prepareRelease(inv *spec.Invocation, d releaseDeps, eff output.Effects) (Re
 	return res, err
 }
 
-// seed creates the proxy directory, seeds it with the planned versions of plan
-// and adds GOFLAGS, GOPROXY and GONOSUMDB to the environment.
-func (r *ReleaseResult) seed(root string, inv *spec.Invocation, d releaseDeps, eff output.Effects, plan planfile.File, getenv func(string) string) error {
-	g := git.NewWithRunner(root, d.run)
-	head, err := g.ResolveRev("HEAD")
-	if err != nil {
-		return err
-	}
-	planned, err := plannedVersions(g, root, d.run, head, plan)
-	if err != nil {
-		return err
-	}
-	var mods, names []string
-	for _, p := range planned {
-		files, err := proxyFiles(p.Path, p.Version)
-		if err != nil {
-			return fmt.Errorf("proxy files of %s@%s: %w", p.Path, p.Version, err)
+// plannedUnits returns the modules of plan whose language is lang, in plan order.
+func plannedUnits(ws *workspace.Workspace, plan planfile.File, lang string) []language.Unit {
+	var out []language.Unit
+	for _, rel := range plan.Releases {
+		m := ws.Module(rel.Path)
+		if m.Language() != lang {
+			continue
 		}
-		r.Proxy = append(r.Proxy, ProxyVersion{Module: p.Path, Version: p.Version, Dir: p.Dir, Files: files})
-		mods = append(mods, p.Path)
-		names = append(names, p.Path+"@"+p.Version)
+		u := m.Unit(rel.Version)
+		u.Name, u.Level = rel.Module, rel.Level
+		out = append(out, u)
 	}
-
-	target, err := d.proxyDir(ProxyDirFlag.Get(inv), inv.Env.WorkDir, getenv(RunnerTempVar))
-	if err != nil {
-		return err
-	}
-	dir := target.dir
-	if strings.ContainsAny(dir, ",|") {
-		return &output.Error{Code: CodeUsage, Message: fmt.Sprintf("proxy directory %s: a comma or a pipe cannot appear in a GOPROXY entry", dir)}
-	}
-	created := false
-	if err := eff.Do("create "+dir, func() error {
-		dir, err = target.create()
-		created = err == nil
-		return err
-	}); err != nil {
-		return fmt.Errorf("create proxy directory: %w", err)
-	}
-	err = eff.Do(fmt.Sprintf("seed %s with %s", dir, strings.Join(names, ", ")), func() error {
-		tree, err := gosum.ArchiveWithRunner(d.run, root, head)
-		if err != nil {
-			return err
-		}
-		return gosum.SeedProxy(dir, planned, tree)
-	})
-	if err != nil {
-		return err
-	}
-	r.ProxyDir = dir
-
-	slices.Sort(mods)
-	r.vars = append(r.vars, envVar{"GOFLAGS", "-mod=mod"})
-	if created || ProxyDirFlag.Get(inv) != "" || getenv(RunnerTempVar) != "" {
-		r.vars = append(r.vars, envVar{"GOPROXY", fileURL(dir) + "," + cmp.Or(getenv("GOPROXY"), DefaultGOPROXY)})
-	}
-	r.vars = append(r.vars, envVar{"GONOSUMDB", strings.Join(slices.Compact(mods), ",")})
-	return nil
+	return out
 }
 
-// plannedVersions returns the planned versions of plan as the commit head of
-// the repository g at root holds them.
-func plannedVersions(g git.Git, root string, run git.Runner, head string, plan planfile.File) ([]gosum.Planned, error) {
-	out, err := run(root, "show", "-s", "--format=%ct", "--end-of-options", head)
-	if err != nil {
-		return nil, fmt.Errorf("commit time of %s: %w", head, err)
-	}
-	secs, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
-	if err != nil {
-		return nil, fmt.Errorf("commit time of %s: %w", head, err)
-	}
-	at := time.Unix(secs, 0).UTC()
-	planned := make([]gosum.Planned, len(plan.Releases))
-	for i, rel := range plan.Releases {
-		goMod, err := g.ShowFile(head, path.Join(rel.Path, "go.mod"))
-		if err != nil {
-			return nil, err
-		}
-		planned[i] = gosum.Planned{Path: rel.Module, Version: rel.Version, Dir: rel.Path, Time: at, GoMod: goMod}
-	}
-	return planned, nil
-}
-
-// proxyTarget is the proxy directory and the function that creates it,
-// returning the directory it created.
-type proxyTarget struct {
-	dir    string
-	create func() (string, error)
-}
-
-// proxyDir returns the proxy directory. It is flag when that is set, resolved
-// against workDir, then <runnerTemp>/toleo-proxy when runnerTemp is set, and
-// otherwise a new temporary directory, reported before its creation by its
-// pattern.
-func (d releaseDeps) proxyDir(flag, workDir, runnerTemp string) (proxyTarget, error) {
-	var dir string
-	switch {
-	case flag != "":
-		dir = flag
-		if !filepath.IsAbs(dir) {
-			var err error
-			if dir, err = d.abs(filepath.Join(workDir, dir)); err != nil {
-				return proxyTarget{}, fmt.Errorf("proxy directory %s: %w", flag, err)
-			}
-		}
-	case runnerTemp != "":
-		dir = filepath.Join(runnerTemp, proxyDirName)
-	default:
-		return proxyTarget{
-			dir:    filepath.Join(d.tempDir(), proxyDirName+"-*"),
-			create: func() (string, error) { return d.mkdirTemp("", proxyDirName+"-") },
-		}, nil
-	}
-	return proxyTarget{dir: dir, create: func() (string, error) { return dir, d.mkdirAll(dir, 0o750) }}, nil
-}
-
-// proxyFiles returns the files a file-based module proxy serves the module
-// path at version from, relative to the proxy directory, in the order
-// [gosum.SeedProxy] writes them.
-func proxyFiles(path, version string) ([]string, error) {
-	escPath, err := module.EscapePath(path)
-	if err != nil {
-		return nil, err
-	}
-	escVersion, err := module.EscapeVersion(version)
-	if err != nil {
-		return nil, err
-	}
-	at := escPath + "/@v/"
-	return []string{at + escVersion + ".info", at + escVersion + ".mod", at + escVersion + ".zip", at + "list"}, nil
-}
-
-// fileURL returns the file URL of the absolute directory dir, as GOPROXY takes
-// it. A Windows path such as C:\proxy gains the slash that roots it in the URL.
-func fileURL(dir string) string {
-	p := filepath.ToSlash(dir)
-	if !strings.HasPrefix(p, "/") {
-		p = "/" + p
-	}
-	return "file://" + p
+// resolveDeps are the process boundaries a language's resolve stage reaches through.
+func (d releaseDeps) resolveDeps() language.ResolveDeps {
+	return language.ResolveDeps{Run: d.run, MkdirAll: d.mkdirAll, MkdirTemp: d.mkdirTemp, TempDir: d.tempDir, Abs: d.abs}
 }
 
 // shellQuote returns s as a single-quoted POSIX shell word.
