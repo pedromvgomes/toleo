@@ -45,10 +45,14 @@ type Module struct {
 	Path string `json:"path"`
 	// Module is the module path from the go.mod.
 	Module string `json:"module"`
-	// Go is the go directive's value, empty when go.mod has none.
-	Go string `json:"go"`
+	// Go is the go directive's value, omitted when go.mod has none.
+	Go string `json:"go,omitempty"`
 	// TagPrefix precedes the version in the module's tag names.
 	TagPrefix string `json:"tag_prefix"`
+	// Language is the language the module is declared in.
+	Language string `json:"language"`
+	// Distribution is how the module's releases reach their consumers.
+	Distribution string `json:"distribution"`
 	// Level is the module's dependency level; level 0 depends on no other
 	// workspace module.
 	Level int `json:"level"`
@@ -137,12 +141,14 @@ func describeModule(ws *workspace.Workspace, m *workspace.Module, level int) Mod
 		bump[b] = true
 	}
 	out := Module{
-		Path:      m.Dir,
-		Module:    m.Path,
-		Go:        m.GoVersion,
-		TagPrefix: m.Config.TagPrefix,
-		Level:     level,
-		Requires:  []Require{},
+		Path:         m.Dir,
+		Module:       m.Path,
+		Go:           m.GoVersion,
+		TagPrefix:    m.Config.TagPrefix,
+		Language:     m.Config.Language,
+		Distribution: m.Config.Distribution,
+		Level:        level,
+		Requires:     []Require{},
 	}
 	// The first require directive of a path names the version, and every
 	// workspace dependency has one.
