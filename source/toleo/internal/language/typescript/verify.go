@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -46,6 +48,24 @@ func registryOf(t language.Target) (string, error) {
 	return strings.TrimRight(registry, "/"), nil
 }
 
+// tokenAllowed reports whether a bearer token may be sent to registry: only
+// over https, or to a loopback host, so a token never crosses the network in
+// the clear.
+func tokenAllowed(registry string) bool {
+	u, err := url.Parse(registry)
+	if err != nil {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	host := u.Hostname()
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback()
+	}
+	return host == "localhost"
+}
+
 // metadata is the part of a registry's answer for one version that Verify
 // reads.
 type metadata struct {
@@ -56,7 +76,8 @@ type metadata struct {
 // and was built from the release commit. Each is looked up with
 // GET <registry>/<name>/<version>, the registry being the publishConfig.registry
 // of the package's package.json, else [DefaultRegistry]. NPM_TOKEN, when set,
-// is sent as a bearer token. A version the registry does not serve yet is
+// is sent as a bearer token to every registry looked up, but only over https
+// or to a loopback host. A version the registry does not serve yet is
 // looked up again after [language.InitialBackoff], doubling each time, until
 // the timeout, counted from the start of the run, passes; it then fails with
 // [language.CodeUnresolved]. Each request is stopped when the timeout
@@ -108,11 +129,15 @@ func (Stages) Verify(ctx context.Context, req language.VerifyRequest) ([]languag
 // less is left, and for no longer than timeout.
 func resolve(ctx context.Context, d language.VerifyDeps, registry, token string, t language.Target, deadline time.Time, timeout time.Duration) (metadata, error) {
 	version := strings.TrimPrefix(t.Version, "v")
-	url := registry + "/" + strings.ReplaceAll(t.Name, "/", "%2f") + "/" + version
+	endpoint := registry + "/" + strings.ReplaceAll(t.Name, "/", "%2f") + "/" + version
+	withheld := token != "" && !tokenAllowed(registry)
+	if withheld {
+		token = ""
+	}
 	wait := language.InitialBackoff
 	for {
 		attempt, cancel := context.WithTimeout(ctx, min(max(deadline.Sub(d.Now()), language.MinDownload), timeout))
-		got, err := lookupVersion(attempt, d.HTTP, url, token, registry)
+		got, err := lookupVersion(attempt, d.HTTP, endpoint, token, withheld, registry)
 		cancel()
 		if err == nil {
 			return got, nil
@@ -137,8 +162,8 @@ func (e accessError) Error() string { return string(e) }
 
 // lookupVersion makes one request for url. An answer other than 200 is an
 // error, an [accessError] for a 401 or 403.
-func lookupVersion(ctx context.Context, c language.HTTPClient, url, token, registry string) (metadata, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+func lookupVersion(ctx context.Context, c language.HTTPClient, endpoint, token string, withheld bool, registry string) (metadata, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return metadata{}, err
 	}
@@ -154,7 +179,10 @@ func lookupVersion(ctx context.Context, c language.HTTPClient, url, token, regis
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusUnauthorized, http.StatusForbidden:
-		if token == "" {
+		switch {
+		case withheld:
+			return metadata{}, accessError(fmt.Sprintf("%s answered %s; %s is sent only over https", registry, resp.Status, tokenEnv))
+		case token == "":
 			return metadata{}, accessError(fmt.Sprintf("%s answered %s; set %s to read a private registry", registry, resp.Status, tokenEnv))
 		}
 		return metadata{}, accessError(fmt.Sprintf("%s answered %s to %s", registry, resp.Status, tokenEnv))

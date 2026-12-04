@@ -31,14 +31,14 @@ var (
 	// BranchFlag names the branch the release commit must be on.
 	BranchFlag = spec.StringFlag("branch", "the branch the release commit must be on", spec.Default(DefaultBranch))
 	// VerifyFlag verifies the versions the run released.
-	VerifyFlag = spec.BoolFlag("verify", "verify that every version this run released resolves and matches the go.sum lines of its release")
+	VerifyFlag = spec.BoolFlag("verify", "verify that every version this run released is on its registry and matches its release")
 	// VerifyOnlyFlag verifies the versions of --tags and publishes nothing.
 	VerifyOnlyFlag = spec.BoolFlag("verify-only", "publish nothing and verify the versions of --tags")
 	// TagsFlag names the tags --verify-only verifies or --finalize publishes.
 	TagsFlag = spec.StringFlag("tags", "the tags --verify-only verifies or --finalize publishes, separated by commas")
 	// TimeoutFlag bounds how long verifying waits for the versions to resolve,
 	// how long each download may run, and how long each --build build may run.
-	TimeoutFlag = spec.StringFlag("timeout", "how long verifying waits for the versions to resolve; no single download or --build build runs longer", spec.Default(DefaultTimeout.String()))
+	TimeoutFlag = spec.StringFlag("timeout", "how long verifying waits for the versions to resolve; no single download, registry request or --build build runs longer", spec.Default(DefaultTimeout.String()))
 	// BuildFlag builds the released dependents when verifying.
 	BuildFlag = spec.BoolFlag("build", "when verifying, also build every released dependent with a clean module cache; needs HEAD checked out at the release commit of every tag")
 	// PlanFlag reports what publishing has left to do and changes nothing.
@@ -145,7 +145,7 @@ type CommandDeps struct {
 	// [TempDir].
 	TempDir func() (string, error)
 	// HTTP sends the requests that verify a version against a registry. Nil
-	// means a client that gives up on a request after [MinDownload].
+	// means [http.DefaultClient]; each request is bounded by its context.
 	HTTP language.HTTPClient
 }
 
@@ -171,7 +171,7 @@ func Command(d CommandDeps) *spec.Command {
 		d.TempDir = TempDir
 	}
 	if d.HTTP == nil {
-		d.HTTP = &http.Client{Timeout: MinDownload}
+		d.HTTP = http.DefaultClient
 	}
 	return &spec.Command{
 		Name:    Name,

@@ -323,3 +323,32 @@ func (f roundTrip) Do(r *http.Request) (*http.Response, error) { return f(r) }
 func response(status int, body string) *http.Response {
 	return &http.Response{StatusCode: status, Status: http.StatusText(status), Body: io.NopCloser(strings.NewReader(body))}
 }
+
+func TestTokenAllowedOnlyOverHTTPSOrLoopback(t *testing.T) {
+	for registry, want := range map[string]bool{
+		"https://registry.npmjs.org": true,
+		"http://registry.example":    false,
+		"http://localhost:4873":      true,
+		"http://127.0.0.1:4873":      true,
+		"http://[::1]:4873":          true,
+		"http://10.0.0.5":            false,
+		"http://bad\x7fhost":         false,
+	} {
+		if got := tokenAllowed(registry); got != want {
+			t.Errorf("tokenAllowed(%q) = %v, want %v", registry, got, want)
+		}
+	}
+}
+
+func TestVerifyWithholdsNPMTokenFromAPlainHTTPRegistry(t *testing.T) {
+	var auth string
+	client := roundTrip(func(r *http.Request) (*http.Response, error) {
+		auth = r.Header.Get("Authorization")
+		return response(http.StatusUnauthorized, ""), nil
+	})
+	_, err := verifyOne(t, newClock(), client, map[string]string{"NPM_TOKEN": "s3cret"}, targetOf(manifestFor("http://registry.example")), 0)
+	wantError(t, err, language.CodeVerify, "only over https")
+	if auth != "" {
+		t.Errorf("Authorization = %q, want the token withheld", auth)
+	}
+}
