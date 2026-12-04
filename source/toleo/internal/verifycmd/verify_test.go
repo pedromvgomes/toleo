@@ -464,3 +464,39 @@ func TestAModuleOfALanguageWithoutStagesFailsTheRun(t *testing.T) {
 		t.Errorf("exit %d, stderr %q", r.code, r.stderr)
 	}
 }
+
+// npmRepo is an npm workspace of three packages: b requires a by the exact version 1.3.0, c by
+// the range ^1.2.0 and a by neither. Only a is tagged.
+func npmRepo(t *testing.T) *gittest.Repo {
+	t.Helper()
+	r := gittest.NewRepo(t)
+	r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: packages/a\n    language: typescript\n    tag_prefix: packages/a/\n"+
+		"  - path: packages/b\n    language: typescript\n    tag_prefix: packages/b/\n"+
+		"  - path: packages/c\n    language: typescript\n    tag_prefix: packages/c/\n")
+	r.Write("package.json", `{"name":"root","private":true,"workspaces":["packages/*"]}`)
+	r.Write("package-lock.json", "{}\n")
+	r.Write("packages/a/package.json", `{"name":"@acme/a","version":"1.3.0"}`)
+	r.Write("packages/b/package.json", `{"name":"@acme/b","version":"1.0.0","dependencies":{"@acme/a":"1.3.0"}}`)
+	r.Write("packages/c/package.json", `{"name":"@acme/c","version":"1.0.0","dependencies":{"@acme/a":"^1.2.0"}}`)
+	r.Commit("chore: start", ".")
+	r.Tag("packages/a/v1.3.0")
+	return r
+}
+
+func TestAnExactSpecifierResolvesAgainstTheTagOfTheRequiredPackageAndARangeDoesNot(t *testing.T) {
+	r := execute(t, npmRepo(t).Path(), "--json")
+	if r.code != 0 {
+		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
+	}
+	got := data(t, r.stdout)
+	if len(got.Requires) != 1 {
+		t.Fatalf("requires = %+v, want b's exact require of a alone", got.Requires)
+	}
+	q := got.Requires[0]
+	if q.Module != "packages/b" || q.Requires != "packages/a" || q.Version != "v1.3.0" || !q.Resolved {
+		t.Errorf("require = %+v, want packages/b requiring packages/a v1.3.0, resolved", q)
+	}
+	if len(got.Violations) != 0 {
+		t.Errorf("violations = %+v, want none", got.Violations)
+	}
+}

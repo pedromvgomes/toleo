@@ -4,7 +4,7 @@ description: This repository releases its modules with toleo; go.work stays out 
 
 ## Releasing with toleo
 
-This repository's modules, Go or generic, are versioned and released by toleo, configured in
+This repository's modules, Go, TypeScript or generic, are versioned and released by toleo, configured in
 `.toleo.yaml`. Before releasing, versioning or tagging anything, editing `.toleo.yaml`,
 adding a module, or answering which modules changed, load the `toleo` skill.
 

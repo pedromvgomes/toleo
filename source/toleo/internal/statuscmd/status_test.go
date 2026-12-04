@@ -432,3 +432,40 @@ func TestGenericModuleShowsWithItsLanguageAndNextVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestTypeScriptPackageShowsItsNextVersionAndAffectsItsDependents(t *testing.T) {
+	r := gittest.NewRepo(t)
+	r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: packages/a\n    language: typescript\n    tag_prefix: packages/a/\n"+
+		"  - path: packages/b\n    language: typescript\n    tag_prefix: packages/b/\n    bump_on: [packages/a]\n")
+	r.Write("package.json", `{"name":"root","private":true,"workspaces":["packages/*"]}`)
+	r.Write("package-lock.json", "{}\n")
+	r.Write("packages/a/package.json", `{"name":"@acme/a","version":"1.2.0"}`)
+	r.Write("packages/b/package.json", `{"name":"@acme/b","private":true,"dependencies":{"@acme/a":"^1.2.0"}}`)
+	r.Commit("chore: start", ".")
+	r.Tag("packages/a/v1.2.0")
+	r.Tag("packages/b/v0.4.0")
+	r.Write("packages/a/index.ts", "export {}\n")
+	r.Commit("feat: add an index", "packages/a")
+
+	js := execute(t, r.Path(), "--json")
+	if js.code != 0 {
+		t.Fatalf("exit %d, stderr %q", js.code, js.stderr)
+	}
+	var env struct {
+		Data Result `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(js.stdout), &env); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Module{}
+	for _, m := range env.Data.Modules {
+		got[m.Path] = m
+	}
+	a, b := got["packages/a"], got["packages/b"]
+	if a.Language != "typescript" || a.Distribution != "registry" || a.Current != "v1.2.0" || a.Next != "v1.3.0" {
+		t.Errorf("a = %+v, want a registry package going from v1.2.0 to v1.3.0", a)
+	}
+	if b.Distribution != "tag" || b.Current != "v0.4.0" || b.Next != "v0.4.1" || !b.Cascade {
+		t.Errorf("b = %+v, want a tag-distributed package cascading to v0.4.1", b)
+	}
+}

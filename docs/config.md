@@ -1,7 +1,8 @@
 # Configuration: `.toleo.yaml`
 
 toleo reads one file, `.toleo.yaml`, at the repository root. `toleo init` writes it, listing
-every Go module of the repository, when the repository has none, and never rewrites it afterwards.
+every Go module and every package of the repository's npm, pnpm or yarn workspace, when the repository
+has none, and never rewrites it afterwards.
 
 Every problem in the file is reported at once, each as `file:line: key: message`, where the key is
 the dotted path of the offending entry such as `modules[1].tag_prefix`. The schema is defined by
@@ -162,8 +163,8 @@ not released, and `toleo check` reports it.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `path` | path | none, required | The module's directory. |
-| `language` | string | none, required | The module's language: `go` or `generic`. |
-| `distribution` | string | the language's default | How the module's releases reach their consumers: `registry` or `assets` for `go`, `tag` or `assets` for `generic`. |
+| `language` | string | none, required | The module's language: `go`, `generic` or `typescript`. |
+| `distribution` | string | the language's default | How the module's releases reach their consumers: `registry` or `assets` for `go`, `tag` or `assets` for `generic`, `registry`, `tag` or `assets` for `typescript`. |
 | `tag_prefix` | string | `path` | What precedes the version in the module's tag names. |
 | `bump_on` | `all` or list of module paths | `defaults.bump_on` | Dependencies whose release forces a patch release of this module. |
 | `initial_version` | semver string | `defaults.initial_version` | The first version suggested for the module. |
@@ -234,7 +235,8 @@ A boolean, `false` unless set. When `true`, `toleo publish` moves a floating maj
 
 ### `language`
 
-Required. The language of the module's ecosystem: `go` or `generic`. Any other value is an error.
+Required. The language of the module's ecosystem: `go`, `generic` or `typescript`. Any other value
+is an error.
 
 A `generic` module is a folder with no manifest, versioned by its tags alone. Its name is its
 directory, it requires nothing, so no other module has it as a dependency and `bump_on` cannot name
@@ -243,6 +245,32 @@ It is shown in `toleo status` and `toleo graph`, released with a changelog and a
 and given a GitHub Release like any module, and no language stage runs for it: nothing is pinned,
 sealed, resolved, verified or checked, and `go.work` leaves it out. The history of an untagged
 generic module starts at the first commit under its directory.
+
+A `typescript` module is a package of an npm, pnpm or yarn workspace (yarn v1 or berry), and its
+`path` is the package's directory:
+
+- It is read from its `package.json`. `name` is required and is what its siblings require it by;
+  `version` is informational. Its requirements are the entries of `dependencies`,
+  `devDependencies`, `peerDependencies` and `optionalDependencies` that name another package of the
+  workspace. A requirement is exact only when its specifier is a bare version such as `1.3.0`,
+  which `toleo verify` resolves against the tag `v1.3.0`; a range such as `^1.2.0`, `workspace:^`,
+  `file:`, `link:` and `*` are edges of the graph but resolve against no tag. Every major is
+  admitted, so a package never migrates.
+- Its workspace root is the nearest directory above it, itself included, whose `package.json` has a
+  `workspaces` key or that holds a `pnpm-workspace.yaml`. The lockfile at the root names the
+  manager: `package-lock.json` is npm, `pnpm-lock.yaml` is pnpm, and `yarn.lock` is yarn, v1 or
+  berry by its header. A workspace with no lockfile, with more than one, or with one of another
+  manager (`bun.lock`, `npm-shrinkwrap.json`) is an error that names the files.
+- A release stamps each released package's `version`, moves the specifier of each requirement on
+  another released package to its planned version keeping its form (`^1.2.0` becomes `^1.3.0`, an
+  exact version stays exact, and `workspace:`, `file:`, `link:` and `*` are left as they are), and
+  edits the lockfile so that `npm ci`, `pnpm install --frozen-lockfile` and
+  `yarn install --immutable` accept the tree. Only the entries of workspace packages change, and
+  no package manager runs: the lockfile is edited, never regenerated. `lerna.json` is ignored, so
+  a lerna repository works when lerna runs on one of the three managers with its own versioning off.
+- `toleo init` lists the packages that the root's `workspaces` (or `pnpm-workspace.yaml`
+  `packages`) globs match. Resolve, check and registry verification do nothing for the language
+  yet.
 
 ### `distribution`
 
@@ -264,6 +292,7 @@ supported ones, such as `go: registry, assets`.
 |---|---|---|
 | `go` | `registry` | `registry`, `assets` |
 | `generic` | `tag` | `tag`, `assets` |
+| `typescript` | `registry`, or `tag` when `package.json` says `"private": true` | `registry`, `tag`, `assets` |
 
 `tag` publishes nothing beyond the tag and its GitHub Release; `assets` also attaches built files
 to the Release. `registry` is a Go module the go command resolves from its tag. `assets` is a Go module the go
@@ -272,6 +301,10 @@ that needs its released versions to resolve from the network is done for it, so 
 `go.sum` lines in its dependents, no seeded proxy entry and no network verification, and its
 dependents' requires of it are left unbumped. A resolvable Go module declared `assets` loses its
 `go.sum` lines and verification.
+
+A `typescript` package takes its default from its manifest: `tag` when `private` is `true`, since a
+private package is never published, and `registry` otherwise. Declaring `registry` for a private
+package is an error.
 
 ## Errors
 

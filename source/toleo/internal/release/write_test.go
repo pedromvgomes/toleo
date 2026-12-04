@@ -750,3 +750,69 @@ func TestGenericReleaseWritesOnlyItsChangelogAndThePlan(t *testing.T) {
 		t.Errorf("plan = %q, want the docs release", got)
 	}
 }
+
+func TestTypeScriptReleaseStagesTheManifestsTheSpecifierAndTheLockfile(t *testing.T) {
+	r := releaseRepo(t)
+	r.Write(".toleo.yaml", writeConfig+"  - path: packages/a\n    language: typescript\n    tag_prefix: packages/a/\n"+
+		"  - path: packages/b\n    language: typescript\n    tag_prefix: packages/b/\n")
+	r.Write("package.json", "{\n  \"name\": \"root\",\n  \"private\": true,\n  \"workspaces\": [\"packages/*\"]\n}\n")
+	r.Write("package-lock.json", `{
+  "name": "root",
+  "lockfileVersion": 3,
+  "packages": {
+    "packages/a": {
+      "name": "@acme/a",
+      "version": "1.2.0"
+    },
+    "packages/b": {
+      "name": "@acme/b",
+      "version": "1.0.0",
+      "dependencies": {
+        "@acme/a": "^1.2.0"
+      }
+    }
+  }
+}
+`)
+	r.Write("packages/a/package.json", "{\n  \"name\": \"@acme/a\",\n  \"version\": \"1.2.0\"\n}\n")
+	r.Write("packages/b/package.json", "{\n  \"name\": \"@acme/b\",\n  \"version\": \"1.0.0\",\n  \"dependencies\": {\n    \"@acme/a\": \"^1.2.0\"\n  }\n}\n")
+	r.Commit("chore: add the workspace", ".")
+	r.Tag("packages/a/v1.2.0")
+	r.Tag("packages/b/v1.0.0")
+	rels := []Release{
+		{Dir: "packages/a", Module: "@acme/a", Previous: "v1.2.0", Version: "v1.3.0", Level: 0,
+			Reason: planfile.ReasonChanged, Notes: "## v1.3.0 - 2026-12-01\n\n### Features\n\n- add thing (abc1234)\n"},
+		{Dir: "packages/b", Module: "@acme/b", Previous: "v1.0.0", Version: "v1.0.1", Level: 1,
+			Reason: planfile.ReasonCascade, Notes: "## v1.0.1 - 2026-12-01\n\n### Other changes\n\n- Require @acme/a v1.3.0\n"},
+	}
+	p := preparedAt(t, r, rels)
+
+	if err := newTestWriter(r, nil, nil, output.Real{}).Write(p); err != nil {
+		t.Fatal(err)
+	}
+	var changed []string
+	for _, line := range strings.Split(strings.TrimSpace(r.Run("status", "--porcelain", "--untracked-files=all")), "\n") {
+		changed = append(changed, strings.TrimSpace(line[2:]))
+	}
+	slices.Sort(changed)
+	want := []string{".toleo/release.yaml", "package-lock.json", "packages/a/CHANGELOG.md", "packages/a/package.json",
+		"packages/b/CHANGELOG.md", "packages/b/package.json"}
+	if !slices.Equal(changed, want) {
+		t.Errorf("changed files = %v, want %v", changed, want)
+	}
+	if got := readFile(t, r, "packages/a/package.json"); !strings.Contains(got, `"version": "1.3.0"`) {
+		t.Errorf("packages/a/package.json = %q", got)
+	}
+	if got := readFile(t, r, "packages/b/package.json"); !strings.Contains(got, `"version": "1.0.1"`) || !strings.Contains(got, `"@acme/a": "^1.3.0"`) {
+		t.Errorf("packages/b/package.json = %q", got)
+	}
+	lock := readFile(t, r, "package-lock.json")
+	for _, s := range []string{`"version": "1.3.0"`, `"version": "1.0.1"`, `"@acme/a": "^1.3.0"`} {
+		if !strings.Contains(lock, s) {
+			t.Errorf("package-lock.json lacks %s:\n%s", s, lock)
+		}
+	}
+	if strings.Contains(lock, "1.2.0") || strings.Contains(lock, `"version": "1.0.0"`) {
+		t.Errorf("package-lock.json keeps a replaced version:\n%s", lock)
+	}
+}

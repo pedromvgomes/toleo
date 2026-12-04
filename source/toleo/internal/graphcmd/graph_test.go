@@ -210,3 +210,39 @@ func TestGenericModuleSitsAtLevelZeroWithNoRequirements(t *testing.T) {
 		t.Errorf("stdout lacks the language and distribution:\n%s", r.stdout)
 	}
 }
+
+func TestTypeScriptPackagesShowTheirDistributionAndExactRequirements(t *testing.T) {
+	files := map[string]string{
+		".toleo.yaml": "version: 1\nmodules:\n  - path: packages/a\n    language: typescript\n  - path: packages/b\n    language: typescript\n" +
+			"  - path: packages/c\n    language: typescript\n    distribution: assets\n",
+		"package.json":            `{"name":"root","private":true,"workspaces":["packages/*"]}`,
+		"pnpm-lock.yaml":          "",
+		"packages/a/package.json": `{"name":"@acme/a","version":"1.2.0"}`,
+		"packages/b/package.json": `{"name":"@acme/b","private":true,"dependencies":{"@acme/a":"1.2.0"}}`,
+		"packages/c/package.json": `{"name":"@acme/c","dependencies":{"@acme/a":"^1.2.0"}}`,
+	}
+	r := runGraph(t, files, "--json")
+	if r.code != 0 {
+		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
+	}
+	var env struct {
+		Data Result `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(r.stdout), &env); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Module{}
+	for _, m := range env.Data.Modules {
+		got[m.Path] = m
+	}
+	a, b, c := got["packages/a"], got["packages/b"], got["packages/c"]
+	if a.Module != "@acme/a" || a.Language != "typescript" || a.Distribution != "registry" || a.Level != 0 || a.Go != "" {
+		t.Errorf("a = %+v, want a registry package at level 0", a)
+	}
+	if b.Distribution != "tag" || b.Level != 1 || len(b.Requires) != 1 || b.Requires[0].Path != "packages/a" || b.Requires[0].Version != "v1.2.0" {
+		t.Errorf("b = %+v, want a private, tag-distributed package requiring packages/a v1.2.0", b)
+	}
+	if c.Distribution != "assets" || c.Level != 1 || len(c.Requires) != 1 || c.Requires[0].Version != "^1.2.0" {
+		t.Errorf("c = %+v, want an assets package requiring packages/a by its range", c)
+	}
+}
