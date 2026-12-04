@@ -26,7 +26,7 @@ const (
 	modB = "module example.com/b\n\ngo 1.24.1\n\nrequire example.com/a v0.1.0\n"
 )
 
-const wantConfig = `# toleo configuration: the Go modules of this repository that toleo
+const wantConfig = `# toleo configuration: the modules of this repository that toleo
 # versions, releases and tags. Each module takes the defaults unless its entry
 # says otherwise. Written by "toleo init", which never rewrites it.
 version: 1
@@ -409,7 +409,7 @@ func TestErrorsSurfaceAsTheyAre(t *testing.T) {
 		{
 			name:  "no module to configure",
 			files: map[string]string{"README.md": "x"},
-			want:  "no go.mod found in the repository",
+			want:  "no go.mod or workspace package found in the repository",
 		},
 		{
 			name:  "scanned directory the configuration rejects",
@@ -664,5 +664,57 @@ func TestGoWorkOmitsAGenericModule(t *testing.T) {
 	}
 	if got := snapshot(t, dir)[WorkFileName]; got != wantWork {
 		t.Errorf("go.work = %q, want %q", got, wantWork)
+	}
+}
+
+func TestInitListsTheGoModulesAndTheWorkspacePackagesSorted(t *testing.T) {
+	dir := newRepo(t, map[string]string{
+		"package.json":              `{"name":"root","private":true,"workspaces":["packages/*","libs/*"]}`,
+		"package-lock.json":         `{}`,
+		"packages/web/package.json": `{"name":"web","version":"1.0.0"}`,
+		"libs/core/package.json":    `{"name":"core","version":"1.0.0"}`,
+		"libs/core/go.mod":          modA,
+		"libs/api/go.mod":           modB,
+	})
+	r := runInit(t, dir)
+	if r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.stderr)
+	}
+	got := snapshot(t, dir)[config.FileName]
+	want := "version: 1\nmodules:\n" +
+		"  - path: libs/api\n    language: go\n" +
+		"  - path: libs/core\n    language: go\n" +
+		"  - path: packages/web\n    language: typescript\n"
+	if !strings.HasSuffix(got, want) {
+		t.Errorf(".toleo.yaml = %q, want it to end with %q", got, want)
+	}
+	if work := snapshot(t, dir)[WorkFileName]; strings.Contains(work, "packages/web") {
+		t.Errorf("go.work = %q lists a TypeScript package", work)
+	}
+}
+
+func TestInitConfiguresAWorkspaceWithoutGoModules(t *testing.T) {
+	dir := newRepo(t, map[string]string{
+		"pnpm-workspace.yaml":   "packages:\n  - 'apps/*'\n",
+		"pnpm-lock.yaml":        "",
+		"apps/web/package.json": `{"name":"web"}`,
+	})
+	if r := runInit(t, dir); r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.stderr)
+	}
+	files := snapshot(t, dir)
+	if !strings.Contains(files[config.FileName], "  - path: apps/web\n    language: typescript\n") {
+		t.Errorf(".toleo.yaml = %q", files[config.FileName])
+	}
+	if _, ok := files[WorkFileName]; ok {
+		t.Error("init wrote a go.work for a repository without Go modules")
+	}
+}
+
+func TestInitReportsAWorkspaceItCannotRead(t *testing.T) {
+	dir := newRepo(t, map[string]string{"package.json": "{"})
+	r := runInit(t, dir)
+	if r.code != 1 || !strings.Contains(r.stderr, "discover workspace packages") {
+		t.Errorf("exit %d, stderr %q", r.code, r.stderr)
 	}
 }

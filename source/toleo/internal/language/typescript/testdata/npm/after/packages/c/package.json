@@ -1,0 +1,8 @@
+{
+  "name": "@acme/c",
+  "version": "0.6.0",
+  "private": true,
+  "devDependencies": {
+    "@acme/a": "1.3.0"
+  }
+}

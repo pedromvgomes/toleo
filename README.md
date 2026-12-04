@@ -42,7 +42,7 @@ From nothing to an automated release, in five steps. Run them in a clone of your
 the `gh` CLI or a `GH_TOKEN` able to open pull requests on it.
 
 1. **Install toleo**, as above.
-2. **`toleo init`** writes `.toleo.yaml` listing every Go module, the `go.work` joining them,
+2. **`toleo init`** writes `.toleo.yaml` listing every Go module and every workspace package, the `go.work` joining the Go modules,
    and the `/go.work` and `/go.work.sum` lines of `.gitignore`. Review `.toleo.yaml`, then commit
    it and the `.gitignore` change. Never commit `go.work` or `go.work.sum`.
 3. **`toleo repo sync`** writes the release pipeline into `.github/workflows/`: `toleo.yml`,
