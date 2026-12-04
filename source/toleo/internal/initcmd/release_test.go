@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	releaseConfig = "version: 1\nmodules:\n  - path: libs/a\n  - path: libs/b\n"
+	releaseConfig = "version: 1\nmodules:\n  - path: libs/a\n    language: go\n  - path: libs/b\n    language: go\n"
 	releaseModA   = "module example.com/a\n\ngo 1.22\n"
 	releaseModB   = "module example.com/b\n\ngo 1.22\n\nrequire example.com/a v0.2.0\n"
 	releaseSrcA   = "package a\n\n// Answer is the answer.\nfunc Answer() int { return 42 }\n"
@@ -360,9 +360,9 @@ func TestReleaseWithoutPlanSetsOnlyGOWORK(t *testing.T) {
 	}
 }
 
-func TestReleaseSeedsNoProxyEntryForAModuleThatIsNotFetchable(t *testing.T) {
+func TestReleaseSeedsNoProxyEntryForAModuleDistributedAsAssets(t *testing.T) {
 	r := releaseRepo(t, true)
-	r.Write(config.FileName, "version: 1\nmodules:\n  - path: libs/a\n    fetchable: false\n  - path: libs/b\n")
+	r.Write(config.FileName, "version: 1\nmodules:\n  - path: libs/a\n    language: go\n    distribution: assets\n  - path: libs/b\n    language: go\n")
 	runnerTemp := t.TempDir()
 	got := executeRelease(t, r.Path(), map[string]string{RunnerTempVar: runnerTemp}, testDeps(t, r.Runner()), "--json")
 	if got.code != 0 {
@@ -626,7 +626,7 @@ func TestProxyFilesEscapePathAndVersion(t *testing.T) {
 
 func TestReleaseReportsUnescapableModulePath(t *testing.T) {
 	r := gittest.NewRepo(t)
-	r.Write(config.FileName, "version: 1\nmodules:\n  - path: libs/a\n")
+	r.Write(config.FileName, "version: 1\nmodules:\n  - path: libs/a\n    language: go\n")
 	r.Write("libs/a/go.mod", "module example.com/a\u00e9\n\ngo 1.22\n")
 	r.Write(planfile.FileName, strings.Replace(releasePlan, "module: example.com/a", "module: example.com/a\u00e9", 1))
 	r.Commit("feat: release", ".")

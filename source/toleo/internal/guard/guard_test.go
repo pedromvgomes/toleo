@@ -240,11 +240,11 @@ func TestCheckUnpinnedSkipsStaleDependencyOnlyForTheNamedModules(t *testing.T) {
 	}
 }
 
-func TestUnpinnedNamesTheModulesThatAreNotFetchable(t *testing.T) {
+func TestUnpinnedNamesTheModulesDistributedAsAssets(t *testing.T) {
 	ws := load(t, go1, go1, go1)
-	ws.Modules[1].Config.Fetchable = true
+	ws.Modules[1].Config.Distribution = config.DistributionAssets
 	got := Unpinned(ws)
-	if len(got) != 2 || got[ws.Modules[1].Path] || !got[ws.Modules[0].Path] {
+	if len(got) != 1 || !got[ws.Modules[1].Path] {
 		t.Errorf("Unpinned() = %v", got)
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"golang.org/x/mod/module"
 	"golang.org/x/mod/semver"
 
+	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/workspace"
 )
 
@@ -86,13 +87,13 @@ func Check(ws workspace.Workspace, releasing map[string]string, tags map[string]
 	return CheckUnpinned(ws, releasing, tags, nil)
 }
 
-// Unpinned returns the module paths of the workspace modules the go command
-// cannot fetch. A release leaves a require of such a module at its existing
+// Unpinned returns the module paths of the workspace modules distributed as
+// assets, which the go command does not resolve from a registry. A release leaves a require of such a module at its existing
 // version, so the require is not judged stale.
 func Unpinned(ws workspace.Workspace) map[string]bool {
 	out := map[string]bool{}
 	for _, m := range ws.Modules {
-		if !m.Config.Fetchable {
+		if m.Config.Distribution == config.DistributionAssets {
 			out[m.Path] = true
 		}
 	}

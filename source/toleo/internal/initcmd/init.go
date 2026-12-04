@@ -330,7 +330,7 @@ func generateConfig(fsys fs.FS) ([]byte, error) {
 	b.WriteString(configHeader)
 	fmt.Fprintf(&b, "version: %d\nmodules:\n", config.SchemaVersion)
 	for _, d := range dirs {
-		fmt.Fprintf(&b, "  - path: %s\n", yamlScalar(d))
+		fmt.Fprintf(&b, "  - path: %s\n    language: %s\n", yamlScalar(d), config.LanguageGo)
 	}
 	return []byte(b.String()), nil
 }

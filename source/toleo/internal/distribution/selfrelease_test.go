@@ -231,8 +231,8 @@ func TestSelfReleaseConfigReleasesToleoWithBareFloatingTags(t *testing.T) {
 		t.Fatalf(".toleo.yaml lists %d modules, want 1", len(cfg.Modules))
 	}
 	m := cfg.Modules[0]
-	if m.Path != "source/toleo" || m.TagPrefix != "" || !m.FloatMajor || m.Fetchable {
-		t.Errorf("module = %+v, want source/toleo with bare tags, float_major and not fetchable", m)
+	if m.Path != "source/toleo" || m.TagPrefix != "" || !m.FloatMajor || m.Language != config.LanguageGo || m.Distribution != config.DistributionAssets {
+		t.Errorf("module = %+v, want source/toleo with bare tags, float_major and go assets", m)
 	}
 }
 

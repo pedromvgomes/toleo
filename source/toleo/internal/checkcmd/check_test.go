@@ -18,7 +18,7 @@ import (
 
 var update = flag.Bool("update", false, "rewrite the golden files")
 
-const listing = "version: 1\nmodules:\n  - path: a\n  - path: b\n    bump_on: [a]\n"
+const listing = "version: 1\nmodules:\n  - path: a\n    language: go\n  - path: b\n    language: go\n    bump_on: [a]\n"
 
 // clean is a repository every check passes: b requires a, both on go 1.26.
 var clean = map[string]string{
@@ -119,7 +119,7 @@ func TestUnlistedModuleFailsUntilExcluded(t *testing.T) {
 
 func TestBumpOnNamingANonEdgeFails(t *testing.T) {
 	files := with(clean, map[string]string{
-		".toleo.yaml": "version: 1\nmodules:\n  - path: a\n    bump_on: [b]\n  - path: b\n",
+		".toleo.yaml": "version: 1\nmodules:\n  - path: a\n    language: go\n    bump_on: [b]\n  - path: b\n    language: go\n",
 		"b/go.mod":    "module example.com/b\n\ngo 1.26\n",
 	})
 	r := runCheck(t, files)
@@ -149,7 +149,7 @@ func TestDivergentGoDirectivesWarnWithoutFailing(t *testing.T) {
 
 func TestDivergentGoDirectivesListInVersionOrder(t *testing.T) {
 	files := with(clean, map[string]string{
-		".toleo.yaml": listing + "  - path: c\n",
+		".toleo.yaml": listing + "  - path: c\n    language: go\n",
 		"c/go.mod":    "module example.com/c\n\ngo 1.9\n",
 	})
 	r := runCheck(t, files)
@@ -273,7 +273,7 @@ func TestErrorsExitNonZeroWithTheirCodes(t *testing.T) {
 		text  string
 	}{
 		{"missing configuration", map[string]string{"README.md": "x"}, nil, nil, CodeConfig, ".toleo.yaml"},
-		{"missing go.mod", map[string]string{".toleo.yaml": "version: 1\nmodules:\n  - path: a\n"}, nil, nil, CodeWorkspace, "a/go.mod"},
+		{"missing go.mod", map[string]string{".toleo.yaml": "version: 1\nmodules:\n  - path: a\n    language: go\n"}, nil, nil, CodeWorkspace, "a/go.mod"},
 		{"check that cannot run", clean, &failing, nil, CodeCheck, "broken: boom"},
 		{"branch that cannot be read", clean, nil, []string{"--release"}, CodeGit, "detached"},
 		{"findings", with(clean, map[string]string{"extra/go.mod": "module e\n"}), nil, nil, CodeFailed, "check found errors"},

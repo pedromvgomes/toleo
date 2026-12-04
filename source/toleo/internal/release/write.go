@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/mod/module"
 
+	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/gosum"
 	"github.com/pedromvgomes/toleo/internal/guard"
@@ -220,8 +221,8 @@ func (w *Writer) compute(p Prepared) (_ []Change, err error) {
 			return nil, err
 		}
 		for _, rel := range level {
-			// A module the go command cannot fetch has no go.sum lines to compute.
-			if !ws.Module(rel.Dir).Config.Fetchable {
+			// A module distributed as assets has no go.sum lines to compute.
+			if ws.Module(rel.Dir).Config.Distribution == config.DistributionAssets {
 				continue
 			}
 			if entries[rel.Dir], err = sc.entry(tree, commit, rel); err != nil {

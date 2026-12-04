@@ -17,8 +17,10 @@ import (
 const toleoYAML = `version: 1
 modules:
   - path: libs/a
+    language: go
     tag_prefix: libs/a/
   - path: libs/b
+    language: go
     tag_prefix: libs/b/
 `
 
@@ -223,7 +225,7 @@ func TestWorkspaceAtTheReleaseCommitMustLoad(t *testing.T) {
 		file, content string
 		want          []string
 	}{
-		"missing go.mod":   {".toleo.yaml", toleoYAML + "  - path: libs/c\n    tag_prefix: libs/c/\n", []string{"libs/c/go.mod"}},
+		"missing go.mod":   {".toleo.yaml", toleoYAML + "  - path: libs/c\n    language: go\n    tag_prefix: libs/c/\n", []string{"libs/c/go.mod"}},
 		"invalid go.mod":   {"libs/a/go.mod", "not a go.mod\n", []string{"libs/a"}},
 		"invalid bump_on":  {".toleo.yaml", strings.Replace(toleoYAML, "tag_prefix: libs/a/\n", "tag_prefix: libs/a/\n    bump_on: [libs/b]\n", 1), []string{"bump_on libs/b"}},
 		"dependency cycle": {"libs/a/go.mod", goModA + "\nrequire example.com/b v0.1.0\n", []string{"cycle"}},
@@ -241,7 +243,7 @@ func TestWorkspaceAtTheReleaseCommitMustLoad(t *testing.T) {
 // A plan file is valid in any order, so Determine orders its releases itself.
 func TestReleasesAreOrderedByLevelThenPathWhateverOrderThePlanListsThem(t *testing.T) {
 	g := gittest.NewFake()
-	cfg := "version: 1\nmodules:\n  - path: libs/a\n    tag_prefix: libs/a/\n  - path: libs/b\n    tag_prefix: libs/b/\n  - path: libs/c\n    tag_prefix: libs/c/\n"
+	cfg := "version: 1\nmodules:\n  - path: libs/a\n    language: go\n    tag_prefix: libs/a/\n  - path: libs/b\n    language: go\n    tag_prefix: libs/b/\n  - path: libs/c\n    language: go\n    tag_prefix: libs/c/\n"
 	merged := g.AddCommit("chore: release", "", ".toleo.yaml", planfile.FileName, "libs/a/go.mod", "libs/b/go.mod", "libs/c/go.mod")
 	g.SetFile(merged, ".toleo.yaml", []byte(cfg))
 	g.SetFile(merged, "libs/a/go.mod", []byte(goModA))

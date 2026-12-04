@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/git/gittest"
 	"github.com/pedromvgomes/toleo/internal/output"
 )
@@ -191,10 +192,10 @@ func TestVerifyMatchesTheGoSumLinesOfTheDependents(t *testing.T) {
 	}
 }
 
-func TestVerifySkipsModulesThatAreNotFetchable(t *testing.T) {
+func TestVerifySkipsModulesDistributedAsAssets(t *testing.T) {
 	r := verifyRepo(goSumB)
 	targets := r.targets(t)
-	targets[0].Workspace.Module(targets[0].Path).Config.Fetchable = false
+	targets[0].Workspace.Module(targets[0].Path).Config.Distribution = config.DistributionAssets
 	run := &fakeGo{respond: bothServed}
 	v, err := Verify(t.Context(), r.deps(t, run, newClock()), targets, VerifyOptions{})
 	if err != nil {
@@ -209,11 +210,11 @@ func TestVerifySkipsModulesThatAreNotFetchable(t *testing.T) {
 	}
 }
 
-func TestVerifyOfOnlyUnfetchableModulesRunsNothing(t *testing.T) {
+func TestVerifyOfOnlyAssetModulesRunsNothing(t *testing.T) {
 	r := verifyRepo(goSumB)
 	targets := r.targets(t)
 	for _, tg := range targets {
-		tg.Workspace.Module(tg.Path).Config.Fetchable = false
+		tg.Workspace.Module(tg.Path).Config.Distribution = config.DistributionAssets
 	}
 	run := &fakeGo{respond: bothServed}
 	v, err := Verify(t.Context(), r.deps(t, run, newClock()), targets, VerifyOptions{Build: true})

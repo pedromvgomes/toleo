@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/mod/semver"
 
+	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/workspace"
@@ -246,15 +247,15 @@ type download struct {
 // working tree: building today's code against the dependency graph of an
 // older tag would report on a release that was never made.
 //
-// A target of a module that is not fetchable (see [config.Module]) is left out:
-// the go command cannot download it from its origin, so it is neither verified
+// A target of a module distributed as assets (see [config.Module]) is left out:
+// the go command does not resolve it from a registry, so it is neither verified
 // nor built, and it does not appear in [Verification.Verified].
 //
 // Every go run stops when ctx is done.
 func Verify(ctx context.Context, d VerifyDeps, targets []Target, o VerifyOptions) (Verification, error) {
 	out := Verification{Verified: []Verified{}, OK: true}
 	targets = slices.DeleteFunc(slices.Clone(targets), func(t Target) bool {
-		return !t.Workspace.Module(t.Path).Config.Fetchable
+		return t.Workspace.Module(t.Path).Config.Distribution == config.DistributionAssets
 	})
 	if len(targets) == 0 {
 		return out, nil

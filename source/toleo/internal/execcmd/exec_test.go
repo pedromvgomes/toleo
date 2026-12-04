@@ -30,15 +30,20 @@ import (
 const toleoYAML = `version: 1
 modules:
   - path: libs/a
+    language: go
     tag_prefix: libs/a/
   - path: libs/b
+    language: go
     tag_prefix: libs/b/
   - path: libs/c
+    language: go
     tag_prefix: libs/c/
     bump_on: [libs/b]
   - path: libs/d
+    language: go
     tag_prefix: libs/d/
   - path: libs/e
+    language: go
     tag_prefix: libs/e/
 `
 
@@ -615,7 +620,7 @@ func TestWorkDirDefaultsToTheCurrentDirectory(t *testing.T) {
 
 func TestExecRunsARealShellInEachChangedModule(t *testing.T) {
 	repo := gittest.NewRepo(t)
-	repo.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: one\n  - path: two\n")
+	repo.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: one\n    language: go\n  - path: two\n    language: go\n")
 	repo.Write("one/go.mod", "module example.com/one\n\ngo 1.22\n")
 	repo.Write("two/go.mod", "module example.com/two\n\ngo 1.22\n\nrequire example.com/one v0.1.0\n")
 	repo.Commit("feat: start", ".")

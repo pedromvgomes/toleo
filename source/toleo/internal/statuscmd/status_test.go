@@ -24,11 +24,14 @@ var update = flag.Bool("update", false, "rewrite the golden files")
 const toleoYAML = `version: 1
 modules:
   - path: libs/a
+    language: go
     tag_prefix: libs/a/
   - path: libs/b
+    language: go
     tag_prefix: libs/b/
     bump_on: [libs/a]
   - path: libs/c
+    language: go
     tag_prefix: libs/c/
 `
 
@@ -157,7 +160,7 @@ func TestJSONOutputMatchesTheSchema(t *testing.T) {
 
 func TestMajorMigrationIsReportedInJSONAndHumanOutput(t *testing.T) {
 	r := gittest.NewRepo(t)
-	r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n    tag_prefix: a/\n  - path: b\n    tag_prefix: b/\n")
+	r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n    language: go\n    tag_prefix: a/\n  - path: b\n    language: go\n    tag_prefix: b/\n")
 	r.Write("a/go.mod", "module example.com/a\n")
 	r.Write("b/go.mod", "module example.com/b\n")
 	r.Commit("chore: start", ".")
@@ -249,7 +252,7 @@ func TestCleanWorkspacePrintsEveryModuleClean(t *testing.T) {
 
 func TestUntaggedModuleShowsDashForItsCurrentVersion(t *testing.T) {
 	r := gittest.NewRepo(t)
-	r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n")
+	r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n    language: go\n")
 	r.Write("a/go.mod", "module example.com/a\n")
 	r.Commit("feat: start", ".")
 	got := execute(t, r.Path())
@@ -297,7 +300,7 @@ func TestErrorsExitNonZeroWithTheirCodes(t *testing.T) {
 		{"missing configuration", t.TempDir(), nil, CodeConfig},
 		{"missing go.mod", func() string {
 			r := gittest.NewRepo(t)
-			r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n")
+			r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n    language: go\n")
 			return r.Path()
 		}(), nil, CodeWorkspace},
 		{"not a repository", notRepo, nil, CodeGit},
@@ -306,7 +309,7 @@ func TestErrorsExitNonZeroWithTheirCodes(t *testing.T) {
 			r := gittest.NewRepo(t)
 			r.Write("README.md", "x\n")
 			r.Commit("chore: start", ".")
-			r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n")
+			r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n    language: go\n")
 			r.Write("a/go.mod", "module example.com/a\n")
 			return r.Path()
 		}(), nil, CodeGit},

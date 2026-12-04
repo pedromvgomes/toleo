@@ -12,9 +12,10 @@ exclude:
   - docs/spikes
 modules:
   # The module path is the repository, not this directory, so its tags are bare vX.Y.Z and the
-  # floating v1 follows the latest v1.x.y. The go command cannot fetch a module whose path is not
-  # the directory that holds it, so publish does not try.
+  # floating v1 follows the latest v1.x.y. The go command cannot resolve a module whose path is not
+  # the directory that holds it, so it is distributed as release assets and publish does not try.
   - path: source/toleo
+    language: go
     tag_prefix: ""
     float_major: true
-    fetchable: false
+    distribution: assets

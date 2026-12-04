@@ -337,7 +337,7 @@ func TestHelpListsEveryCommand(t *testing.T) {
 
 func TestCheckReportsGuardrailViolations(t *testing.T) {
 	r := gittest.NewRepo(t)
-	r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n  - path: b\n")
+	r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n    language: go\n  - path: b\n    language: go\n")
 	r.Write("a/go.mod", "module example.com/a\n\ngo 1.26\n")
 	r.Write("b/go.mod", "module example.com/b\n\ngo 1.26\n\nreplace example.com/a => ../a\n")
 	r.Commit("chore: start", ".")
@@ -349,7 +349,7 @@ func TestCheckReportsGuardrailViolations(t *testing.T) {
 
 func TestVerifyReportsTheModulesOfAGitRepository(t *testing.T) {
 	r := gittest.NewRepo(t)
-	r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n")
+	r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n    language: go\n")
 	r.Write("a/go.mod", "module example.com/a\n\ngo 1.26\n")
 	r.Commit("chore: start", ".")
 	got := runIn(t, testDeps(t, newServer(t)), r.Path(), "verify")
@@ -360,7 +360,7 @@ func TestVerifyReportsTheModulesOfAGitRepository(t *testing.T) {
 
 func TestReleaseWritesTheReleaseOfAGitRepository(t *testing.T) {
 	r := gittest.NewRepo(t)
-	r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n")
+	r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n    language: go\n")
 	r.Write("a/go.mod", "module example.com/a\n\ngo 1.26\n")
 	r.Commit("feat: start", ".")
 	got := runIn(t, testDeps(t, newServer(t)), r.Path(), "release", "--no-pr", "--yes")
@@ -374,7 +374,7 @@ func TestReleaseWritesTheReleaseOfAGitRepository(t *testing.T) {
 
 func TestExecDryRunListsTheChangedModulesInLevelOrder(t *testing.T) {
 	r := gittest.NewRepo(t)
-	r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n  - path: b\n")
+	r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n    language: go\n  - path: b\n    language: go\n")
 	r.Write("a/go.mod", "module example.com/a\n\ngo 1.26\n")
 	r.Write("b/go.mod", "module example.com/b\n\ngo 1.26\n\nrequire example.com/a v0.1.0\n")
 	r.Commit("feat: start", ".")
@@ -387,7 +387,7 @@ func TestExecDryRunListsTheChangedModulesInLevelOrder(t *testing.T) {
 
 func TestPublishWithoutAPlanHasNothingToRelease(t *testing.T) {
 	r := gittest.NewRepo(t)
-	r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n")
+	r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n    language: go\n")
 	r.Write("a/go.mod", "module example.com/a\n\ngo 1.26\n")
 	r.Commit("feat: start", ".")
 	got := runIn(t, testDeps(t, newServer(t)), r.Path(), "publish", "--dry-run")
@@ -398,7 +398,7 @@ func TestPublishWithoutAPlanHasNothingToRelease(t *testing.T) {
 
 func TestRepoSyncPinsTheWorkflowsAtTheRunningRelease(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, ".toleo.yaml"), []byte("version: 1\nmodules:\n  - path: .\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".toleo.yaml"), []byte("version: 1\nmodules:\n  - path: .\n    language: go\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	d := testDeps(t, newServer(t))

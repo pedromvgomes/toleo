@@ -22,11 +22,14 @@ var update = flag.Bool("update", false, "rewrite the golden files")
 const toleoYAML = `version: 1
 modules:
   - path: libs/a
+    language: go
     tag_prefix: libs/a/
   - path: libs/b
+    language: go
     tag_prefix: libs/b/
     bump_on: [libs/a]
   - path: libs/c
+    language: go
     tag_prefix: libs/c/
 `
 
@@ -180,7 +183,7 @@ func TestGuardrailViolationFailsWithItsID(t *testing.T) {
 
 func TestUntaggedModuleCountsAsChanged(t *testing.T) {
 	r := gittest.NewRepo(t)
-	r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n")
+	r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n    language: go\n")
 	r.Write("a/go.mod", "module example.com/a\n")
 	r.Commit("feat: start", ".")
 	res := data(t, execute(t, r.Path(), "--json").stdout)
@@ -239,15 +242,15 @@ func TestErrorsExitNonZeroWithTheirCodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	cycle := gittest.NewRepo(t)
-	cycle.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n  - path: b\n")
+	cycle.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n    language: go\n  - path: b\n    language: go\n")
 	cycle.Write("a/go.mod", "module example.com/a\n\nrequire example.com/b v0.1.0\n")
 	cycle.Write("b/go.mod", "module example.com/b\n\nrequire example.com/a v0.1.0\n")
 	missingGoMod := gittest.NewRepo(t)
-	missingGoMod.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n")
+	missingGoMod.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n    language: go\n")
 	neverCommitted := gittest.NewRepo(t)
 	neverCommitted.Write("README.md", "x\n")
 	neverCommitted.Commit("chore: start", ".")
-	neverCommitted.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n")
+	neverCommitted.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n    language: go\n")
 	neverCommitted.Write("a/go.mod", "module example.com/a\n")
 	tests := []struct {
 		name string
@@ -382,10 +385,13 @@ func TestViolationsAndRequiresAreSorted(t *testing.T) {
 	r.Write(".toleo.yaml", `version: 1
 modules:
   - path: libs/c
+    language: go
     tag_prefix: libs/c/
   - path: libs/b
+    language: go
     tag_prefix: libs/b/
   - path: libs/a
+    language: go
     tag_prefix: libs/a/
 `)
 	r.Write("libs/a/go.mod", "module example.com/a\n\ngo 1.22\n\nreplace example.com/ext => ../ext\n")
