@@ -21,6 +21,8 @@ import (
 	"github.com/pedromvgomes/toleo/internal/graphcmd"
 	"github.com/pedromvgomes/toleo/internal/guard"
 	"github.com/pedromvgomes/toleo/internal/initcmd"
+	"github.com/pedromvgomes/toleo/internal/language"
+	"github.com/pedromvgomes/toleo/internal/language/gomod"
 	"github.com/pedromvgomes/toleo/internal/publish"
 	"github.com/pedromvgomes/toleo/internal/release"
 	"github.com/pedromvgomes/toleo/internal/repocmd"
@@ -108,6 +110,7 @@ func newApp(d Deps, updateCfg update.Config) *cli.App {
 	a.Add(initcmd.Command())
 	a.Add(graphcmd.Command())
 	a.Add(statuscmd.Command())
+	language.RegisterLoader(gomod.Loader{})
 	guard.Register()
 	a.Add(checkcmd.Command(checkcmd.Deps{}))
 	a.Add(verifycmd.Command(verifycmd.Deps{}))
