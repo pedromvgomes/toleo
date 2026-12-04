@@ -374,3 +374,15 @@ func TestVerifySendsNPMTokenOnlyToTheRegistryItNames(t *testing.T) {
 		t.Errorf("requests = %q, want %q", got, want)
 	}
 }
+
+func TestVerifySendsNPMTokenToTheDefaultRegistryWhenNoneIsNamed(t *testing.T) {
+	var auth string
+	client := roundTrip(func(r *http.Request) (*http.Response, error) {
+		auth = r.Header.Get("Authorization")
+		return response(http.StatusOK, `{}`), nil
+	})
+	got, err := verifyOne(t, newClock(), client, map[string]string{"NPM_TOKEN": "s3cret"}, targetOf(manifestFor("")), 0)
+	if err != nil || len(got) != 1 || auth != "Bearer s3cret" {
+		t.Errorf("Verify = %+v, %v with Authorization %q; want the token sent to %s", got, err, auth, DefaultRegistry)
+	}
+}

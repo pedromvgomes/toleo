@@ -197,7 +197,7 @@ func Command(d CommandDeps) *spec.Command {
 			"hashes equal to those its release commit records in its workspace dependents. A\n" +
 			"TypeScript package is looked up on its registry and must record no gitHead or the\n" +
 			"release commit; NPM_TOKEN is sent as a bearer token to the registry NPM_REGISTRY\n" +
-			"names, else npmjs.org, over https only. --build also\n" +
+			"names, else npmjs.org, over https or to a loopback host only. --build also\n" +
 			"builds every released dependent with a clean module cache; it builds the working\n" +
 			"tree, so it refuses a tag whose commit is not HEAD, and stops each build still\n" +
 			"running after --timeout. A verification that fails still prints what the run\n" +
