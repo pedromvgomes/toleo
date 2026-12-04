@@ -265,3 +265,17 @@ func TestStageResolvedAppliesAdditionsToTheBaseline(t *testing.T) {
 		t.Error("changing a resolved map changed the baseline")
 	}
 }
+
+func TestUnknownLanguageListsTheDeclarableLanguagesInOrder(t *testing.T) {
+	saved := Distributions
+	t.Cleanup(func() { Distributions = saved })
+	Distributions = map[string]DistributionSet{
+		"zz": {Default: DistributionTag, Supported: []string{DistributionTag}},
+		"go": saved[LanguageGo],
+		"aa": {Default: DistributionTag, Supported: []string{DistributionTag}},
+	}
+	_, err := Parse([]byte("version: 1\nmodules:\n  - path: a\n    language: cobol\n"))
+	if err == nil || !strings.Contains(err.Error(), "use one of aa, go, zz") {
+		t.Errorf("error = %v, want the languages listed as aa, go, zz", err)
+	}
+}
