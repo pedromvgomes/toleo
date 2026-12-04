@@ -162,8 +162,8 @@ not released, and `toleo check` reports it.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `path` | path | none, required | The module's directory. |
-| `language` | string | none, required | The module's language: `go`. |
-| `distribution` | string | the language's default | How the module's releases reach their consumers: `registry` or `assets` for `go`. |
+| `language` | string | none, required | The module's language: `go` or `generic`. |
+| `distribution` | string | the language's default | How the module's releases reach their consumers: `registry` or `assets` for `go`, `tag` or `assets` for `generic`. |
 | `tag_prefix` | string | `path` | What precedes the version in the module's tag names. |
 | `bump_on` | `all` or list of module paths | `defaults.bump_on` | Dependencies whose release forces a patch release of this module. |
 | `initial_version` | semver string | `defaults.initial_version` | The first version suggested for the module. |
@@ -234,8 +234,15 @@ A boolean, `false` unless set. When `true`, `toleo publish` moves a floating maj
 
 ### `language`
 
-Required. The language of the module's ecosystem. `go` is the only value. Any other value is an
-error.
+Required. The language of the module's ecosystem: `go` or `generic`. Any other value is an error.
+
+A `generic` module is a folder with no manifest, versioned by its tags alone. Its name is its
+directory, it requires nothing, so no other module has it as a dependency and `bump_on` cannot name
+it, and every major is admitted, so a `v2.0.0` tag is its latest version and no release migrates it.
+It is shown in `toleo status` and `toleo graph`, released with a changelog and a plan entry, tagged
+and given a GitHub Release like any module, and no language stage runs for it: nothing is pinned,
+sealed, resolved, verified or checked, and `go.work` leaves it out. The history of an untagged
+generic module starts at the first commit under its directory.
 
 ### `distribution`
 
@@ -256,8 +263,10 @@ supported ones, such as `go: registry, assets`.
 | Language | Default | Supported |
 |---|---|---|
 | `go` | `registry` | `registry`, `assets` |
+| `generic` | `tag` | `tag`, `assets` |
 
-`registry` is a Go module the go command resolves from its tag. `assets` is a Go module the go
+`tag` publishes nothing beyond the tag and its GitHub Release; `assets` also attaches built files
+to the Release. `registry` is a Go module the go command resolves from its tag. `assets` is a Go module the go
 command does not resolve, such as one whose path is not its directory in the repository: nothing
 that needs its released versions to resolve from the network is done for it, so there are no
 `go.sum` lines in its dependents, no seeded proxy entry and no network verification, and its
@@ -274,7 +283,7 @@ A problem is reported with the line it is on. Examples of messages:
 | `version: must be 1` | An unknown schema version. |
 | `modules[0].path: is required` | A module entry without a path. |
 | `modules[0].language: is required` | A module entry without a language. |
-| `modules[0].language: unknown language "cobol": use one of go` | A language toleo does not support. |
+| `modules[0].language: unknown language "cobol": use one of generic, go` | A language toleo does not support. |
 | `modules[0].distribution: "tag" is not supported for go; supported: go: registry, assets` | A distribution the language does not support. |
 | `modules[1].path: duplicates modules[0].path` | The same path listed twice. |
 | `modules[1].tag_prefix: duplicates modules[0].tag_prefix "libs/"` | Two modules share a prefix. |

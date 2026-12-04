@@ -22,6 +22,7 @@ import (
 	"github.com/pedromvgomes/toleo/internal/graphcmd"
 	"github.com/pedromvgomes/toleo/internal/initcmd"
 	"github.com/pedromvgomes/toleo/internal/language"
+	"github.com/pedromvgomes/toleo/internal/language/generic"
 	"github.com/pedromvgomes/toleo/internal/language/golang"
 	"github.com/pedromvgomes/toleo/internal/language/gomod"
 	"github.com/pedromvgomes/toleo/internal/publish"
@@ -113,6 +114,8 @@ func newApp(d Deps, updateCfg update.Config) *cli.App {
 	a.Add(statuscmd.Command())
 	language.RegisterLoader(gomod.Loader{})
 	language.RegisterStages(config.LanguageGo, golang.Stages{})
+	language.RegisterLoader(generic.Loader{})
+	language.RegisterStages(config.LanguageGeneric, generic.Stages{})
 	a.Add(checkcmd.Command(checkcmd.Deps{}))
 	a.Add(verifycmd.Command(verifycmd.Deps{}))
 	a.Add(release.Command(release.CommandDeps{Now: d.Now}))

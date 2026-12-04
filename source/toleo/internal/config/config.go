@@ -50,6 +50,9 @@ const (
 // The languages a module may declare.
 const (
 	LanguageGo = "go"
+	// LanguageGeneric is a folder without a manifest, versioned by its tags
+	// alone.
+	LanguageGeneric = "generic"
 )
 
 // The ways a module's releases reach their consumers.
@@ -77,6 +80,10 @@ var Distributions = map[string]DistributionSet{
 	LanguageGo: {
 		Default:   DistributionRegistry,
 		Supported: []string{DistributionRegistry, DistributionAssets},
+	},
+	LanguageGeneric: {
+		Default:   DistributionTag,
+		Supported: []string{DistributionTag, DistributionAssets},
 	},
 }
 

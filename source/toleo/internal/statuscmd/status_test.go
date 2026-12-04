@@ -382,3 +382,53 @@ func TestSinceLimitsASubModuleToItsDirectoryAndTheRootModuleToNothing(t *testing
 		t.Errorf("Log paths = %q, want nil for the root module and [sub] for sub", rec.paths)
 	}
 }
+
+func TestGenericModuleShowsWithItsLanguageAndNextVersion(t *testing.T) {
+	r := gittest.NewRepo(t)
+	r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n    language: go\n    tag_prefix: a/\n  - path: docs\n    language: generic\n    tag_prefix: docs/\n")
+	r.Write("a/go.mod", "module example.com/a\n")
+	r.Write("docs/readme.md", "hi\n")
+	r.Commit("chore: start", ".")
+	r.Tag("a/v0.1.0")
+	r.Tag("docs/v2.0.0")
+	r.Write("docs/more.md", "more\n")
+	r.Commit("feat: more docs", "docs")
+
+	js := execute(t, r.Path(), "--json")
+	if js.code != 0 {
+		t.Fatalf("exit %d, stderr %q", js.code, js.stderr)
+	}
+	var env struct {
+		Data Result `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(js.stdout), &env); err != nil {
+		t.Fatal(err)
+	}
+	var docs Module
+	for _, m := range env.Data.Modules {
+		if m.Path == "docs" {
+			docs = m
+		}
+	}
+	if docs.Language != "generic" || docs.Distribution != "tag" {
+		t.Errorf("docs = %+v, want language generic and distribution tag", docs)
+	}
+	if docs.Current != "v2.0.0" || docs.Next != "v2.1.0" || docs.MajorMigration != nil {
+		t.Errorf("docs = %+v, want v2.0.0 to v2.1.0 with no migration", docs)
+	}
+	if !strings.Contains(js.stdout, `"language": "generic"`) || !strings.Contains(js.stdout, `"distribution": "tag"`) {
+		t.Errorf("stdout lacks the language and distribution:\n%s", js.stdout)
+	}
+
+	r.Write("docs/break.md", "break\n")
+	r.Commit("feat!: break the docs", "docs")
+	js = execute(t, r.Path(), "--json")
+	if err := json.Unmarshal([]byte(js.stdout), &env); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range env.Data.Modules {
+		if m.Path == "docs" && (m.Next != "v3.0.0" || m.MajorMigration != nil) {
+			t.Errorf("docs = %+v, want v3.0.0 with no migration", m)
+		}
+	}
+}

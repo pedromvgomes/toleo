@@ -2,6 +2,7 @@ package history
 
 import (
 	"errors"
+	"os"
 	"path"
 	"reflect"
 	"strings"
@@ -535,5 +536,45 @@ func TestCollectStartsAnUntaggedModuleWithoutAManifestAtItsFirstCommit(t *testin
 	}
 	if s := shas(got.Commits); !reflect.DeepEqual(s, []string{c3, c2}) {
 		t.Errorf("Commits = %v, want %v", s, []string{c3, c2})
+	}
+}
+
+func TestCollectTakesTheLatestTagOfAnyMajorForAGenericModule(t *testing.T) {
+	r := gittest.NewRepo(t)
+	r.Write("docs/a.md", "a\n")
+	c1 := r.Commit("docs: add a", "docs")
+	r.Write("other/b.md", "b\n")
+	r.Commit("docs: add b", "other")
+	r.Write("docs/c.md", "c\n")
+	c3 := r.Commit("feat: add c", "docs")
+
+	cfg := config.Config{Modules: []config.Module{{
+		Path: "docs", Language: config.LanguageGeneric, Distribution: config.DistributionTag, TagPrefix: "docs/",
+	}}}
+	load := func() Module {
+		t.Helper()
+		ws, err := workspace.Load(os.DirFS(r.Path()), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := Collect(r.Git(), *ws, "HEAD")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h.Modules[0]
+	}
+
+	untagged := load()
+	if untagged.StartKind != FromGoMod || untagged.Start != c1 || !reflect.DeepEqual(shas(untagged.Commits), []string{c3, c1}) {
+		t.Errorf("untagged = %+v, want a start at the first commit under the directory", summarise(History{Modules: []Module{untagged}}))
+	}
+
+	r.Tag("docs/v1.4.0")
+	r.Tag("docs/v2.0.0")
+	r.Write("docs/d.md", "d\n")
+	c4 := r.Commit("fix: add d", "docs")
+	tagged := load()
+	if tagged.Version != "v2.0.0" || tagged.StartKind != FromTag || !reflect.DeepEqual(shas(tagged.Commits), []string{c4}) {
+		t.Errorf("tagged = %+v, want v2.0.0 as the latest version", summarise(History{Modules: []Module{tagged}}))
 	}
 }

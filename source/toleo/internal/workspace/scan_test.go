@@ -144,3 +144,26 @@ func TestValidateRejectsATransitiveDependencyInBumpOn(t *testing.T) {
 		t.Errorf("Validate = %v", err)
 	}
 }
+
+func TestValidateRejectsBumpOnThatNamesAGenericModule(t *testing.T) {
+	fsys := diamond()
+	fsys["docs/index.md"] = &fstest.MapFile{Data: []byte("hi\n")}
+	cfg := withBumpOn(map[string]config.BumpOn{"libs/b": {Modules: []string{"docs"}}},
+		"libs/a", "libs/b", "services/c", "docs")
+	cfg.Modules[3].Language = config.LanguageGeneric
+	w := mustLoad(t, fsys, cfg)
+	docs := w.Module("docs")
+	if docs.Major() != 0 || len(docs.Requires) != 0 || docs.ManifestPath != "" {
+		t.Errorf("docs = %+v, want major 0, no requirements and no manifest", docs)
+	}
+	if got := dirs(w.BumpOn(w.Module("libs/b"))); len(got) != 0 {
+		t.Errorf("BumpOn(b) = %v, want none", got)
+	}
+	err := w.Validate()
+	if err == nil || !strings.Contains(err.Error(), "module libs/b: bump_on docs is not a direct dependency") {
+		t.Errorf("Validate = %v, want bump_on docs refused", err)
+	}
+	if got := dirs(w.Dependents(docs)); len(got) != 0 {
+		t.Errorf("Dependents(docs) = %v, want none", got)
+	}
+}

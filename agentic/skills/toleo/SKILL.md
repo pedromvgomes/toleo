@@ -1,7 +1,7 @@
 ---
 name: toleo
 description: |
-  Work in a multi-module Go repository released with toleo: independent versions per module,
+  Work in a multi-module repository of Go and generic modules released with toleo: independent versions per module,
   release pull requests built from Conventional Commits, and tags made in dependency order when
   that pull request merges. Covers `.toleo.yaml`, `go.work`, adding a module, commit messages
   and pull request titles, reading which modules changed and what they would release as, and
@@ -12,10 +12,10 @@ description: |
 
 # toleo
 
-toleo releases each Go module of the repository on its own version. `toleo release`
+toleo releases each module of the repository, Go or generic, on its own version. `toleo release`
 proposes the next versions from the Conventional Commits since each module's latest release and
-opens a release pull request carrying the updated `go.mod` and `go.sum` files, the changelogs
-and the release plan. Merging that pull request is the release: CI tags every planned module in
+opens a release pull request carrying the updated `go.mod` and `go.sum` files of Go modules, the
+changelogs and the release plan. Merging that pull request is the release: CI tags every planned module in
 dependency order and creates its GitHub Release.
 
 Every `toleo` command below runs from the repository root.
@@ -24,12 +24,15 @@ Every `toleo` command below runs from the repository root.
 
 - A module is named by its folder, relative to the repository root (`libs/foo`, or `.` for a
   module at the root). Every module toleo releases is listed under `modules:` in
-  `.toleo.yaml`, each by its `path:` and `language:` (`distribution:` is optional); a directory with a `go.mod` that is not a released
+  `.toleo.yaml`, each by its `path:` and `language:` (`go` or `generic`; `distribution:` is
+  optional). A `generic` module is a folder with no manifest, versioned by its tags alone: it
+  requires nothing, so no `bump_on` can name it and `go.work` leaves it out, and no stage runs
+  for it; its distribution is `tag` (the default) or `assets`. A directory with a `go.mod` that is not a released
   module goes under `exclude:`. `toleo check` fails on a `go.mod` that is in neither list.
 - Flags that take modules (`--bump`, `--skip`, `--migrate`, `--notes`, and `--module` of
   `toleo exec`) take these folders, comma-separated.
 - Run `toleo init` after cloning and after adding a module. It writes `go.work`, which uses
-  every listed module, and the `/go.work` and `/go.work.sum` lines of `.gitignore`. When
+  every listed Go module, and the `/go.work` and `/go.work.sum` lines of `.gitignore`. When
   `.toleo.yaml` does not exist it writes one listing every module it finds; an existing
   `.toleo.yaml` is never changed, so a new module is added to `modules:` by hand first.
   `toleo init --check` writes nothing and exits non-zero when a file is out of date.

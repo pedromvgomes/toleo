@@ -75,7 +75,8 @@ message includes the body.
   its `require` line for that dependency is rewritten to the planned version, whatever its `bump_on`
   says.
 - A `bump_on` entry that is not a `go.mod` edge of the module is a configuration error, which
-  `toleo check` reports instead of ignoring it.
+  `toleo check` reports instead of ignoring it. A `generic` module has no edges, so `bump_on` cannot
+  name it.
 
 ## First releases
 
@@ -87,7 +88,8 @@ changes from.
 - The suggested first version is `v0.1.0`, or the module's `initial_version`, or the one in
   `defaults`, when set.
 
-A module that moved, or was imported with history, sets `bootstrap_sha` to avoid inheriting
+A `generic` module has no manifest, so the history of an untagged one starts at the first commit
+under its directory. A module that moved, or was imported with history, sets `bootstrap_sha` to avoid inheriting
 unrelated commits. Adopting toleo in an existing repository needs no tags beforehand. A module
 with tags only of an earlier major than its module path admits starts after the latest of those
 tags.
@@ -115,7 +117,8 @@ marks the migration, and `toleo status --json` carries `major_migration`. The gu
 `major-path-mismatch` rejects a release whose major disagrees with its module path.
 
 When looking for a module's latest release, only tags within the major its module path admits count:
-a path ending in `/vN` takes only `vN` tags, and a path with no suffix takes `v0` and `v1` tags.
+a path ending in `/vN` takes only `vN` tags, and a path with no suffix takes `v0` and `v1` tags. A
+`generic` module admits every major, so its latest tag of any major counts and it never migrates.
 
 ## Floating major tags
 
