@@ -4,10 +4,13 @@ exclude:
   - libs
 modules:
   - path: libs/a
+    language: go
     tag_prefix: p/
     bootstrap_sha: zzz
   - path: libs/a
+    language: go
   - path: libs/b
+    language: go
     tag_prefix: p/
     bump_on: [nowhere]
     initial_version: nope

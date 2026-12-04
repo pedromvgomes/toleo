@@ -32,7 +32,7 @@ func context(t *testing.T, bRequire, bExtra string, release bool, files fstest.M
 	for name, f := range files {
 		fsys[name] = f
 	}
-	cfg := config.Config{Modules: []config.Module{{Path: "a", TagPrefix: "a/", Fetchable: true}, {Path: "b", Fetchable: true}}}
+	cfg := config.Config{Modules: []config.Module{{Path: "a", TagPrefix: "a/"}, {Path: "b"}}}
 	ws, err := workspace.Load(fsys, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -143,7 +143,7 @@ func TestRegisterAddsTheCheckToToleoCheckOnce(t *testing.T) {
 	Register()
 	dir := t.TempDir()
 	files := map[string]string{
-		".toleo.yaml": "version: 1\nmodules:\n  - path: a\n  - path: b\n",
+		".toleo.yaml": "version: 1\nmodules:\n  - path: a\n    language: go\n  - path: b\n    language: go\n",
 		"a/go.mod":    "module example.com/a\n\ngo 1.26\n",
 		"b/go.mod":    "module example.com/b\n\ngo 1.26\n\nreplace example.com/a => ../a\n",
 	}

@@ -53,28 +53,32 @@ func TestParseFullFileAppliesEveryKey(t *testing.T) {
 				InitialVersion: "v0.2.0",
 				BootstrapSHA:   "0123abcdEF",
 				FloatMajor:     true,
-				Fetchable:      true,
+				Language:       LanguageGo,
+				Distribution:   DistributionRegistry,
 			},
 			{
 				Path:           "libs/b",
 				TagPrefix:      "libs/b/",
 				BumpOn:         BumpOn{Modules: []string{"libs/b"}},
 				InitialVersion: "v1.0.0",
-				Fetchable:      true,
+				Language:       LanguageGo,
+				Distribution:   DistributionRegistry,
 			},
 			{
 				Path:           "libs/c",
 				TagPrefix:      "libs/c/",
 				BumpOn:         BumpOn{},
 				InitialVersion: "v1.0.0",
-				Fetchable:      false,
+				Language:       LanguageGo,
+				Distribution:   DistributionAssets,
 			},
 			{
 				Path:           ".",
 				TagPrefix:      "",
 				BumpOn:         BumpOn{Modules: []string{"libs/b"}},
 				InitialVersion: "v1.0.0",
-				Fetchable:      true,
+				Language:       LanguageGo,
+				Distribution:   DistributionRegistry,
 			},
 		},
 	}
@@ -110,8 +114,8 @@ func TestParseRootModuleHasBareTags(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []Module{
-		{Path: ".", TagPrefix: "", BumpOn: BumpOn{All: true}, InitialVersion: DefaultInitialVersion, Fetchable: true},
-		{Path: "libs/a", TagPrefix: "libs/a/", BumpOn: BumpOn{Modules: []string{"."}}, InitialVersion: DefaultInitialVersion, Fetchable: true},
+		{Path: ".", TagPrefix: "", BumpOn: BumpOn{All: true}, InitialVersion: DefaultInitialVersion, Language: LanguageGo, Distribution: DistributionRegistry},
+		{Path: "libs/a", TagPrefix: "libs/a/", BumpOn: BumpOn{Modules: []string{"."}}, InitialVersion: DefaultInitialVersion, Language: LanguageGo, Distribution: DistributionRegistry},
 	}
 	if !reflect.DeepEqual(got.Modules, want) {
 		t.Errorf("modules mismatch : got %#v, want %#v", got.Modules, want)
@@ -259,5 +263,19 @@ func TestStageResolvedAppliesAdditionsToTheBaseline(t *testing.T) {
 	got["contents"] = "write"
 	if StageBaseline["contents"] != "read" {
 		t.Error("changing a resolved map changed the baseline")
+	}
+}
+
+func TestUnknownLanguageListsTheDeclarableLanguagesInOrder(t *testing.T) {
+	saved := Distributions
+	t.Cleanup(func() { Distributions = saved })
+	Distributions = map[string]DistributionSet{
+		"zz": {Default: DistributionTag, Supported: []string{DistributionTag}},
+		"go": saved[LanguageGo],
+		"aa": {Default: DistributionTag, Supported: []string{DistributionTag}},
+	}
+	_, err := Parse([]byte("version: 1\nmodules:\n  - path: a\n    language: cobol\n"))
+	if err == nil || !strings.Contains(err.Error(), "use one of aa, go, zz") {
+		t.Errorf("error = %v, want the languages listed as aa, go, zz", err)
 	}
 }

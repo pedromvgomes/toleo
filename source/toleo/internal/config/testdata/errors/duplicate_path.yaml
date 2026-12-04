@@ -1,5 +1,8 @@
 version: 1
 modules:
   - path: libs/a
+    language: go
   - path: libs/b
+    language: go
   - path: libs/a
+    language: go

@@ -25,14 +25,18 @@ import (
 const toleoYAML = `version: 1
 modules:
   - path: libs/a
+    language: go
     tag_prefix: libs/a/
   - path: libs/b
+    language: go
     tag_prefix: libs/b/
     bump_on: [libs/a]
   - path: libs/c
+    language: go
     tag_prefix: libs/c/
     bump_on: all
   - path: libs/d
+    language: go
     tag_prefix: libs/d/
 `
 
@@ -599,7 +603,7 @@ func TestPrepareFailsAtTheStepThatFails(t *testing.T) {
 		{
 			name: "migrated path taken by another module",
 			fsys: edit(func(f fstest.MapFS) {
-				f[".toleo.yaml"] = &fstest.MapFile{Data: []byte(toleoYAML + "  - path: libs/a2\n    tag_prefix: libs/a2/\n")}
+				f[".toleo.yaml"] = &fstest.MapFile{Data: []byte(toleoYAML + "  - path: libs/a2\n    language: go\n    tag_prefix: libs/a2/\n")}
 				f["libs/a2/go.mod"] = &fstest.MapFile{Data: []byte("module example.com/a/v2\n\ngo 1.22\n")}
 			}),
 			git: func() *gittest.Fake {
@@ -827,8 +831,8 @@ func TestModuleWhosePathAlreadyCarriesTheNewMajorDoesNotMigrate(t *testing.T) {
 func migrationRepo(t *testing.T) *gittest.Repo {
 	t.Helper()
 	r := gittest.NewRepo(t)
-	r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: libs/a\n    tag_prefix: libs/a/\n  - path: libs/b\n    tag_prefix: libs/b/\n"+
-		"  - path: libs/c\n    tag_prefix: libs/c/\n")
+	r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: libs/a\n    language: go\n    tag_prefix: libs/a/\n  - path: libs/b\n    language: go\n    tag_prefix: libs/b/\n"+
+		"  - path: libs/c\n    language: go\n    tag_prefix: libs/c/\n")
 	r.Write("libs/a/go.mod", "module example.com/a\n\ngo 1.22\n\nrequire example.com/c v0.1.0\n")
 	r.Write("libs/c/go.mod", "module example.com/c\n\ngo 1.22\n")
 	r.Write("libs/c/c.go", "package c\n")

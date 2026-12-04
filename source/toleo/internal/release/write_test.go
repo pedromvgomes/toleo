@@ -27,10 +27,13 @@ import (
 const writeConfig = `version: 1
 modules:
   - path: libs/a
+    language: go
     tag_prefix: libs/a/
   - path: libs/b
+    language: go
     tag_prefix: libs/b/
   - path: libs/c
+    language: go
     tag_prefix: libs/c/
 `
 
@@ -262,10 +265,10 @@ func TestWriteProducesTheReleaseCommitsTreesAndGoSums(t *testing.T) {
 	}
 }
 
-func TestWriteComputesNoGoSumLinesForAModuleThatIsNotFetchable(t *testing.T) {
+func TestWriteComputesNoGoSumLinesForAModuleDistributedAsAssets(t *testing.T) {
 	r := releaseRepo(t)
-	r.Write(".toleo.yaml", strings.Replace(writeConfig, "    tag_prefix: libs/a/\n", "    tag_prefix: libs/a/\n    fetchable: false\n", 1))
-	r.Commit("chore: a is not fetchable", ".")
+	r.Write(".toleo.yaml", strings.Replace(writeConfig, "    tag_prefix: libs/a/\n", "    tag_prefix: libs/a/\n    distribution: assets\n", 1))
+	r.Commit("chore: a is distributed as assets", ".")
 	if err := newTestWriter(r, nil, nil, output.Real{}).Write(preparedAt(t, r, releases())); err != nil {
 		t.Fatal(err)
 	}
@@ -279,18 +282,18 @@ func TestWriteComputesNoGoSumLinesForAModuleThatIsNotFetchable(t *testing.T) {
 	}
 	got := readFile(t, r, "libs/c/go.sum")
 	if strings.Contains(got, "example.com/a v0.2.0") {
-		t.Errorf("libs/c/go.sum holds lines of the module that is not fetchable:\n%s", got)
+		t.Errorf("libs/c/go.sum holds lines of the module distributed as assets:\n%s", got)
 	}
 	if lineB := goSumLines(t, r, "libs/b", "example.com/b", "v0.2.0"); !strings.Contains(got, lineB) {
 		t.Errorf("libs/c/go.sum =\n%s\nwant the lines of b:\n%s", got, lineB)
 	}
 }
 
-func TestWriteStillGuardsTheGoModOfAReleasedModuleThatIsNotFetchable(t *testing.T) {
+func TestWriteStillGuardsTheGoModOfAReleasedModuleDistributedAsAssets(t *testing.T) {
 	r := releaseRepo(t)
-	r.Write(".toleo.yaml", strings.Replace(writeConfig, "    tag_prefix: libs/a/\n", "    tag_prefix: libs/a/\n    fetchable: false\n", 1))
+	r.Write(".toleo.yaml", strings.Replace(writeConfig, "    tag_prefix: libs/a/\n", "    tag_prefix: libs/a/\n    distribution: assets\n", 1))
 	r.Write("libs/a/go.mod", "module example.com/a\n\ngo 1.22\n\nreplace example.com/x => ../x\n")
-	r.Commit("chore: a is not fetchable and replaces", ".")
+	r.Commit("chore: a is distributed as assets and replaces", ".")
 	err := newTestWriter(r, nil, nil, output.Real{}).Write(preparedAt(t, r, releases()))
 	var ge *GuardError
 	if !errors.As(err, &ge) {
@@ -308,7 +311,7 @@ func TestWriteStillGuardsTheGoModOfAReleasedModuleThatIsNotFetchable(t *testing.
 
 func TestWriteHashesEveryModuleOfALevelAndEachPlannedVersionOnce(t *testing.T) {
 	r := releaseRepo(t)
-	r.Write(".toleo.yaml", writeConfig+"  - path: libs/d\n    tag_prefix: libs/d/\n")
+	r.Write(".toleo.yaml", writeConfig+"  - path: libs/d\n    language: go\n    tag_prefix: libs/d/\n")
 	r.Write("libs/d/go.mod", "module example.com/d\n\ngo 1.22\n")
 	r.Write("libs/c/go.mod", "module example.com/c\n\ngo 1.22\n\nrequire (\n\texample.com/a v0.1.0\n\texample.com/b v0.1.0\n\texample.com/d v0.1.0\n)\n")
 	r.Commit("chore: add d", ".")

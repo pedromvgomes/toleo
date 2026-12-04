@@ -3,7 +3,9 @@ defaults:
   bump_on: some
 modules:
   - path: a
+    language: go
     bump_on:
       - [a]
   - path: b
+    language: go
     bump_on: 3

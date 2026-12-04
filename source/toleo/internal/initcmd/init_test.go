@@ -31,7 +31,9 @@ const wantConfig = `# toleo configuration: the Go modules of this repository tha
 version: 1
 modules:
   - path: libs/a
+    language: go
   - path: libs/b
+    language: go
 `
 
 const wantWork = `// Written by "toleo init" from .toleo.yaml. Run it again rather than
@@ -160,7 +162,7 @@ func TestSecondRunChangesNoFile(t *testing.T) {
 }
 
 func TestExistingConfigIsNeverModified(t *testing.T) {
-	cfg := "# hand-written\nversion: 1\nmodules:\n  - path: libs/b\n    float_major: true\n  - path: libs/a\n"
+	cfg := "# hand-written\nversion: 1\nmodules:\n  - path: libs/b\n    language: go\n    float_major: true\n  - path: libs/a\n    language: go\n"
 	files := twoModules()
 	files["tools/go.mod"] = "module example.com/tools\n\ngo 1.30\n"
 	files[config.FileName] = cfg
@@ -290,7 +292,7 @@ func TestRootModuleIsUsedAsDot(t *testing.T) {
 	if !strings.Contains(got[WorkFileName], "use (\n\t.\n\t./sub\n)\n") {
 		t.Errorf("go.work =\n%s", got[WorkFileName])
 	}
-	if !strings.Contains(got[config.FileName], "  - path: .\n  - path: sub\n") {
+	if !strings.Contains(got[config.FileName], "  - path: .\n    language: go\n  - path: sub\n    language: go\n") {
 		t.Errorf("config =\n%s", got[config.FileName])
 	}
 }
@@ -400,7 +402,7 @@ func TestErrorsSurfaceAsTheyAre(t *testing.T) {
 		},
 		{
 			name:  "listed module without go.mod",
-			files: map[string]string{config.FileName: "version: 1\nmodules:\n  - path: gone\n"},
+			files: map[string]string{config.FileName: "version: 1\nmodules:\n  - path: gone\n    language: go\n"},
 			want:  "module gone: gone/go.mod not found",
 		},
 		{
@@ -573,7 +575,7 @@ func TestYAMLScalarReadsBackAsTheSameString(t *testing.T) {
 		if got != want {
 			t.Errorf("yamlScalar(%q) = %s, want %s", in, got, want)
 		}
-		cfg, err := config.Parse([]byte("version: 1\nmodules:\n  - path: " + got + "\n"))
+		cfg, err := config.Parse([]byte("version: 1\nmodules:\n  - path: " + got + "\n    language: go\n"))
 		if err != nil || cfg.Modules[0].Path != in {
 			t.Errorf("%q does not read back: %v, %+v", got, err, cfg.Modules)
 		}

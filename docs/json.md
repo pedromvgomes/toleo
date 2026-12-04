@@ -10,7 +10,7 @@ A successful command prints:
 
 ```json
 {
-  "schema": 6,
+  "schema": 7,
   "command": "graph",
   "data": {}
 }
@@ -18,7 +18,7 @@ A successful command prints:
 
 | Field | Type | Meaning |
 |---|---|---|
-| `schema` | integer | The version of the JSON interface. Currently `6`. |
+| `schema` | integer | The version of the JSON interface. Currently `7`. |
 | `command` | string | The command's name: `init`, `graph`, `status`, `check`, `verify`, `release`, `exec`, `publish`, `repo sync` or `repo check`. |
 | `data` | object | The command's result, described per command below. |
 
@@ -26,7 +26,7 @@ A failed command prints an error envelope in place of `data` and exits non-zero:
 
 ```json
 {
-  "schema": 6,
+  "schema": 7,
   "command": "publish",
   "error": {
     "message": "tag libs/foo/v1.2.3 already exists on another commit",
@@ -93,8 +93,10 @@ Each module:
 |---|---|---|
 | `path` | string | The module's directory relative to the repository root. |
 | `module` | string | The module path from its `go.mod`. |
-| `go` | string | The `go` directive's value, empty when there is none. |
+| `go` | string | The `go` directive's value, absent when there is none. |
 | `tag_prefix` | string | What precedes the version in the module's tag names. |
+| `language` | string | The module's language. |
+| `distribution` | string | How the module's releases reach their consumers. |
 | `level` | integer | The dependency level. Level 0 depends on no other workspace module. |
 | `requires` | list of require | The direct workspace dependencies, ordered by directory. |
 
@@ -118,6 +120,8 @@ Each module:
 | `path` | string | The module's directory. |
 | `module` | string | The module path from its `go.mod`. |
 | `tag_prefix` | string | The tag prefix. |
+| `language` | string | The module's language. |
+| `distribution` | string | How the module's releases reach their consumers. |
 | `current` | string | The latest released version, empty when there is none. |
 | `next` | string | The version the module would release as, empty when it does not release. |
 | `bump` | string | `none`, `patch`, `minor` or `major`. |

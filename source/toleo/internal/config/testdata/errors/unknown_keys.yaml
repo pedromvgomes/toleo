@@ -6,4 +6,5 @@ release:
   remote: origin
 modules:
   - path: a
+    language: go
     prefix: x/

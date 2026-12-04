@@ -1,5 +1,5 @@
 {
-  "schema": 6,
+  "schema": 7,
   "command": "graph",
   "data": {
     "modules": [
@@ -8,6 +8,8 @@
         "module": "example.com/a",
         "go": "1.22",
         "tag_prefix": "libs/a/",
+        "language": "go",
+        "distribution": "registry",
         "level": 0,
         "requires": []
       },
@@ -16,6 +18,8 @@
         "module": "example.com/b",
         "go": "1.24.1",
         "tag_prefix": "libs/b/",
+        "language": "go",
+        "distribution": "registry",
         "level": 1,
         "requires": [
           {
@@ -28,8 +32,9 @@
       {
         "path": "libs/c",
         "module": "example.com/c",
-        "go": "",
         "tag_prefix": "libs/c/",
+        "language": "go",
+        "distribution": "registry",
         "level": 2,
         "requires": [
           {

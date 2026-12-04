@@ -4,8 +4,14 @@ exclude:
   - ../up
 modules:
   - path: libs/a/
+    language: go
   - path: libs/../b
+    language: go
   - path: ./c
+    language: go
   - path: ""
+    language: go
   - path: back\slash
+    language: go
   - path: [list]
+    language: go

@@ -1,0 +1,7 @@
+version: 1
+modules:
+  - path: a
+    language: [go]
+  - path: b
+    language: go
+    distribution: [assets]

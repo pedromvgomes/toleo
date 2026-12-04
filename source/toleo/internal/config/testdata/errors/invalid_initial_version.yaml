@@ -3,6 +3,8 @@ defaults:
   initial_version: 1.0.0
 modules:
   - path: a
+    language: go
     initial_version: latest
   - path: b
+    language: go
     initial_version: ~

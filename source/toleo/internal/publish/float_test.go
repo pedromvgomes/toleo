@@ -50,7 +50,7 @@ func newFloatFixture(t *testing.T, mods ...floatModule) (f fixture, start string
 	r := gittest.NewRepo(t)
 	cfg := "version: 1\nmodules:\n"
 	for _, m := range mods {
-		cfg += "  - path: " + m.dir + "\n    tag_prefix: \"" + m.prefix + "\"\n"
+		cfg += "  - path: " + m.dir + "\n    language: go\n    tag_prefix: \"" + m.prefix + "\"\n"
 		if m.float {
 			cfg += "    float_major: true\n"
 		}
@@ -197,7 +197,7 @@ func floatFake(t *testing.T) (r repo, res Result) {
 	t.Helper()
 	g := gittest.NewFake()
 	start := g.AddCommit("chore: start", "", ".toleo.yaml", "libs/a/go.mod")
-	g.SetFile(start, ".toleo.yaml", []byte("version: 1\nmodules:\n  - path: libs/a\n    tag_prefix: libs/a/\n    float_major: true\n"))
+	g.SetFile(start, ".toleo.yaml", []byte("version: 1\nmodules:\n  - path: libs/a\n    language: go\n    tag_prefix: libs/a/\n    float_major: true\n"))
 	g.SetFile(start, "libs/a/go.mod", []byte(goModA))
 	g.AddTag("libs/a/v1.2.0", start)
 	g.AddTag("libs/a/v1", start)
@@ -256,8 +256,8 @@ func TestPublishFloatFailureStillMovesTheOtherFloatingTags(t *testing.T) {
 	g := gittest.NewFake()
 	start := g.AddCommit("chore: start", "", ".toleo.yaml", "libs/a/go.mod", "libs/b/go.mod")
 	g.SetFile(start, ".toleo.yaml", []byte("version: 1\nmodules:\n"+
-		"  - path: libs/a\n    tag_prefix: libs/a/\n    float_major: true\n"+
-		"  - path: libs/b\n    tag_prefix: libs/b/\n    float_major: true\n"))
+		"  - path: libs/a\n    language: go\n    tag_prefix: libs/a/\n    float_major: true\n"+
+		"  - path: libs/b\n    language: go\n    tag_prefix: libs/b/\n    float_major: true\n"))
 	g.SetFile(start, "libs/a/go.mod", []byte(goModA))
 	g.SetFile(start, "libs/b/go.mod", []byte("module example.com/b\n\ngo 1.22\n"))
 	for _, tag := range []string{"libs/a/v1.2.0", "libs/a/v1", "libs/b/v1.2.0", "libs/b/v1"} {

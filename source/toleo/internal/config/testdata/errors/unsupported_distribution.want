@@ -1,0 +1,1 @@
+.toleo.yaml:5: modules[0].distribution: "tag" is not supported for go; supported: go: registry, assets

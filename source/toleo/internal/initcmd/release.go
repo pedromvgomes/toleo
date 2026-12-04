@@ -202,10 +202,10 @@ func prepareRelease(inv *spec.Invocation, d releaseDeps, eff output.Effects) (Re
 		}
 	}
 
-	// The go command cannot fetch a module that is not fetchable, so no version of
-	// it is served.
+	// The go command does not resolve a module distributed as assets, so no
+	// version of it is served.
 	plan.Releases = slices.DeleteFunc(plan.Releases, func(rel planfile.Release) bool {
-		return !ws.Module(rel.Path).Config.Fetchable
+		return ws.Module(rel.Path).Config.Distribution == config.DistributionAssets
 	})
 
 	res.vars = []envVar{{"GOWORK", "off"}}

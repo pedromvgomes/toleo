@@ -3,6 +3,7 @@ defaults:
   bump_on: [missing]
 modules:
   - path: a
+    language: go
     bump_on:
       - a
       - elsewhere

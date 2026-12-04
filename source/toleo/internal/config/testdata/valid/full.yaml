@@ -22,14 +22,18 @@ exclude:
   - tools/scratch
 modules:
   - path: libs/a
+    language: go
     tag_prefix: alpha/
     bump_on: all
     initial_version: v0.2.0
     bootstrap_sha: 0123abcdEF
     float_major: true
   - path: libs/b
+    language: go
   - path: libs/c
+    language: go
     bump_on: []
-    fetchable: false
+    distribution: assets
   - path: .
+    language: go
     tag_prefix: ""

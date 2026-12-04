@@ -2,8 +2,8 @@
 .toleo.yaml:2: colour: unknown key
 .toleo.yaml:4: exclude[0]: excludes the listed module "libs/a"
 .toleo.yaml:4: exclude[0]: excludes the listed module "libs/b"
-.toleo.yaml:8: modules[0].bootstrap_sha: must be a hexadecimal commit id, not "zzz"
-.toleo.yaml:9: modules[1].path: duplicates modules[0].path
-.toleo.yaml:11: modules[2].tag_prefix: duplicates modules[0].tag_prefix "p/"
-.toleo.yaml:12: modules[2].bump_on[0]: "nowhere" is not a listed module
-.toleo.yaml:13: modules[2].initial_version: invalid semver "nope"
+.toleo.yaml:9: modules[0].bootstrap_sha: must be a hexadecimal commit id, not "zzz"
+.toleo.yaml:10: modules[1].path: duplicates modules[0].path
+.toleo.yaml:14: modules[2].tag_prefix: duplicates modules[0].tag_prefix "p/"
+.toleo.yaml:15: modules[2].bump_on[0]: "nowhere" is not a listed module
+.toleo.yaml:16: modules[2].initial_version: invalid semver "nope"

@@ -24,7 +24,7 @@ Every `toleo` command below runs from the repository root.
 
 - A module is named by its folder, relative to the repository root (`libs/foo`, or `.` for a
   module at the root). Every module toleo releases is listed under `modules:` in
-  `.toleo.yaml`, each by its `path:`; a directory with a `go.mod` that is not a released
+  `.toleo.yaml`, each by its `path:` and `language:` (`distribution:` is optional); a directory with a `go.mod` that is not a released
   module goes under `exclude:`. `toleo check` fails on a `go.mod` that is in neither list.
 - Flags that take modules (`--bump`, `--skip`, `--migrate`, `--notes`, and `--module` of
   `toleo exec`) take these folders, comma-separated.

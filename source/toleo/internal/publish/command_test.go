@@ -28,8 +28,10 @@ var update = flag.Bool("update", false, "rewrite the golden files")
 const commandConfig = `version: 1
 modules:
   - path: libs/a
+    language: go
     tag_prefix: libs/a/
   - path: services/b
+    language: go
     tag_prefix: services/b/
 `
 
@@ -367,7 +369,7 @@ func TestPublishTagMessageLinksTheWorkflowRun(t *testing.T) {
 
 func TestPublishEmptyTagPrefixTagsBareVersions(t *testing.T) {
 	r := gittest.NewRepo(t)
-	r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n    tag_prefix: \"\"\n")
+	r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n    language: go\n    tag_prefix: \"\"\n")
 	r.Write("a/go.mod", "module example.com/a\n\ngo 1.22\n")
 	r.Write("a/CHANGELOG.md", "# Changelog\n\n## v0.1.0 - 2026-12-01\n\n- start\n")
 	r.Commit("feat: start", ".")

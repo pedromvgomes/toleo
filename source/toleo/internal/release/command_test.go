@@ -29,11 +29,14 @@ import (
 const commandConfig = `version: 1
 modules:
   - path: libs/a
+    language: go
     tag_prefix: libs/a/
   - path: libs/b
+    language: go
     tag_prefix: libs/b/
     bump_on: [libs/a]
   - path: services/c
+    language: go
     tag_prefix: services/c/
 `
 
@@ -328,7 +331,7 @@ func TestReleaseRunsInTheProcessWorkingDirectoryByDefault(t *testing.T) {
 
 func TestReleaseOfAnUntaggedModuleHasNoPreviousVersionAndIsDatedByTheClock(t *testing.T) {
 	r := gittest.NewRepo(t)
-	r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n    tag_prefix: a/\n")
+	r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n    language: go\n    tag_prefix: a/\n")
 	r.Write("a/go.mod", "module example.com/a\n\ngo 1.22\n")
 	r.Commit("feat: start", ".")
 	got := executeWith(t, CommandDeps{}, r.Path(), "--no-pr", "--yes")

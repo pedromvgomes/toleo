@@ -124,7 +124,7 @@ func parseConfig(t *testing.T, text string) config.Config {
 	return cfg
 }
 
-const minimalConfig = "version: 1\nmodules:\n  - path: .\n"
+const minimalConfig = "version: 1\nmodules:\n  - path: .\n    language: go\n"
 
 func render(t *testing.T, cfgText, version string) map[string]File {
 	t.Helper()

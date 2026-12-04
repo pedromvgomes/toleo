@@ -3,3 +3,4 @@ exclude:
   - .
 modules:
   - path: a
+    language: go

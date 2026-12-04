@@ -65,6 +65,10 @@ type Module struct {
 	Module string `json:"module"`
 	// TagPrefix precedes the version in the module's tag names.
 	TagPrefix string `json:"tag_prefix"`
+	// Language is the language the module is declared in.
+	Language string `json:"language"`
+	// Distribution is how the module's releases reach their consumers.
+	Distribution string `json:"distribution"`
 	// Current is the module's latest released version, empty when it has none.
 	Current string `json:"current"`
 	// Next is the version the module would release as, empty when it does not
@@ -201,17 +205,19 @@ func describe(ws *workspace.Workspace, p plan.Plan) Result {
 	for _, pm := range p.Modules {
 		m := byDir[pm.Dir]
 		out := Module{
-			Path:       pm.Dir,
-			Module:     m.Path,
-			TagPrefix:  m.Config.TagPrefix,
-			Current:    pm.Current,
-			Next:       pm.Next,
-			Bump:       pm.Bump.String(),
-			Level:      pm.Level,
-			Changed:    pm.Changed,
-			Cascade:    pm.Cascade,
-			AffectedBy: append([]string{}, pm.AffectedBy...),
-			Commits:    []Commit{},
+			Path:         pm.Dir,
+			Module:       m.Path,
+			TagPrefix:    m.Config.TagPrefix,
+			Language:     m.Config.Language,
+			Distribution: m.Config.Distribution,
+			Current:      pm.Current,
+			Next:         pm.Next,
+			Bump:         pm.Bump.String(),
+			Level:        pm.Level,
+			Changed:      pm.Changed,
+			Cascade:      pm.Cascade,
+			AffectedBy:   append([]string{}, pm.AffectedBy...),
+			Commits:      []Commit{},
 		}
 		if mm := pm.MajorMigration; mm != nil {
 			out.MajorMigration = &MajorMigration{From: mm.From, To: mm.To}

@@ -22,11 +22,14 @@ var threeLevels = map[string]string{
 	".toleo.yaml": `version: 1
 modules:
   - path: libs/a
+    language: go
     tag_prefix: libs/a/
   - path: libs/b
+    language: go
     tag_prefix: libs/b/
     bump_on: [libs/a]
   - path: libs/c
+    language: go
     bump_on: [libs/b]
 `,
 	"libs/a/go.mod": "module example.com/a\n\ngo 1.22\n",
@@ -119,12 +122,12 @@ func TestEmptyWorkspacePrintsNothingAndEmptyLists(t *testing.T) {
 
 func TestErrorsExitNonZeroWithTheirCodes(t *testing.T) {
 	cycle := map[string]string{
-		".toleo.yaml": "version: 1\nmodules:\n  - path: a\n  - path: b\n",
+		".toleo.yaml": "version: 1\nmodules:\n  - path: a\n    language: go\n  - path: b\n    language: go\n",
 		"a/go.mod":    "module example.com/a\n\nrequire example.com/b v0.1.0\n",
 		"b/go.mod":    "module example.com/b\n\nrequire example.com/a v0.1.0\n",
 	}
 	badBump := map[string]string{
-		".toleo.yaml": "version: 1\nmodules:\n  - path: a\n    bump_on: [b]\n  - path: b\n",
+		".toleo.yaml": "version: 1\nmodules:\n  - path: a\n    language: go\n    bump_on: [b]\n  - path: b\n    language: go\n",
 		"a/go.mod":    "module example.com/a\n",
 		"b/go.mod":    "module example.com/b\n",
 	}
@@ -136,7 +139,7 @@ func TestErrorsExitNonZeroWithTheirCodes(t *testing.T) {
 	}{
 		{"missing configuration", map[string]string{"README.md": "x"}, CodeConfig, ".toleo.yaml"},
 		{"invalid configuration", map[string]string{".toleo.yaml": "version: 2\n"}, CodeConfig, "version"},
-		{"missing go.mod", map[string]string{".toleo.yaml": "version: 1\nmodules:\n  - path: a\n"}, CodeWorkspace, "a/go.mod"},
+		{"missing go.mod", map[string]string{".toleo.yaml": "version: 1\nmodules:\n  - path: a\n    language: go\n"}, CodeWorkspace, "a/go.mod"},
 		{"bump_on that is not a dependency", badBump, CodeWorkspace, "bump_on b"},
 		{"dependency cycle", cycle, CodeWorkspace, "dependency cycle"},
 	}
