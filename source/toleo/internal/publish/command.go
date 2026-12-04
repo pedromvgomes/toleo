@@ -300,7 +300,7 @@ func optionsOf(inv *spec.Invocation) (options, error) {
 // verifyDeps are the seams of d that [Verify] reaches through, with g as its
 // git.
 func verifyDeps(d CommandDeps, g git.Git) VerifyDeps {
-	return VerifyDeps{Git: g, Go: d.Go, Now: d.Now, Sleep: d.Sleep, TempDir: d.TempDir}
+	return VerifyDeps{Git: g, Run: d.Go, Now: d.Now, Sleep: d.Sleep, TempDir: d.TempDir}
 }
 
 // verifyOnly verifies the tags of o in the repository in the working
@@ -470,7 +470,7 @@ func run(ctx context.Context, d CommandDeps, inv *spec.Invocation, o options) (R
 	}
 	targets := make([]Target, len(verified))
 	for i, p := range verified {
-		targets[i] = Target{Release: p.Release, Commit: s.res.Commit, Workspace: s.res.Workspace}
+		targets[i] = Target{Release: p.Release, Commit: s.res.Commit, Workspace: s.res.Workspace, Config: s.res.Config}
 	}
 	v, err := Verify(ctx, verifyDeps(d, s.git), targets, o.opts)
 	if err != nil {
