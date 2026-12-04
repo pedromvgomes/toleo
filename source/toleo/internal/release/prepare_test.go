@@ -777,8 +777,8 @@ func TestMajorMigrationMovesTheModuleAndReleasesEveryDependent(t *testing.T) {
 		t.Fatalf("write called %d times", len(w.calls))
 	}
 	got := w.calls[0]
-	if a, b := got.Workspace.Module("libs/a"), got.Workspace.Module("libs/b"); a.Path != "example.com/a/v2" || b.Path != "example.com/b/v2" {
-		t.Errorf("workspace paths %s, %s", a.Path, b.Path)
+	if a, b := got.Workspace.Module("libs/a"), got.Workspace.Module("libs/b"); a.Name != "example.com/a/v2" || b.Name != "example.com/b/v2" {
+		t.Errorf("workspace paths %s, %s", a.Name, b.Name)
 	}
 	files := map[string]string{}
 	var order []string

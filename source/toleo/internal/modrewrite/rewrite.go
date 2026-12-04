@@ -45,17 +45,17 @@ type WritableFS interface {
 func Rewrite(fsys fs.FS, ws *workspace.Workspace, planned map[string]string, unpinned map[string]bool) ([]Change, error) {
 	var changes []Change
 	for _, m := range ws.Modules {
-		if _, ok := planned[m.Path]; !ok {
+		if _, ok := planned[m.Name]; !ok {
 			continue
 		}
 		file := path.Join(m.Dir, "go.mod")
 		before, err := fs.ReadFile(fsys, file)
 		if err != nil {
-			return nil, fmt.Errorf("module %s: %w", m.Path, err)
+			return nil, fmt.Errorf("module %s: %w", m.Name, err)
 		}
 		f, err := modfile.Parse(file, before, nil)
 		if err != nil {
-			return nil, fmt.Errorf("module %s: %w", m.Path, err)
+			return nil, fmt.Errorf("module %s: %w", m.Name, err)
 		}
 		for _, r := range f.Require {
 			if version, ok := planned[r.Mod.Path]; ok && !unpinned[r.Mod.Path] {

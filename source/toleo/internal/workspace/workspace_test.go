@@ -78,7 +78,7 @@ replace example.com/ind v0.1.0 => example.com/fork v0.2.0
 	w := mustLoad(t, fsys, cfg)
 	want := &Module{
 		Dir:       "libs/a",
-		Path:      "example.com/r/libs/a",
+		Name:      "example.com/r/libs/a",
 		GoVersion: "1.27.4",
 		Requires: []Require{
 			{Path: "example.com/other", Version: "v1.2.3"},
@@ -168,7 +168,7 @@ func TestMajorReadsTheModulePathSuffix(t *testing.T) {
 		{"", 1},
 	}
 	for _, tt := range tests {
-		if got := (&Module{Path: tt.path}).Major(); got != tt.major {
+		if got := (&Module{Name: tt.path}).Major(); got != tt.major {
 			t.Errorf("Major(%q) = %d, want %d", tt.path, got, tt.major)
 		}
 	}

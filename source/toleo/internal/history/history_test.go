@@ -315,7 +315,7 @@ func TestCollectTakesTheLatestTagWithinTheModulePathsMajor(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.path, func(t *testing.T) {
 			m := module("libs/a", "libs/a/", "")
-			m.Path = tt.path
+			m.Name = tt.path
 			h, err := Collect(f, workspace.Workspace{Modules: []*workspace.Module{m}}, "HEAD")
 			if err != nil {
 				t.Fatal(err)
@@ -346,7 +346,7 @@ func TestCollectDoesNotStartFromTagsOfALaterMajor(t *testing.T) {
 	c3 := f.AddCommit("fix(a): after", "", "libs/a/a.go")
 
 	m := module("libs/a", "libs/a/", "")
-	m.Path = "example.com/r/libs/a"
+	m.Name = "example.com/r/libs/a"
 	h, err := Collect(f, workspace.Workspace{Modules: []*workspace.Module{m}}, "HEAD")
 	if err != nil {
 		t.Fatal(err)
@@ -372,7 +372,7 @@ func TestCollectOfAV2ModuleIgnoresOnlyItsV1TagsInARepo(t *testing.T) {
 	c3 := r.Commit("fix(a): a", "libs/a")
 
 	m := module("libs/a", "libs/a/", "")
-	m.Path = "example.com/r/libs/a/v2"
+	m.Name = "example.com/r/libs/a/v2"
 	h, err := Collect(r.Git(), workspace.Workspace{Modules: []*workspace.Module{m}}, "HEAD")
 	if err != nil {
 		t.Fatal(err)

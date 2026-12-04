@@ -49,15 +49,15 @@ func Migrate(fsys fs.FS, ws *workspace.Workspace, module string, toMajor int) ([
 		return nil, fmt.Errorf("module %q is not in the workspace", module)
 	}
 	if toMajor < 2 {
-		return nil, fmt.Errorf("module %s: major version %d is not a migration target; it must be at least 2", m.Path, toMajor)
+		return nil, fmt.Errorf("module %s: major version %d is not a migration target; it must be at least 2", m.Name, toMajor)
 	}
 	if toMajor == m.Major() {
-		return nil, fmt.Errorf("module %s is already at major version %d", m.Path, toMajor)
+		return nil, fmt.Errorf("module %s is already at major version %d", m.Name, toMajor)
 	}
-	if err := checkMajorSuffix(m.Path); err != nil {
+	if err := checkMajorSuffix(m.Name); err != nil {
 		return nil, err
 	}
-	newPath := pathAtMajor(m.Path, toMajor)
+	newPath := pathAtMajor(m.Name, toMajor)
 
 	r := newImportRewriter(ws, m, newPath)
 	var changes []Change
@@ -79,7 +79,7 @@ func Migrate(fsys fs.FS, ws *workspace.Workspace, module string, toMajor int) ([
 	for _, d := range ws.DirectDependents(m) {
 		c, err := rewriteGoMod(fsys, d, func(f *modfile.File) {
 			for _, r := range f.Require {
-				if r.Mod.Path == m.Path {
+				if r.Mod.Path == m.Name {
 					// The path is the token before the version, quoted or
 					// not; editing it leaves the version, comments and
 					// layout alone.
@@ -126,11 +126,11 @@ func rewriteGoMod(fsys fs.FS, m *workspace.Module, edit func(*modfile.File)) (Ch
 	file := path.Join(m.Dir, "go.mod")
 	before, err := fs.ReadFile(fsys, file)
 	if err != nil {
-		return Change{}, fmt.Errorf("module %s: %w", m.Path, err)
+		return Change{}, fmt.Errorf("module %s: %w", m.Name, err)
 	}
 	f, err := modfile.Parse(file, before, nil)
 	if err != nil {
-		return Change{}, fmt.Errorf("module %s: %w", m.Path, err)
+		return Change{}, fmt.Errorf("module %s: %w", m.Name, err)
 	}
 	edit(f)
 	return Change{File: file, Before: before, After: modfile.Format(f.Syntax)}, nil

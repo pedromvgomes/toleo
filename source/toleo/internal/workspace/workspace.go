@@ -30,9 +30,9 @@ type Module struct {
 	// Dir is the module's directory, slash-separated and relative to the
 	// repository root; "." is the root.
 	Dir string
-	// Path is the module path from the module directive, including any /vN
+	// Name is the module path from the module directive, including any /vN
 	// suffix; [Module.Major] reads the major version from it.
-	Path string
+	Name string
 	// GoVersion is the go directive's value, empty when go.mod has none.
 	GoVersion string
 	// Requires lists the require directives in file order.
@@ -101,11 +101,11 @@ func Load(fsys fs.FS, cfg config.Config) (*Workspace, error) {
 			errs = append(errs, err)
 			continue
 		}
-		if other, dup := byPath[m.Path]; dup {
-			errs = append(errs, fmt.Errorf("modules %s and %s both declare the module path %s", other.Dir, m.Dir, m.Path))
+		if other, dup := byPath[m.Name]; dup {
+			errs = append(errs, fmt.Errorf("modules %s and %s both declare the module path %s", other.Dir, m.Dir, m.Name))
 			continue
 		}
-		byPath[m.Path] = m
+		byPath[m.Name] = m
 		w.byDir[m.Dir] = m
 		w.Modules = append(w.Modules, m)
 	}
@@ -153,7 +153,7 @@ func readModule(fsys fs.FS, cm config.Module) (*Module, error) {
 	if f.Module == nil {
 		return nil, fmt.Errorf("module %s: %s has no module directive", cm.Path, file)
 	}
-	m := &Module{Dir: cm.Path, Path: f.Module.Mod.Path, Config: cm}
+	m := &Module{Dir: cm.Path, Name: f.Module.Mod.Path, Config: cm}
 	if f.Go != nil {
 		m.GoVersion = f.Go.Version
 	}
@@ -177,7 +177,7 @@ func readModule(fsys fs.FS, cm config.Module) (*Module, error) {
 // versions, which Major reports as 1. A suffix Go rejects, such as /v1 or
 // /v02, counts as no suffix.
 func (m *Module) Major() int {
-	_, pathMajor, ok := module.SplitPathVersion(m.Path)
+	_, pathMajor, ok := module.SplitPathVersion(m.Name)
 	if !ok || pathMajor == "" {
 		return 1
 	}

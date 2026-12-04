@@ -94,7 +94,7 @@ func Unpinned(ws workspace.Workspace) map[string]bool {
 	out := map[string]bool{}
 	for _, m := range ws.Modules {
 		if m.Config.Distribution == config.DistributionAssets {
-			out[m.Path] = true
+			out[m.Name] = true
 		}
 	}
 	return out
@@ -107,7 +107,7 @@ func Unpinned(ws workspace.Workspace) map[string]bool {
 func CheckUnpinned(ws workspace.Workspace, releasing map[string]string, tags map[string][]string, unpinned map[string]bool) []Violation {
 	byPath := map[string]*workspace.Module{}
 	for _, m := range ws.Modules {
-		byPath[m.Path] = m
+		byPath[m.Name] = m
 	}
 	var out []Violation
 	for _, m := range ws.Modules {
@@ -119,7 +119,7 @@ func CheckUnpinned(ws workspace.Workspace, releasing map[string]string, tags map
 		}
 		if v := releasing[m.Dir]; semver.IsValid(v) {
 			if major, err := strconv.Atoi(strings.TrimPrefix(semver.Major(v), "v")); err == nil && max(major, 1) != m.Major() {
-				add(MajorPathMismatch, "version %s does not match module path %s", v, m.Path)
+				add(MajorPathMismatch, "version %s does not match module path %s", v, m.Name)
 			}
 		}
 		for _, r := range m.Replaces {

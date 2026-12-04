@@ -70,7 +70,7 @@ func run(c *checkcmd.Context) ([]checkcmd.Finding, error) {
 // carry a valid go directive.
 func builtInReports(ws *workspace.Workspace, v Violation) bool {
 	for _, e := range ws.Edges {
-		if e.Dependent.Dir == v.Module && strings.HasSuffix(v.Detail, " of "+e.Dependency.Path) &&
+		if e.Dependent.Dir == v.Module && strings.HasSuffix(v.Detail, " of "+e.Dependency.Name) &&
 			goversion.IsValid("go"+e.Dependent.GoVersion) && goversion.IsValid("go"+e.Dependency.GoVersion) {
 			return true
 		}

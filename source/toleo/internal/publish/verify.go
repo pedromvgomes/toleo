@@ -408,7 +408,7 @@ func build(ctx context.Context, d VerifyDeps, targets []Target, dir string, time
 	}
 	slices.Sort(modules)
 	modules = slices.Compact(modules)
-	isReleased := func(m *workspace.Module) bool { return released[m.Path] }
+	isReleased := func(m *workspace.Module) bool { return released[m.Name] }
 	for _, t := range targets {
 		if !slices.ContainsFunc(t.Workspace.Dependencies(t.Workspace.Module(t.Path)), isReleased) {
 			continue
@@ -510,7 +510,7 @@ func targetsOf(g git.Git, tags []string) ([]Target, error) {
 			return nil, &output.Error{Code: CodeUsage, Message: fmt.Sprintf("%s names a version of no workspace module at %s", tag, commit)}
 		}
 		out = append(out, Target{
-			Release:   Release{Path: m.Dir, Module: m.Path, Version: version, Tag: tag},
+			Release:   Release{Path: m.Dir, Module: m.Name, Version: version, Tag: tag},
 			Commit:    commit,
 			Workspace: ws,
 		})

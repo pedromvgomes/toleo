@@ -244,7 +244,7 @@ func TestUnpinnedNamesTheModulesDistributedAsAssets(t *testing.T) {
 	ws := load(t, go1, go1, go1)
 	ws.Modules[1].Config.Distribution = config.DistributionAssets
 	got := Unpinned(ws)
-	if len(got) != 1 || !got[ws.Modules[1].Path] {
+	if len(got) != 1 || !got[ws.Modules[1].Name] {
 		t.Errorf("Unpinned() = %v", got)
 	}
 }

@@ -174,8 +174,8 @@ func Validate(f File, ws *workspace.Workspace) error {
 		if m := ws.Module(r.Path); m == nil {
 			errs = append(errs, fmt.Errorf("%s: not a workspace module", at))
 		} else {
-			if r.Module != m.Path {
-				errs = append(errs, fmt.Errorf("%s: module path %q does not match go.mod path %q", at, r.Module, m.Path))
+			if r.Module != m.Name {
+				errs = append(errs, fmt.Errorf("%s: module path %q does not match go.mod path %q", at, r.Module, m.Name))
 			}
 			if want, ok := levelOf[r.Path]; ok && r.Level != want {
 				errs = append(errs, fmt.Errorf("%s: level %d contradicts workspace level %d", at, r.Level, want))

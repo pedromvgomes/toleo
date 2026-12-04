@@ -206,7 +206,7 @@ func describe(ws *workspace.Workspace, p plan.Plan) Result {
 		m := byDir[pm.Dir]
 		out := Module{
 			Path:         pm.Dir,
-			Module:       m.Path,
+			Module:       m.Name,
 			TagPrefix:    m.Config.TagPrefix,
 			Language:     m.Config.Language,
 			Distribution: m.Config.Distribution,
