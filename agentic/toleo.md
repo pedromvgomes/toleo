@@ -46,8 +46,11 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   `internal/language/golang` is the Go stages: it holds what moved out of `release` (go.sum
   sealing), `initcmd` (the seeded proxy and `GOFLAGS`, `GOPROXY`, `GONOSUMDB`), `publish` (resolving
   and building released versions) and `guard` (the guardrails as `Check`); `gosum`, `modrewrite`,
-  `major` and `guard` stay where they are, and `golang` reaches them. `internal/app` registers the Go
-  loader and stages.
+  `major` and `guard` stay where they are, and `golang` reaches them. `internal/language/generic` is
+  the `generic` language, a folder with no manifest: its loader names the module after its directory
+  and returns no requirements, no manifest and major 0 (every major admitted, never a migration),
+  with `tag` as the default distribution and `assets` the other, and every stage returns nothing.
+  `internal/app` registers the Go and generic loaders and stages.
 - `internal/workspace` builds the module graph from the configuration and each module's manifest:
   `Load` loads each module through the loader of its language and links modules of the same
   language by `Module.Name` (the module path for Go, a `/vN` suffix included), `Levels` orders them for release
