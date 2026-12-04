@@ -1,8 +1,8 @@
-// Package workspace models the Go modules of a repository and the dependency
+// Package workspace models the modules of a repository and the dependency
 // edges between them.
 //
-// [Load] reads the go.mod of every module the configuration lists and links
-// the modules that require one another. [Workspace.Levels] orders them for
+// [Load] reads every module the configuration lists through the loader of its
+// language and links the modules that require one another. [Workspace.Levels] orders them for
 // release, [Workspace.Dependents] answers what a release reaches, and
 // [Workspace.Validate] checks the configuration against the graph. [Scan]
 // finds the go.mod files in a tree. Everything works over an [fs.FS]; nothing
@@ -10,34 +10,38 @@
 package workspace
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
-	"path"
 	"slices"
-	"strconv"
 	"strings"
 
-	"golang.org/x/mod/modfile"
-	"golang.org/x/mod/module"
-
 	"github.com/pedromvgomes/toleo/internal/config"
+	"github.com/pedromvgomes/toleo/internal/language"
 )
 
-// Module is one workspace module: what its go.mod declares and what the
+// Module is one workspace module: what its manifest declares and what the
 // configuration says about it.
 type Module struct {
 	// Dir is the module's directory, slash-separated and relative to the
 	// repository root; "." is the root.
 	Dir string
-	// Path is the module path from the module directive, including any /vN
-	// suffix; [Module.Major] reads the major version from it.
-	Path string
-	// GoVersion is the go directive's value, empty when go.mod has none.
+	// Name identifies the module among the modules of its language: for Go the
+	// module path from the module directive, a /vN suffix included.
+	Name string
+	// PinnedMajor is the major version Name pins, 0 when it pins none.
+	PinnedMajor int
+	// ManifestPath is the module's manifest in the repository, empty when its
+	// language has none.
+	ManifestPath string
+	// GoVersion is the go directive's value, empty when go.mod has none and
+	// for every language but Go.
 	GoVersion string
 	// Requires lists the require directives in file order.
 	Requires []Require
-	// Replaces lists the replace directives in file order.
+	// Replaces lists the replace directives in file order, empty for every
+	// language but Go.
 	Replaces []Replace
 	// Config is the module's configuration entry, carrying its tag prefix and
 	// release options.
@@ -53,12 +57,7 @@ type Require struct {
 
 // Replace is one replace directive. NewVersion is empty when the target is a
 // local directory.
-type Replace struct {
-	OldPath    string
-	OldVersion string
-	NewPath    string
-	NewVersion string
-}
+type Replace = language.Replace
 
 // Edge says that Dependent requires Dependency, both being workspace modules.
 type Edge struct {
@@ -79,14 +78,14 @@ type Workspace struct {
 	dependent  map[*Module][]*Module
 }
 
-// Load reads the go.mod of every module in cfg from fsys and links the
-// modules that require one another. An edge is a require directive whose path
-// is another workspace module's path, a /vN suffix included; requires of
-// modules outside the workspace produce none.
+// Load reads every module in cfg from fsys through the loader registered for
+// its language and links the modules that require one another. An edge is a
+// requirement whose name is another workspace module's name of the same
+// language, a /vN suffix included; requirements of modules outside the
+// workspace produce none.
 //
-// A listed directory without a go.mod, a go.mod that does not parse or has no
-// module directive, and two modules declaring the same module path are
-// errors, all reported together.
+// A module whose language has no loader, a manifest its loader rejects and two
+// modules declaring the same name are errors, all reported together.
 func Load(fsys fs.FS, cfg config.Config) (*Workspace, error) {
 	w := &Workspace{
 		byDir:      map[string]*Module{},
@@ -96,16 +95,16 @@ func Load(fsys fs.FS, cfg config.Config) (*Workspace, error) {
 	var errs []error
 	byPath := map[string]*Module{}
 	for _, cm := range cfg.Modules {
-		m, err := readModule(fsys, cm)
+		m, err := loadModule(fsys, cm)
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		if other, dup := byPath[m.Path]; dup {
-			errs = append(errs, fmt.Errorf("modules %s and %s both declare the module path %s", other.Dir, m.Dir, m.Path))
+		if other, dup := byPath[m.Name]; dup {
+			errs = append(errs, fmt.Errorf("modules %s and %s both declare the module path %s", other.Dir, m.Dir, m.Name))
 			continue
 		}
-		byPath[m.Path] = m
+		byPath[m.Name] = m
 		w.byDir[m.Dir] = m
 		w.Modules = append(w.Modules, m)
 	}
@@ -117,7 +116,7 @@ func Load(fsys fs.FS, cfg config.Config) (*Workspace, error) {
 		seen := map[*Module]bool{}
 		for _, r := range m.Requires {
 			dep, ok := byPath[r.Path]
-			if !ok || dep == m || seen[dep] {
+			if !ok || dep == m || seen[dep] || languageOf(dep.Config) != languageOf(m.Config) {
 				continue
 			}
 			seen[dep] = true
@@ -137,55 +136,43 @@ func Load(fsys fs.FS, cfg config.Config) (*Workspace, error) {
 	return w, nil
 }
 
-func readModule(fsys fs.FS, cm config.Module) (*Module, error) {
-	file := path.Join(cm.Path, "go.mod")
-	data, err := fs.ReadFile(fsys, file)
+// loadModule reads one module through the loader of its language.
+func loadModule(fsys fs.FS, cm config.Module) (*Module, error) {
+	lang := languageOf(cm)
+	l, ok := language.LoaderFor(lang)
+	if !ok {
+		return nil, fmt.Errorf("module %s: no loader for language %q", cm.Path, lang)
+	}
+	loaded, err := l.Load(fsys, cm)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("module %s: %s not found", cm.Path, file)
-		}
-		return nil, fmt.Errorf("module %s: %w", cm.Path, err)
+		return nil, err
 	}
-	f, err := modfile.Parse(file, data, nil)
-	if err != nil {
-		return nil, fmt.Errorf("module %s: %w", cm.Path, err)
+	m := &Module{
+		Dir:          cm.Path,
+		Name:         loaded.Name,
+		PinnedMajor:  loaded.Major,
+		GoVersion:    loaded.GoVersion,
+		Replaces:     loaded.Replaces,
+		Config:       cm,
+		ManifestPath: loaded.ManifestPath,
 	}
-	if f.Module == nil {
-		return nil, fmt.Errorf("module %s: %s has no module directive", cm.Path, file)
-	}
-	m := &Module{Dir: cm.Path, Path: f.Module.Mod.Path, Config: cm}
-	if f.Go != nil {
-		m.GoVersion = f.Go.Version
-	}
-	for _, r := range f.Require {
-		m.Requires = append(m.Requires, Require{Path: r.Mod.Path, Version: r.Mod.Version, Indirect: r.Indirect})
-	}
-	for _, r := range f.Replace {
-		m.Replaces = append(m.Replaces, Replace{
-			OldPath:    r.Old.Path,
-			OldVersion: r.Old.Version,
-			NewPath:    r.New.Path,
-			NewVersion: r.New.Version,
-		})
+	for _, r := range loaded.Requires {
+		m.Requires = append(m.Requires, Require{Path: r.Name, Version: r.Version, Indirect: r.Indirect})
 	}
 	return m, nil
 }
 
-// Major is the major version the module path admits under semantic import
-// versioning: N when the path ends in a /vN suffix with N >= 2 (or a gopkg.in
-// .vN suffix), and 1 otherwise. A path without a suffix admits both v0 and v1
-// versions, which Major reports as 1. A suffix Go rejects, such as /v1 or
-// /v02, counts as no suffix.
+// languageOf is the language of a configuration entry. [config.Parse] always
+// sets one; an entry built without it is a Go module.
+func languageOf(cm config.Module) string {
+	return cmp.Or(cm.Language, config.LanguageGo)
+}
+
+// Major is the major version the module's name pins, which its loader reports:
+// for Go, N when the module path ends in a /vN suffix and 1 otherwise. It is 0
+// when the name pins none and every major is admitted.
 func (m *Module) Major() int {
-	_, pathMajor, ok := module.SplitPathVersion(m.Path)
-	if !ok || pathMajor == "" {
-		return 1
-	}
-	n, err := strconv.Atoi(strings.TrimPrefix(module.PathMajorPrefix(pathMajor), "v"))
-	if err != nil || n < 2 {
-		return 1
-	}
-	return n
+	return m.PinnedMajor
 }
 
 // Module returns the module in directory dir, or nil when none is listed.

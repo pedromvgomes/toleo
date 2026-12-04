@@ -354,7 +354,7 @@ func (d *decider) decide(pm plan.Module) (Release, bool, error) {
 		// patch bump cannot fail.
 		suggested, _ = version.Next(current, version.Patch)
 	}
-	rel := Release{Dir: pm.Dir, Module: m.Path, Previous: pm.Current, Suggested: suggested, Level: pm.Level}
+	rel := Release{Dir: pm.Dir, Module: m.Name, Previous: pm.Current, Suggested: suggested, Level: pm.Level}
 	switch {
 	case pm.Changed:
 		rel.Reason = planfile.ReasonChanged
@@ -385,13 +385,14 @@ func (d *decider) decide(pm plan.Module) (Release, bool, error) {
 	// A valid version's major is "v" followed by digits.
 	to, _ := strconv.Atoi(strings.TrimPrefix(semver.Major(v), "v"))
 	// An untagged module's path is held to the same rule: a first release at v2.0.0 of a
-	// path without a /v2 suffix migrates it.
-	if to >= 2 && to != m.Major() {
+	// path without a /v2 suffix migrates it. A module whose name pins no major never
+	// migrates.
+	if pinned := m.Major(); pinned != 0 && to >= 2 && to != pinned {
 		if err := d.migrate(m, v, to); err != nil {
 			return Release{}, false, err
 		}
 		m = d.ws.Module(pm.Dir)
-		rel.MigratedFrom, rel.Module = rel.Module, m.Path
+		rel.MigratedFrom, rel.Module = rel.Module, m.Name
 	}
 	rel.Version = v
 	d.releasing[pm.Dir] = v
@@ -399,7 +400,7 @@ func (d *decider) decide(pm plan.Module) (Release, bool, error) {
 	section := notes.Generate(v, d.date, msgs, shas)
 	for _, dep := range d.ws.Dependencies(m) {
 		if dv, ok := d.releasing[dep.Dir]; ok {
-			section.Other = append(section.Other, "- Require "+dep.Path+" "+dv)
+			section.Other = append(section.Other, "- Require "+dep.Name+" "+dv)
 		}
 	}
 	if rel.Notes, err = d.deps.Prompter.EditNotes(pm.Dir, v, section.String()); err != nil {
@@ -425,7 +426,7 @@ func (d *decider) migrate(m *workspace.Module, v string, to int) error {
 	if !ok {
 		return &Error{Step: StepMigrate, Err: fmt.Errorf(
 			"version of %s: %s enters major version %d, which changes the module path %s, and the migration was declined",
-			m.Dir, v, to, m.Path)}
+			m.Dir, v, to, m.Name)}
 	}
 
 	changes, err := major.Migrate(d.fsys, d.ws, m.Dir, to)
@@ -441,9 +442,9 @@ func (d *decider) migrate(m *workspace.Module, v string, to int) error {
 		return &Error{Step: StepMigrate, Err: fmt.Errorf("migrate %s to major version %d: %w", m.Dir, to, err)}
 	}
 	d.ws = ws
-	newPath := ws.Module(m.Dir).Path
+	newPath := ws.Module(m.Dir).Name
 	for _, dep := range dependents {
-		d.forced[dep.Dir] = append(d.forced[dep.Dir], fmt.Sprintf("requires %s, migrated from %s to release as %s", newPath, m.Path, v))
+		d.forced[dep.Dir] = append(d.forced[dep.Dir], fmt.Sprintf("requires %s, migrated from %s to release as %s", newPath, m.Name, v))
 	}
 	return nil
 }

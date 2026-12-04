@@ -10,6 +10,7 @@ import (
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/history"
+	"github.com/pedromvgomes/toleo/internal/language/languagetest"
 	"github.com/pedromvgomes/toleo/internal/version"
 	"github.com/pedromvgomes/toleo/internal/workspace"
 )
@@ -434,5 +435,22 @@ func TestComputeIsDeterministic(t *testing.T) {
 	}
 	if !slices.IsSorted(dirs) {
 		t.Errorf("modules %v are not sorted by Dir", dirs)
+	}
+}
+
+func TestComputeNeverMigratesAModuleWhoseNamePinsNoMajor(t *testing.T) {
+	languagetest.Use(t, languagetest.Stub{})
+	cfg := config.Config{Modules: []config.Module{{Path: "s", InitialVersion: "v2.0.0", Language: languagetest.StubName}}}
+	ws, err := workspace.Load(fstest.MapFS{}, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hist := history.History{Head: "head", Modules: []history.Module{{
+		Dir: "s", Version: "v2.1.0",
+		Commits: []git.Commit{{SHA: "c1", Subject: "feat!: break", Files: []string{"s/x.txt"}}},
+	}}}
+	got := Compute(*ws, cfg, hist).Modules[0]
+	if got.Next != "v3.0.0" || got.MajorMigration != nil {
+		t.Errorf("Next = %q, MajorMigration = %+v, want v3.0.0 and none", got.Next, got.MajorMigration)
 	}
 }

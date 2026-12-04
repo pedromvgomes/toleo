@@ -2,18 +2,27 @@ package history
 
 import (
 	"errors"
+	"path"
 	"reflect"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/git/gittest"
+	"github.com/pedromvgomes/toleo/internal/language/gomod"
+	"github.com/pedromvgomes/toleo/internal/language/languagetest"
 	"github.com/pedromvgomes/toleo/internal/workspace"
 )
 
 func module(dir, prefix, bootstrap string) *workspace.Module {
-	return &workspace.Module{Dir: dir, Config: config.Module{Path: dir, TagPrefix: prefix, BootstrapSHA: bootstrap}}
+	return &workspace.Module{
+		Dir:          dir,
+		PinnedMajor:  1,
+		ManifestPath: path.Join(dir, "go.mod"),
+		Config:       config.Module{Path: dir, TagPrefix: prefix, BootstrapSHA: bootstrap},
+	}
 }
 
 func shas(commits []git.Commit) []string {
@@ -315,7 +324,8 @@ func TestCollectTakesTheLatestTagWithinTheModulePathsMajor(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.path, func(t *testing.T) {
 			m := module("libs/a", "libs/a/", "")
-			m.Path = tt.path
+			m.Name = tt.path
+			m.PinnedMajor = gomod.Major(tt.path)
 			h, err := Collect(f, workspace.Workspace{Modules: []*workspace.Module{m}}, "HEAD")
 			if err != nil {
 				t.Fatal(err)
@@ -346,7 +356,7 @@ func TestCollectDoesNotStartFromTagsOfALaterMajor(t *testing.T) {
 	c3 := f.AddCommit("fix(a): after", "", "libs/a/a.go")
 
 	m := module("libs/a", "libs/a/", "")
-	m.Path = "example.com/r/libs/a"
+	m.Name = "example.com/r/libs/a"
 	h, err := Collect(f, workspace.Workspace{Modules: []*workspace.Module{m}}, "HEAD")
 	if err != nil {
 		t.Fatal(err)
@@ -372,7 +382,8 @@ func TestCollectOfAV2ModuleIgnoresOnlyItsV1TagsInARepo(t *testing.T) {
 	c3 := r.Commit("fix(a): a", "libs/a")
 
 	m := module("libs/a", "libs/a/", "")
-	m.Path = "example.com/r/libs/a/v2"
+	m.Name = "example.com/r/libs/a/v2"
+	m.PinnedMajor = 2
 	h, err := Collect(r.Git(), workspace.Workspace{Modules: []*workspace.Module{m}}, "HEAD")
 	if err != nil {
 		t.Fatal(err)
@@ -472,5 +483,57 @@ func TestCollectPropagatesGitFailures(t *testing.T) {
 				t.Errorf("Collect history = %+v, want the zero History", h)
 			}
 		})
+	}
+}
+
+func stubWorkspace(t *testing.T, dir, prefix string) workspace.Workspace {
+	t.Helper()
+	languagetest.Use(t, languagetest.Stub{})
+	cfg := config.Config{Modules: []config.Module{{Path: dir, TagPrefix: prefix, Language: languagetest.StubName}}}
+	w, err := workspace.Load(fstest.MapFS{}, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return *w
+}
+
+func TestCollectTakesTheLatestTagOfAnyMajorWhenTheNamePinsNone(t *testing.T) {
+	f := gittest.NewFake()
+	f.AddCommit("feat(s): add s", "", "s/s.txt")
+	c2 := f.AddCommit("feat(s): v1", "", "s/s.txt")
+	f.AddTag("s/v1.4.0", c2)
+	c3 := f.AddCommit("feat(s)!: v2", "", "s/s.txt")
+	f.AddTag("s/v2.0.0", c3)
+	c4 := f.AddCommit("fix(s): after", "", "s/s.txt")
+
+	h, err := Collect(f, stubWorkspace(t, "s", "s/"), "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := h.Modules[0]
+	if got.Version != "v2.0.0" || got.StartKind != FromTag || got.Start != c3 {
+		t.Errorf("start = %v %s version %q, want tag %s v2.0.0", got.StartKind, got.Start, got.Version, c3)
+	}
+	if s := shas(got.Commits); !reflect.DeepEqual(s, []string{c4}) {
+		t.Errorf("Commits = %v, want %v", s, []string{c4})
+	}
+}
+
+func TestCollectStartsAnUntaggedModuleWithoutAManifestAtItsFirstCommit(t *testing.T) {
+	f := gittest.NewFake()
+	f.AddCommit("chore: elsewhere", "", "other/o.txt")
+	c2 := f.AddCommit("feat(s): add s", "", "s/notes.txt")
+	c3 := f.AddCommit("feat(s): more", "", "s/s.txt")
+
+	h, err := Collect(f, stubWorkspace(t, "s", "s/"), "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := h.Modules[0]
+	if got.Version != "" || got.StartKind != FromGoMod || got.Start != c2 {
+		t.Errorf("start = %v %s version %q, want %s with no version", got.StartKind, got.Start, got.Version, c2)
+	}
+	if s := shas(got.Commits); !reflect.DeepEqual(s, []string{c3, c2}) {
+		t.Errorf("Commits = %v, want %v", s, []string{c3, c2})
 	}
 }

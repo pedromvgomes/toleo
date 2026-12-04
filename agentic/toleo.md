@@ -22,15 +22,27 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   add `JSONFlag` and `DryRunFlag` and read them with `PrinterFor` and `EffectsFor`. Each command's
   data is part of the JSON interface, so changing its shape bumps `SchemaVersion`.
 - `internal/git` is how toleo reaches a repository: a `Git` interface (tags, log, file and tree
-  reads, branches, fetching, tagging, pushing, moving a floating tag, status) implemented by running the `git` binary through an injectable
-  `Runner`. Callers depend on the interface; tests use `internal/git/gittest`, which has an
+  reads, `ListTree`, branches, fetching, tagging, pushing, moving a floating tag, status)
+  implemented by running the `git` binary through an injectable `Runner`. `git.FS(g, rev)` is an
+  `fs.FS` over a revision, built from `ShowFile` and `ListTree`. Callers depend on the interface; tests use `internal/git/gittest`, which has an
   in-memory `Fake` and a helper that builds a real temporary repository. The contract test there
   holds the two to the same behaviour, so a change to one is a change to both.
-- `internal/workspace` builds the module graph from the configuration and each module's `go.mod`:
-  `Load` links modules by module path (a `/vN` suffix included), `Levels` orders them for release
+- `internal/language` is the contract between toleo and a module's language: a `Loader` (`Name`,
+  `Distributions`, `Load(fsys, config.Module)`) returns a `Loaded` with the module's name, manifest
+  version and path, sibling requirements (`Require{Name, Version, Exact, Indirect}`), the pinned
+  major, the default distribution and the Go-only `GoVersion` and `Replaces`. `RegisterLoader`
+  replaces any loader of the same name. It imports only `config`. `internal/language/gomod` is the Go
+  loader (a leaf: it imports `language` and `x/mod`, so in-package tests of the stage packages can
+  register it), and `internal/language/languagetest` has the loader contract suite (`Run`), `Use`,
+  which registers loaders for one test, and a stub language with no manifest and major 0.
+  `internal/app` registers the Go loader.
+- `internal/workspace` builds the module graph from the configuration and each module's manifest:
+  `Load` loads each module through the loader of its language and links modules of the same
+  language by `Module.Name` (the module path for Go, a `/vN` suffix included), `Levels` orders them for release
   and names the cycle when there is one, `Dependents` follows edges transitively, `Validate`
-  checks `bump_on` against direct edges, `Module.Major` reads the major a module path admits (1 for
-  no `/vN` suffix), and `Scan` finds the `go.mod` files in a tree. It works
+  checks `bump_on` against direct edges, `Module.Major` is the major the loader says the name pins
+  (for Go 1, or the `/vN` suffix; 0 for a language whose names pin none), and `Scan` finds the
+  `go.mod` files in a tree. A module whose language has no loader fails to load. It works
   over an `fs.FS` and never touches git.
 - `internal/initcmd` is `toleo init`: it writes `.toleo.yaml` (listing every Go module) when the
   repository has none, writes the `go.work` joining the configured modules, and keeps `/go.work`
@@ -52,14 +64,15 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   that a proposed version is valid semver and greater than the current one, and `NeedsMigration`
   reports whether it enters a major of 2 or higher, which changes the module path. It does no I/O.
 - `internal/history` reads git through `git.Git`: `Collect` gives every workspace module its latest
-  release tag within the major its module path admits (a `/vN` path takes only vN tags; no suffix
-  takes v0 and v1) and the commits since. A module with none within its major starts after the
-  latest tag of an earlier major, else at a bootstrap/go.mod start. It decides
+  release tag within the major its name pins (a Go `/vN` path takes only vN tags; no suffix
+  takes v0 and v1; major 0 takes any) and the commits since. A module with none within its major
+  starts after the latest tag of an earlier major, else at a bootstrap start or at the first commit
+  adding its manifest (its directory when the language has none). It decides
   nothing about what those commits mean.
 - `internal/plan` is the pure change detection: `Compute` takes the workspace, the configuration and
   a `history.History` and returns, per module, whether it changed, which changed modules affect it
   through requires, whether it cascades, and its suggested next version. `MajorMigration` is set when that version enters a major of 2 or
-  higher that the module path does not carry yet. It does no I/O.
+  higher that the module name does not pin yet, and never for a module that pins none. It does no I/O.
 - `internal/planfile` is the release plan a release pull request carries at `.toleo/release.yaml`
   (`FileName`, `SchemaVersion`): `Read` parses it from an `fs.FS` (`IsNoPlan` tells a missing file
   from a bad one), `Write` renders it in a stable order so equal plans give equal bytes, `Validate`
@@ -143,7 +156,7 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   HEAD), decides which planned versions have no tag yet; it refuses (with a stable `Code`) a plan
   that does not fit the workspace, a release commit `--branch` does not reach, a planned tag that
   sits on another commit, a module whose tree drifted from the plan, or a `go.mod` the guardrails
-  reject. A bare `Publish` tags the pending versions on the release commit in `workspace.Levels`
+  reject; it loads the workspace at the release commit through `git.FS`. A bare `Publish` tags the pending versions on the release commit in `workspace.Levels`
   order, pushes them in one atomic push, then creates the GitHub Release of every planned tag that
   has none, or publishes its draft (a sweep, so a run that failed part way is finished by the next
   one). A module with `float_major` then has its floating major tag (`<prefix>vN`, from v1.0.0 on,

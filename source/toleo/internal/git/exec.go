@@ -290,6 +290,26 @@ func (g *Exec) ShowFile(rev, path string) ([]byte, error) {
 	return g.git("cat-file", "blob", rev+":"+path)
 }
 
+// ListTree lists the blobs under dir, and the whole tree for the root. Names come NUL
+// separated, so no path is quoted.
+func (g *Exec) ListTree(rev, dir string) ([]string, error) {
+	args := []string{"ls-tree", "-r", "--name-only", "-z", rev}
+	if dir != "" && dir != "." {
+		args = append(args, "--", dir)
+	}
+	out, err := g.git(args...)
+	if err != nil {
+		return nil, err
+	}
+	files := []string{}
+	for _, name := range strings.Split(string(out), "\x00") {
+		if name != "" {
+			files = append(files, name)
+		}
+	}
+	return files, nil
+}
+
 // TreeHash treats an empty dir or "." as the repository root.
 func (g *Exec) TreeHash(rev, dir string) (string, error) {
 	if dir == "." {

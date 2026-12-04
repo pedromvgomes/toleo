@@ -5,6 +5,7 @@ package gittest
 import (
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"sort"
 	"strings"
@@ -345,6 +346,31 @@ func (f *Fake) ShowFile(rev, path string) ([]byte, error) {
 		}
 	}
 	return nil, fmt.Errorf("path %q does not exist in %q", path, rev)
+}
+
+// ListTree lists the paths SetFile set at rev or at an earlier commit that lie under dir,
+// in byte order.
+func (f *Fake) ListTree(rev, dir string) ([]string, error) {
+	if err := f.fail("ListTree"); err != nil {
+		return nil, err
+	}
+	idx, err := f.resolve(rev)
+	if err != nil {
+		return nil, err
+	}
+	dir = path.Clean(dir)
+	seen := map[string]bool{}
+	files := []string{}
+	for i := 0; i <= idx; i++ {
+		for p := range f.blobs[f.commits[i].SHA] {
+			if !seen[p] && (dir == "." || strings.HasPrefix(p, dir+"/")) {
+				seen[p] = true
+				files = append(files, p)
+			}
+		}
+	}
+	slices.Sort(files)
+	return files, nil
 }
 
 // TreeHash returns the hash SetTreeHash set for dir at rev.

@@ -142,7 +142,7 @@ func describeModule(ws *workspace.Workspace, m *workspace.Module, level int) Mod
 	}
 	out := Module{
 		Path:         m.Dir,
-		Module:       m.Path,
+		Module:       m.Name,
 		Go:           m.GoVersion,
 		TagPrefix:    m.Config.TagPrefix,
 		Language:     m.Config.Language,
@@ -159,7 +159,7 @@ func describeModule(ws *workspace.Workspace, m *workspace.Module, level int) Mod
 		}
 	}
 	for _, dep := range ws.Dependencies(m) {
-		out.Requires = append(out.Requires, Require{Path: dep.Dir, Version: versions[dep.Path], BumpOn: bump[dep]})
+		out.Requires = append(out.Requires, Require{Path: dep.Dir, Version: versions[dep.Name], BumpOn: bump[dep]})
 	}
 	return out
 }

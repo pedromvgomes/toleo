@@ -23,10 +23,10 @@ type importRewriter struct {
 }
 
 func newImportRewriter(ws *workspace.Workspace, m *workspace.Module, newPath string) importRewriter {
-	r := importRewriter{oldPath: m.Path, newPath: newPath}
+	r := importRewriter{oldPath: m.Name, newPath: newPath}
 	for _, other := range ws.Modules {
-		if other != m && within(other.Path, m.Path) {
-			r.keep = append(r.keep, other.Path)
+		if other != m && within(other.Name, m.Name) {
+			r.keep = append(r.keep, other.Name)
 		}
 	}
 	return r
@@ -79,7 +79,7 @@ func rewriteImports(fsys fs.FS, m *workspace.Module, r importRewriter) ([]Change
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("module %s: %w", m.Path, err)
+		return nil, fmt.Errorf("module %s: %w", m.Name, err)
 	}
 	slices.SortFunc(changes, func(a, b Change) int { return strings.Compare(a.File, b.File) })
 	return changes, nil

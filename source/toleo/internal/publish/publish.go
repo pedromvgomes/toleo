@@ -12,10 +12,8 @@ import (
 	"cmp"
 	"fmt"
 	"io/fs"
-	"path"
 	"slices"
 	"strings"
-	"testing/fstest"
 
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/git"
@@ -200,16 +198,7 @@ func loadAt(g git.Git, commit string) (config.Config, *workspace.Workspace, erro
 	if err != nil {
 		return config.Config{}, nil, &output.Error{Code: CodeConfig, Message: err.Error()}
 	}
-	tree := fstest.MapFS{}
-	for _, m := range cfg.Modules {
-		name := path.Join(m.Path, "go.mod")
-		data, err := g.ShowFile(commit, name)
-		if err != nil {
-			return config.Config{}, nil, &output.Error{Code: CodeWorkspace, Message: fmt.Sprintf("read %s at %s: %v", name, commit, err)}
-		}
-		tree[name] = &fstest.MapFile{Data: data}
-	}
-	ws, err := workspace.Load(tree, cfg)
+	ws, err := workspace.Load(git.FS(g, commit), cfg)
 	if err == nil {
 		err = ws.Validate()
 	}

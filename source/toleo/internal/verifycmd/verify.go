@@ -245,7 +245,7 @@ func violations(ws *workspace.Workspace, tags map[string][]string) []Violation {
 func requires(ws *workspace.Workspace, tags map[string][]string) []Require {
 	byPath := map[string]*workspace.Module{}
 	for _, m := range ws.Modules {
-		byPath[m.Path] = m
+		byPath[m.Name] = m
 	}
 	out := []Require{}
 	for _, m := range ws.Modules {

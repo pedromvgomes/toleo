@@ -9,6 +9,7 @@ import (
 	"testing/fstest"
 
 	"github.com/pedromvgomes/toleo/internal/config"
+	"github.com/pedromvgomes/toleo/internal/language/languagetest"
 )
 
 func gomod(modulePath string, requires ...string) *fstest.MapFile {
@@ -77,9 +78,11 @@ replace example.com/ind v0.1.0 => example.com/fork v0.2.0
 	cfg := config.Config{Modules: []config.Module{{Path: "libs/a", TagPrefix: "libs/a/", FloatMajor: true}}}
 	w := mustLoad(t, fsys, cfg)
 	want := &Module{
-		Dir:       "libs/a",
-		Path:      "example.com/r/libs/a",
-		GoVersion: "1.27.4",
+		Dir:          "libs/a",
+		Name:         "example.com/r/libs/a",
+		PinnedMajor:  1,
+		ManifestPath: "libs/a/go.mod",
+		GoVersion:    "1.27.4",
 		Requires: []Require{
 			{Path: "example.com/other", Version: "v1.2.3"},
 			{Path: "example.com/ind", Version: "v0.1.0", Indirect: true},
@@ -147,30 +150,6 @@ func TestLoadMatchesModulePathsIncludingMajorSuffix(t *testing.T) {
 	w := mustLoad(t, fsys, cfgOf("libs/a", "libs/b", "libs/c"))
 	if len(w.Edges) != 1 || w.Edges[0].Dependent.Dir != "libs/c" || w.Edges[0].Dependency.Dir != "libs/a" {
 		t.Errorf("edges = %#v, want only libs/c -> libs/a", w.Edges)
-	}
-}
-
-func TestMajorReadsTheModulePathSuffix(t *testing.T) {
-	tests := []struct {
-		path  string
-		major int
-	}{
-		{"example.com/r/libs/a", 1},
-		{"example.com/r/libs/a/v2", 2},
-		{"example.com/r/libs/a/v12", 12},
-		{"example.com/r/libs/a/v1", 1},
-		{"example.com/r/libs/a/v02", 1},
-		{"example.com/r/libs/a/v2.1", 1},
-		{"example.com/r/libs/a/v99999999999999999999", 1},
-		{"gopkg.in/yaml.v3", 3},
-		{"gopkg.in/yaml.v0", 1},
-		{"gopkg.in/yaml", 1},
-		{"", 1},
-	}
-	for _, tt := range tests {
-		if got := (&Module{Path: tt.path}).Major(); got != tt.major {
-			t.Errorf("Major(%q) = %d, want %d", tt.path, got, tt.major)
-		}
 	}
 }
 
@@ -294,5 +273,62 @@ func TestDependenciesAreOrderedByDirectoryNotByRequireOrder(t *testing.T) {
 	}
 	if got, want := dirs(w.DirectDependents(w.Module("a"))), []string{"z"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("DirectDependents(a) = %v, want %v", got, want)
+	}
+}
+
+func TestLoadFailsForALanguageWithoutALoader(t *testing.T) {
+	cfg := config.Config{Modules: []config.Module{{Path: "a", Language: "nolang"}}}
+	_, err := Load(fstest.MapFS{}, cfg)
+	if err == nil || !strings.Contains(err.Error(), `module a: no loader for language "nolang"`) {
+		t.Errorf("err = %v, want the missing loader named", err)
+	}
+}
+
+func TestLoadLinksRequirementsWithinOneLanguageOnly(t *testing.T) {
+	languagetest.Use(t, languagetest.Stub{Requires: []string{"example.com/r/go"}}, languagetest.Stub{})
+	fsys := fstest.MapFS{"go/go.mod": gomod("example.com/r/go", "stub/lib")}
+	cfg := config.Config{Modules: []config.Module{
+		{Path: "go"},
+		{Path: "stub/lib", Language: languagetest.StubName},
+	}}
+	w := mustLoad(t, fsys, cfg)
+	if len(w.Edges) != 0 {
+		t.Errorf("edges = %#v, want none across languages", w.Edges)
+	}
+}
+
+func TestLoadLinksStubModulesAndPinsNoMajor(t *testing.T) {
+	languagetest.Use(t, languagetest.Stub{Requires: []string{"b"}})
+	cfg := config.Config{Modules: []config.Module{
+		{Path: "a", Language: languagetest.StubName},
+		{Path: "b", Language: languagetest.StubName},
+	}}
+	w := mustLoad(t, fstest.MapFS{}, cfg)
+	if len(w.Edges) != 1 || w.Edges[0].Dependent.Dir != "a" || w.Edges[0].Dependency.Dir != "b" {
+		t.Fatalf("edges = %#v, want a -> b", w.Edges)
+	}
+	a := w.Module("a")
+	if a.Major() != 0 || a.ManifestPath != "" || a.Name != "a" {
+		t.Errorf("stub module = %#v, want name a, major 0 and no manifest", a)
+	}
+}
+
+func TestLoadRejectsANameTwoLanguagesShare(t *testing.T) {
+	languagetest.Use(t, languagetest.Stub{})
+	fsys := fstest.MapFS{"x/go.mod": gomod("shared")}
+	cfg := config.Config{Modules: []config.Module{
+		{Path: "x"},
+		{Path: "shared", Language: languagetest.StubName},
+	}}
+	_, err := Load(fsys, cfg)
+	if err == nil || !strings.Contains(err.Error(), "both declare") {
+		t.Errorf("err = %v, want a name collision", err)
+	}
+}
+
+func TestLoadReportsALoaderError(t *testing.T) {
+	_, err := Load(fstest.MapFS{}, cfgOf("missing"))
+	if err == nil || !strings.Contains(err.Error(), "missing/go.mod not found") {
+		t.Errorf("err = %v", err)
 	}
 }
