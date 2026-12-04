@@ -1,0 +1,300 @@
+package golang
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/pedromvgomes/toleo/internal/config"
+	"github.com/pedromvgomes/toleo/internal/language"
+)
+
+func prepare(t *testing.T, fsys fs.FS, cfg config.Config, us []language.Unit) language.Session {
+	t.Helper()
+	s, err := Stages{}.Prepare(language.PrepareRequest{FS: fsys, Config: cfg, Units: us})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestPinSetsTheRequiresOfReleasingModulesToTheirPlannedVersions(t *testing.T) {
+	fsys := tree()
+	changes, err := prepare(t, fsys, treeConfig(), units()).Pin(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changes) != 2 || changes[0].File != "b/go.mod" || changes[1].File != "c/go.mod" {
+		t.Fatalf("changes = %+v, want b/go.mod and c/go.mod", changes)
+	}
+	if !strings.Contains(string(changes[0].After), "example.com/a v0.2.0") || string(changes[0].Before) != string(fsys["b/go.mod"].Data) {
+		t.Errorf("b/go.mod change = %+v", changes[0])
+	}
+	if got := string(changes[1].After); !strings.Contains(got, "example.com/a v0.2.0") || !strings.Contains(got, "example.com/b v0.2.0") {
+		t.Errorf("c/go.mod after = %q", got)
+	}
+}
+
+func TestPinLeavesTheRequiresOfAModuleDistributedAsAssets(t *testing.T) {
+	fsys := tree()
+	cfg := treeConfig()
+	cfg.Modules[0].Distribution = config.DistributionAssets
+	us := units()
+	us[0].Distribution = config.DistributionAssets
+	changes, err := prepare(t, fsys, cfg, us).Pin(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range changes {
+		if strings.Contains(string(c.After), "example.com/a v0.2.0") {
+			t.Errorf("%s requires a at its planned version, which no registry serves", c.File)
+		}
+	}
+	if len(changes) != 1 || changes[0].File != "c/go.mod" {
+		t.Errorf("changes = %+v, want c's require of b alone", changes)
+	}
+}
+
+func TestPinFailsWhenTheStagedTreeCannotBeLoaded(t *testing.T) {
+	_, err := prepare(t, tree(), treeConfig(), units()).Pin(fstest.MapFS{})
+	if err == nil || !strings.Contains(err.Error(), "go.mod not found") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestPinFailsWhenAReleasingGoModCannotBeReadAgain(t *testing.T) {
+	staged := &flaky{MapFS: tree(), fail: "b/go.mod"}
+	if _, err := prepare(t, staged, treeConfig(), units()).Pin(staged); err == nil || !strings.Contains(err.Error(), "module example.com/b") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// flaky is a tree whose file fail can be read once, and then is unreadable.
+type flaky struct {
+	fstest.MapFS
+	fail  string
+	reads int
+}
+
+func (f *flaky) ReadFile(name string) ([]byte, error) {
+	if name == f.fail {
+		if f.reads++; f.reads > 1 {
+			return nil, errors.New("disk failure")
+		}
+	}
+	return f.MapFS.ReadFile(name)
+}
+
+func (f *flaky) Open(name string) (fs.File, error) { return f.MapFS.Open(name) }
+
+// fakeSnapshot is a snapshot over an archive of the files of dirs.
+type fakeSnapshot struct {
+	t          *testing.T
+	archive    fstest.MapFS
+	scratchDir string
+	readErr    error
+	writeErr   error
+	badScratch bool
+}
+
+func (s *fakeSnapshot) Archive() fs.FS { return s.archive }
+
+func (s *fakeSnapshot) ReadFile(name string) ([]byte, error) {
+	if s.readErr != nil {
+		return nil, s.readErr
+	}
+	return fs.ReadFile(s.archive, name)
+}
+
+func (s *fakeSnapshot) WriteScratch(name string, data []byte) (string, error) {
+	if s.writeErr != nil {
+		return "", s.writeErr
+	}
+	file := filepath.Join(s.scratchDir, name)
+	if s.badScratch {
+		return file, nil
+	}
+	return file, os.WriteFile(file, data, 0o600)
+}
+
+// fakeTree records the snapshots a session takes.
+type fakeTree struct {
+	snap    *fakeSnapshot
+	err     error
+	changes [][]language.Change
+	paths   [][]string
+}
+
+func (f *fakeTree) Snapshot(changes []language.Change, paths []string) (language.Snapshot, error) {
+	f.changes = append(f.changes, changes)
+	f.paths = append(f.paths, paths)
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.snap, nil
+}
+
+func newFakeTree(t *testing.T) *fakeTree {
+	t.Helper()
+	archive := fstest.MapFS{}
+	for name, f := range tree() {
+		archive[name] = f
+		archive[strings.TrimSuffix(name, "go.mod")+"x.go"] = &fstest.MapFile{Data: []byte("package x\n")}
+	}
+	return &fakeTree{snap: &fakeSnapshot{t: t, archive: archive, scratchDir: t.TempDir()}}
+}
+
+// pinned prepares a release of units over fsys and pins it in place, as the staged tree of a
+// release is when its levels are sealed.
+func pinned(t *testing.T, fsys fstest.MapFS, cfg config.Config, us []language.Unit) language.Session {
+	t.Helper()
+	session := prepare(t, fsys, cfg, us)
+	changes, err := session.Pin(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range changes {
+		fsys[c.File] = &fstest.MapFile{Data: c.After}
+	}
+	return session
+}
+
+func TestSealWritesTheGoSumOfEachLevelFromTheHashesOfTheLevelsBelow(t *testing.T) {
+	fsys := tree()
+	ft := newFakeTree(t)
+	session := pinned(t, fsys, treeConfig(), units())
+
+	for level, us := range [][]language.Unit{units()[:1], units()[1:2], units()[2:]} {
+		changes, err := session.Seal(us, ft)
+		if err != nil {
+			t.Fatalf("level %d: %v", level, err)
+		}
+		switch level {
+		case 0:
+			if len(changes) != 0 {
+				t.Errorf("a reaches no releasing module, but changes = %+v", changes)
+			}
+		case 1:
+			if len(changes) != 1 || changes[0].File != "b/go.sum" || changes[0].Before != nil ||
+				!strings.Contains(string(changes[0].After), "example.com/a v0.2.0 h1:") ||
+				!strings.Contains(string(changes[0].After), "example.com/a v0.2.0/go.mod h1:") {
+				t.Errorf("b's go.sum change = %+v", changes)
+			}
+		case 2:
+			// c reaches a directly and through b, and b once.
+			if len(changes) != 1 || changes[0].File != "c/go.sum" || strings.Count(string(changes[0].After), "example.com/a v0.2.0 h1:") != 1 ||
+				strings.Count(string(changes[0].After), "example.com/b v0.2.0 h1:") != 1 {
+				t.Errorf("c's go.sum change = %+v", changes)
+			}
+		}
+		if got := ft.paths[level]; len(got) != 1 || got[0] != us[0].Dir {
+			t.Errorf("level %d snapshot paths = %v", level, got)
+		}
+	}
+}
+
+func TestSealSkipsTheHashesOfAModuleDistributedAsAssets(t *testing.T) {
+	ft := newFakeTree(t)
+	us := units()
+	us[0].Distribution = config.DistributionAssets
+	session := pinned(t, tree(), treeConfig(), us)
+	if _, err := session.Seal(us[:1], ft); err != nil {
+		t.Fatal(err)
+	}
+	changes, err := session.Seal(us[1:2], ft)
+	if err != nil || len(changes) != 0 {
+		t.Errorf("Seal = %+v, %v; b reaches no module with go.sum lines", changes, err)
+	}
+}
+
+func TestSealKeepsTheExistingGoSumLinesOfTheModule(t *testing.T) {
+	fsys := tree()
+	fsys["b/go.sum"] = &fstest.MapFile{Data: []byte("example.com/other v1.0.0 h1:keep=\n")}
+	ft := newFakeTree(t)
+	session := pinned(t, fsys, treeConfig(), units())
+	if _, err := session.Seal(units()[:1], ft); err != nil {
+		t.Fatal(err)
+	}
+	changes, err := session.Seal(units()[1:2], ft)
+	if err != nil || len(changes) != 1 {
+		t.Fatalf("Seal = %+v, %v", changes, err)
+	}
+	if got := string(changes[0].Before); got != "example.com/other v1.0.0 h1:keep=\n" {
+		t.Errorf("before = %q", got)
+	}
+	if !strings.Contains(string(changes[0].After), "example.com/other v1.0.0 h1:keep=") {
+		t.Errorf("after = %q, want the existing line kept", changes[0].After)
+	}
+}
+
+func TestSealFailures(t *testing.T) {
+	boom := errors.New("boom")
+	tests := []struct {
+		name  string
+		setup func(*testing.T, *fakeTree, *fstest.MapFS, *config.Config)
+		level int
+		want  string
+	}{
+		{"snapshot fails", func(_ *testing.T, ft *fakeTree, _ *fstest.MapFS, _ *config.Config) { ft.err = boom }, 0, "boom"},
+		{"zip cannot be built", func(_ *testing.T, ft *fakeTree, _ *fstest.MapFS, _ *config.Config) {
+			ft.snap.archive = fstest.MapFS{}
+		}, 0, "a"},
+		{"scratch cannot be written", func(_ *testing.T, ft *fakeTree, _ *fstest.MapFS, _ *config.Config) { ft.snap.writeErr = boom }, 0, "boom"},
+		{"go.mod cannot be read", func(_ *testing.T, ft *fakeTree, _ *fstest.MapFS, _ *config.Config) { ft.snap.readErr = boom }, 0, "boom"},
+		{"zip cannot be hashed", func(_ *testing.T, ft *fakeTree, _ *fstest.MapFS, _ *config.Config) { ft.snap.badScratch = true }, 0, "module.zip"},
+		{"tree cannot be loaded", func(_ *testing.T, _ *fakeTree, fsys *fstest.MapFS, _ *config.Config) {
+			*fsys = fstest.MapFS{}
+		}, 0, "go.mod not found"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ft := newFakeTree(t)
+			fsys := tree()
+			cfg := treeConfig()
+			tt.setup(t, ft, &fsys, &cfg)
+			session := prepare(t, fsys, cfg, units())
+			_, err := session.Seal(units()[:1], ft)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("err = %v, want it to contain %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestSealFailsForAUnitOutsideTheWorkspace(t *testing.T) {
+	ft := newFakeTree(t)
+	session := prepare(t, tree(), treeConfig(), units())
+	_, err := session.Seal([]language.Unit{{Dir: "z", Name: "example.com/z", Version: "v0.1.0"}}, ft)
+	if err == nil || err.Error() != "release z: not a workspace module" {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestSealFailsWhenAGoSumCannotBeRead(t *testing.T) {
+	ft := newFakeTree(t)
+	staged := &failingRead{MapFS: tree(), name: "b/go.sum"}
+	session := prepare(t, staged, treeConfig(), units())
+	if _, err := session.Seal(units()[:1], ft); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Seal(units()[1:2], ft); err == nil || !strings.Contains(err.Error(), "disk failure") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// failingRead is a tree in which one file cannot be read.
+type failingRead struct {
+	fstest.MapFS
+	name string
+}
+
+func (f *failingRead) ReadFile(name string) ([]byte, error) {
+	if name == f.name {
+		return nil, errors.New("disk failure")
+	}
+	return f.MapFS.ReadFile(name)
+}

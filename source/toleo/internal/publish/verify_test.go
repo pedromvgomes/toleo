@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/pedromvgomes/toleo/internal/config"
+	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/git/gittest"
 	"github.com/pedromvgomes/toleo/internal/output"
 )
@@ -118,7 +119,7 @@ func (r repo) targets(t *testing.T) []Target {
 	}
 	out := make([]Target, len(res.Releases))
 	for i, rel := range res.Releases {
-		out[i] = Target{Release: rel, Commit: res.Commit, Workspace: res.Workspace}
+		out[i] = Target{Release: rel, Commit: res.Commit, Workspace: res.Workspace, Config: res.Config}
 	}
 	return out
 }
@@ -143,7 +144,7 @@ func (r repo) headTargets(t *testing.T) []Target {
 func (r repo) deps(t *testing.T, run *fakeGo, clock *fakeClock) VerifyDeps {
 	return VerifyDeps{
 		Git:     r.git,
-		Go:      run.run,
+		Run:     run.run,
 		Now:     clock.Now,
 		Sleep:   clock.Sleep,
 		TempDir: func() (string, error) { return os.MkdirTemp(t.TempDir(), "verify-") },
@@ -321,7 +322,7 @@ func TestVerifyRefusesADownloadWithoutHashes(t *testing.T) {
 
 func TestVerifyWithoutTargetsRunsNothing(t *testing.T) {
 	run := &fakeGo{}
-	d := VerifyDeps{Go: run.run, TempDir: func() (string, error) { return "", errors.New("not called") }}
+	d := VerifyDeps{Run: run.run, TempDir: func() (string, error) { return "", errors.New("not called") }}
 	v, err := Verify(t.Context(), d, nil, VerifyOptions{Build: true})
 	if err != nil || !v.OK || v.Verified == nil || len(v.Verified) != 0 || len(run.calls) != 0 {
 		t.Errorf("verification = %+v, %v, runs %+v; want an empty success and no run", v, err, run.calls)
@@ -347,11 +348,22 @@ func TestVerifyFailsWithoutATemporaryModule(t *testing.T) {
 	}
 }
 
+// failingGoSum is a git that cannot read any go.sum.
+type failingGoSum struct{ git.Git }
+
+func (f failingGoSum) ShowFile(rev, name string) ([]byte, error) {
+	if strings.HasSuffix(name, "go.sum") {
+		return nil, errors.New("object missing")
+	}
+	return f.Git.ShowFile(rev, name)
+}
+
 func TestVerifyFailsOnAnUnreadableGoSum(t *testing.T) {
 	r := verifyRepo(goSumB)
 	targets := r.targets(t)
-	r.git.FailNext("ShowFile", errors.New("object missing"))
-	_, err := Verify(t.Context(), r.deps(t, &fakeGo{respond: bothServed}, newClock()), targets, VerifyOptions{})
+	d := r.deps(t, &fakeGo{respond: bothServed}, newClock())
+	d.Git = failingGoSum{r.git}
+	_, err := Verify(t.Context(), d, targets, VerifyOptions{})
 	wantCode(t, err, CodeGit, "libs/b/go.sum", r.merged, "object missing")
 }
 

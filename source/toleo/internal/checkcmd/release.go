@@ -19,6 +19,7 @@ func init() {
 	Register(Check{ID: IDPlanInvalid, Release: true, Run: planInvalid})
 	Register(Check{ID: IDChangedNotPlanned, Run: changedNotPlanned})
 	Register(Check{ID: IDTreeDrift, Release: true, Run: treeDrift})
+	Register(Check{ID: IDReleaseGuardrails, Run: releaseGuardrails})
 }
 
 // readPlan returns the plan file of c, and false when it is missing or does

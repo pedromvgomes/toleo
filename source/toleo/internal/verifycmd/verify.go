@@ -9,6 +9,7 @@ package verifycmd
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -21,8 +22,8 @@ import (
 
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/git"
-	"github.com/pedromvgomes/toleo/internal/guard"
 	"github.com/pedromvgomes/toleo/internal/history"
+	"github.com/pedromvgomes/toleo/internal/language"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/plan"
 	"github.com/pedromvgomes/toleo/internal/workspace"
@@ -159,16 +160,20 @@ func build(fsys fs.FS, g git.Git) (Result, error) {
 	if err != nil {
 		return Result{}, &output.Error{Code: CodeWorkspace, Message: err.Error()}
 	}
-	res, err := inspect(cfg, ws, levels, g)
-	if err != nil {
+	res, err := inspect(fsys, cfg, ws, levels, g)
+	var coded *output.Error
+	if err != nil && !errors.As(err, &coded) {
 		return Result{}, &output.Error{Code: CodeGit, Message: err.Error()}
+	}
+	if err != nil {
+		return Result{}, err
 	}
 	return res, nil
 }
 
 // inspect gathers the tags and the history of every module and assembles the
 // result.
-func inspect(cfg config.Config, ws *workspace.Workspace, levels [][]*workspace.Module, g git.Git) (Result, error) {
+func inspect(fsys fs.FS, cfg config.Config, ws *workspace.Workspace, levels [][]*workspace.Module, g git.Git) (Result, error) {
 	head, err := g.ResolveRev("HEAD")
 	if err != nil {
 		return Result{}, err
@@ -186,7 +191,9 @@ func inspect(cfg config.Config, ws *workspace.Workspace, levels [][]*workspace.M
 	p := plan.Compute(*ws, cfg, hist)
 
 	res := Result{Violations: []Violation{}, Requires: []Require{}, Modules: []Module{}, Order: [][]string{}}
-	res.Violations = violations(ws, tags)
+	if res.Violations, err = violations(fsys, cfg, ws, tags); err != nil {
+		return Result{}, &output.Error{Code: CodeWorkspace, Message: err.Error()}
+	}
 	res.Requires = requires(ws, tags)
 	for i, pm := range p.Modules {
 		m := Module{Path: pm.Dir, Tag: hist.Modules[i].Latest.Name, ChangedSinceTag: true}
@@ -222,24 +229,31 @@ func versions(g git.Git, prefix string) ([]string, error) {
 	return out, nil
 }
 
-// violations runs the guardrails over every module on its own, sorted by module,
-// ID and detail. No module's
-// dependency is releasing, so a require on a workspace module passes only when
-// it names an existing tag.
-func violations(ws *workspace.Workspace, tags map[string][]string) []Violation {
-	out := []Violation{}
+// violations runs the guardrails of each module's language over every module on its own,
+// sorted by module, ID and detail. No module's dependency is releasing, so a require on a
+// workspace module passes only when it names an existing tag.
+func violations(fsys fs.FS, cfg config.Config, ws *workspace.Workspace, tags map[string][]string) ([]Violation, error) {
+	var units []language.Unit
 	for _, m := range ws.Modules {
-		for _, v := range guard.Check(*ws, map[string]string{m.Dir: ""}, tags) {
-			out = append(out, Violation{ID: v.ID, Module: v.Module, Detail: v.Detail})
+		units = append(units, m.Unit(""))
+	}
+	out := []Violation{}
+	for _, g := range language.GroupBy(units, func(u language.Unit) string { return u.Language }) {
+		stages, err := language.RequireStages(g.Language)
+		if err != nil {
+			return nil, err
+		}
+		for _, v := range stages.Check(language.CheckRequest{FS: fsys, Config: cfg, Units: g.Items, Tags: tags}) {
+			out = append(out, Violation(v))
 		}
 	}
 	slices.SortFunc(out, func(a, b Violation) int {
 		return cmp.Or(cmp.Compare(a.Module, b.Module), cmp.Compare(a.ID, b.ID), cmp.Compare(a.Detail, b.Detail))
 	})
-	return out
+	return out, nil
 }
 
-// requires lists every require between workspace modules, with whether its
+// requires lists every exact require between workspace modules, with whether its
 // version is a tag of the required module, sorted by module and then required
 // module.
 func requires(ws *workspace.Workspace, tags map[string][]string) []Require {
@@ -251,7 +265,7 @@ func requires(ws *workspace.Workspace, tags map[string][]string) []Require {
 	for _, m := range ws.Modules {
 		for _, r := range m.Requires {
 			dep, ok := byPath[r.Path]
-			if !ok || dep == m {
+			if !ok || dep == m || !r.Exact {
 				continue
 			}
 			out = append(out, Require{Module: m.Dir, Requires: dep.Dir, Version: r.Version, Resolved: slices.Contains(tags[dep.Dir], r.Version)})

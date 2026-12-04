@@ -17,7 +17,7 @@ import (
 
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/git"
-	"github.com/pedromvgomes/toleo/internal/guard"
+	"github.com/pedromvgomes/toleo/internal/language"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/planfile"
 	"github.com/pedromvgomes/toleo/internal/workspace"
@@ -177,7 +177,7 @@ func Determine(d Deps, o Options) (Result, error) {
 	if err := drift(d.Git, commit, f, pending); err != nil {
 		return Result{}, err
 	}
-	if err := guardrails(f, ws, tags); err != nil {
+	if err := guardrails(d.Git, commit, cfg, f, ws, tags); err != nil {
 		return Result{}, err
 	}
 	return res, nil
@@ -302,20 +302,30 @@ func drift(g git.Git, commit string, f planfile.File, pending []Release) error {
 	return nil
 }
 
-// guardrails refuses the release when a go.mod of a planned module violates a
-// guardrail, judged with the plan's versions as the releasing ones.
-func guardrails(f planfile.File, ws *workspace.Workspace, tags map[string][]git.Tag) error {
-	releasing := map[string]string{}
-	for _, r := range f.Releases {
-		releasing[r.Path] = r.Version
-	}
+// guardrails refuses the release when a manifest of a planned module violates a
+// guardrail, judged by the check stage of its language with the plan's versions as the
+// releasing ones. The manifests are read at commit.
+func guardrails(g git.Git, commit string, cfg config.Config, f planfile.File, ws *workspace.Workspace, tags map[string][]git.Tag) error {
 	versions := map[string][]string{}
 	for _, m := range ws.Modules {
 		for _, t := range tags[m.Dir] {
 			versions[m.Dir] = append(versions[m.Dir], strings.TrimPrefix(t.Name, m.Config.TagPrefix))
 		}
 	}
-	violations := guard.CheckUnpinned(*ws, releasing, versions, guard.Unpinned(*ws))
+	var units []language.Unit
+	for _, r := range f.Releases {
+		u := ws.Module(r.Path).Unit(r.Version)
+		u.Name, u.Level = r.Module, r.Level
+		units = append(units, u)
+	}
+	var violations []language.Violation
+	for _, grp := range language.GroupBy(units, func(u language.Unit) string { return u.Language }) {
+		stages, err := language.RequireStages(grp.Language)
+		if err != nil {
+			return err
+		}
+		violations = append(violations, stages.Check(language.CheckRequest{FS: git.FS(g, commit), Config: cfg, Units: grp.Items, Tags: versions})...)
+	}
 	if len(violations) == 0 {
 		return nil
 	}

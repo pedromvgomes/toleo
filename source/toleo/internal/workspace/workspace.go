@@ -53,6 +53,8 @@ type Require struct {
 	Path     string
 	Version  string
 	Indirect bool
+	// Exact says Version is one version and not a range.
+	Exact bool
 }
 
 // Replace is one replace directive. NewVersion is empty when the target is a
@@ -157,7 +159,7 @@ func loadModule(fsys fs.FS, cm config.Module) (*Module, error) {
 		ManifestPath: loaded.ManifestPath,
 	}
 	for _, r := range loaded.Requires {
-		m.Requires = append(m.Requires, Require{Path: r.Name, Version: r.Version, Indirect: r.Indirect})
+		m.Requires = append(m.Requires, Require{Path: r.Name, Version: r.Version, Indirect: r.Indirect, Exact: r.Exact})
 	}
 	return m, nil
 }
@@ -166,6 +168,23 @@ func loadModule(fsys fs.FS, cm config.Module) (*Module, error) {
 // sets one; an entry built without it is a Go module.
 func languageOf(cm config.Module) string {
 	return cmp.Or(cm.Language, config.LanguageGo)
+}
+
+// Language is the language of the module.
+func (m *Module) Language() string {
+	return languageOf(m.Config)
+}
+
+// Unit returns the module as the unit a language's stages work on, releasing
+// as version. Its distribution is the module's effective one.
+func (m *Module) Unit(version string) language.Unit {
+	return language.Unit{
+		Dir:          m.Dir,
+		Name:         m.Name,
+		Version:      version,
+		Language:     m.Language(),
+		Distribution: m.Config.Distribution,
+	}
 }
 
 // Major is the major version the module's name pins, which its loader reports:

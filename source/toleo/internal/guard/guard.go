@@ -69,6 +69,8 @@ type Violation struct {
 // tagged at. Directories in releasing that are not workspace modules are
 // ignored.
 //
+// Only Go modules are judged; a module of another language has no go.mod.
+//
 // Every replace directive fails, and so does every require or replace whose
 // target is a filesystem path, whatever module it names. Other requires are
 // judged only when they name a workspace module, and each such require
@@ -88,13 +90,13 @@ func Check(ws workspace.Workspace, releasing map[string]string, tags map[string]
 	return CheckUnpinned(ws, releasing, tags, nil)
 }
 
-// Unpinned returns the module paths of the workspace modules distributed as
+// Unpinned returns the module paths of the Go modules distributed as
 // assets, which the go command does not resolve from a registry. A release leaves a require of such a module at its existing
 // version, so the require is not judged stale.
 func Unpinned(ws workspace.Workspace) map[string]bool {
 	out := map[string]bool{}
 	for _, m := range ws.Modules {
-		if m.Config.Distribution == config.DistributionAssets {
+		if m.Language() == config.LanguageGo && m.Config.Distribution == config.DistributionAssets {
 			out[m.Name] = true
 		}
 	}
@@ -108,10 +110,15 @@ func Unpinned(ws workspace.Workspace) map[string]bool {
 func CheckUnpinned(ws workspace.Workspace, releasing map[string]string, tags map[string][]string, unpinned map[string]bool) []Violation {
 	byPath := map[string]*workspace.Module{}
 	for _, m := range ws.Modules {
-		byPath[m.Name] = m
+		if m.Language() == config.LanguageGo {
+			byPath[m.Name] = m
+		}
 	}
 	var out []Violation
 	for _, m := range ws.Modules {
+		if m.Language() != config.LanguageGo {
+			continue
+		}
 		if _, ok := releasing[m.Dir]; !ok {
 			continue
 		}
