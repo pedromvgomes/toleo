@@ -58,14 +58,26 @@ func Run(t testing.TB, f Fixture) {
 }
 
 // Use registers loaders for the length of one test and restores the registry
-// when it ends. A language [config.Distributions] does not list yet is listed
-// with the loader's distributions, so a configuration file can name it.
+// when it ends. A loader that is also [language.Stages] registers its stages
+// too. A language [config.Distributions] does not list yet is listed with the
+// loader's distributions, so a configuration file can name it.
 func Use(t testing.TB, loaders ...language.Loader) {
 	t.Helper()
 	for _, l := range loaders {
 		name := l.Name()
 		previous, had := language.LoaderFor(name)
 		language.RegisterLoader(l)
+		if s, ok := l.(language.Stages); ok {
+			previousStages, hadStages := language.StagesFor(name)
+			language.RegisterStages(name, s)
+			t.Cleanup(func() {
+				if hadStages {
+					language.RegisterStages(name, previousStages)
+				} else {
+					language.UnregisterStages(name)
+				}
+			})
+		}
 		_, listed := config.Distributions[name]
 		if !listed {
 			config.Distributions[name] = l.Distributions()

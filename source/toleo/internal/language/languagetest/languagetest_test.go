@@ -199,3 +199,24 @@ func TestStubHasNoManifestAndPinsNoMajor(t *testing.T) {
 		t.Errorf("name %q, distributions %+v", s.Name(), s.Distributions())
 	}
 }
+
+func TestUseRegistersStagesForOneTestAndRestores(t *testing.T) {
+	t.Cleanup(func() { language.UnregisterStages(StubName) })
+	t.Run("adds", func(t *testing.T) {
+		Use(t, Stub{})
+		if _, ok := language.StagesFor(StubName); !ok {
+			t.Error("stages not registered")
+		}
+	})
+	if _, ok := language.StagesFor(StubName); ok {
+		t.Error("stages still registered after the test")
+	}
+	original := Stub{Requires: []string{"original"}}
+	language.RegisterStages(StubName, original)
+	t.Run("replaces", func(t *testing.T) {
+		Use(t, Stub{Requires: []string{"replacement"}})
+	})
+	if got, ok := language.StagesFor(StubName); !ok || got.(Stub).Requires[0] != "original" {
+		t.Errorf("stages = %v, %v; want the original restored", got, ok)
+	}
+}

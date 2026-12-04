@@ -9,6 +9,7 @@ import (
 	"testing/fstest"
 
 	"github.com/pedromvgomes/toleo/internal/config"
+	"github.com/pedromvgomes/toleo/internal/language"
 	"github.com/pedromvgomes/toleo/internal/language/languagetest"
 )
 
@@ -84,8 +85,8 @@ replace example.com/ind v0.1.0 => example.com/fork v0.2.0
 		ManifestPath: "libs/a/go.mod",
 		GoVersion:    "1.27.4",
 		Requires: []Require{
-			{Path: "example.com/other", Version: "v1.2.3"},
-			{Path: "example.com/ind", Version: "v0.1.0", Indirect: true},
+			{Path: "example.com/other", Version: "v1.2.3", Exact: true},
+			{Path: "example.com/ind", Version: "v0.1.0", Indirect: true, Exact: true},
 		},
 		Replaces: []Replace{
 			{OldPath: "example.com/other", NewPath: "../other"},
@@ -330,5 +331,29 @@ func TestLoadReportsALoaderError(t *testing.T) {
 	_, err := Load(fstest.MapFS{}, cfgOf("missing"))
 	if err == nil || !strings.Contains(err.Error(), "missing/go.mod not found") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestModuleReportsItsLanguageAndItsUnit(t *testing.T) {
+	languagetest.Use(t, languagetest.Stub{Requires: []string{"x"}})
+	fsys := fstest.MapFS{"libs/a/go.mod": gomod("example.com/a")}
+	cfg := config.Config{Modules: []config.Module{
+		{Path: "libs/a", Language: config.LanguageGo, Distribution: config.DistributionAssets},
+		{Path: "libs/s", Language: languagetest.StubName, Distribution: config.DistributionTag},
+	}}
+	w := mustLoad(t, fsys, cfg)
+	a, s := w.Module("libs/a"), w.Module("libs/s")
+	if a.Language() != config.LanguageGo || s.Language() != languagetest.StubName {
+		t.Errorf("languages = %q, %q", a.Language(), s.Language())
+	}
+	want := language.Unit{Dir: "libs/a", Name: "example.com/a", Version: "v1.2.0", Language: config.LanguageGo, Distribution: config.DistributionAssets}
+	if got := a.Unit("v1.2.0"); got != want {
+		t.Errorf("unit = %+v, want %+v", got, want)
+	}
+	if got := s.Unit(""); got.Name != "libs/s" || got.Language != languagetest.StubName || got.Version != "" {
+		t.Errorf("stub unit = %+v", got)
+	}
+	if !s.Requires[0].Exact {
+		t.Errorf("requires = %+v, want an exact requirement", s.Requires)
 	}
 }
