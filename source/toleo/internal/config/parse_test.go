@@ -279,3 +279,20 @@ func TestUnknownLanguageListsTheDeclarableLanguagesInOrder(t *testing.T) {
 		t.Errorf("error = %v, want the languages listed as aa, go, zz", err)
 	}
 }
+
+func TestGenericModuleDefaultsToTagAndAcceptsAssets(t *testing.T) {
+	cfg, err := Parse([]byte("version: 1\nmodules:\n  - path: a\n    language: generic\n  - path: b\n    language: generic\n    distribution: assets\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Modules[0].Distribution; got != DistributionTag {
+		t.Errorf("default distribution = %q, want tag", got)
+	}
+	if got := cfg.Modules[1].Distribution; got != DistributionAssets {
+		t.Errorf("distribution = %q, want assets", got)
+	}
+	_, err = Parse([]byte("version: 1\nmodules:\n  - path: a\n    language: generic\n    distribution: registry\n"))
+	if err == nil || !strings.Contains(err.Error(), "not supported for generic") {
+		t.Errorf("error = %v, want registry refused for generic", err)
+	}
+}
