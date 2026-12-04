@@ -98,10 +98,10 @@ func TestRunReportsEachBreachOfTheContract(t *testing.T) {
 			}
 			return language.Loaded{}, nil
 		}), Fixture{}, "second Load: boom"},
-		{"not deterministic", newScripted(func(call int) (language.Loaded, error) {
+		{"Load is not deterministic", newScripted(func(call int) (language.Loaded, error) {
 			return language.Loaded{Name: fmt.Sprint(call)}, nil
-		}), Fixture{}, "not deterministic"},
-		{"requirements differ", newScripted(func(int) (language.Loaded, error) { return language.Loaded{}, nil }), Fixture{Requires: []string{"x"}}, "names requirements"},
+		}), Fixture{}, "Load is not deterministic"},
+		{"requirements differ", newScripted(func(int) (language.Loaded, error) { return language.Loaded{}, nil }), Fixture{Requires: []string{"x"}}, "Load names requirements"},
 		{"distributions differ", func() scripted {
 			l := newScripted(func(int) (language.Loaded, error) { return language.Loaded{}, nil })
 			l.dist = config.DistributionSet{Default: config.DistributionTag}
@@ -112,8 +112,8 @@ func TestRunReportsEachBreachOfTheContract(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.f.Loader = tt.l
 			got := failures(tt.f)
-			if len(got) != 1 || !strings.Contains(got[0], tt.want) {
-				t.Errorf("failures = %v, want exactly one, containing %q", got, tt.want)
+			if len(got) != 1 || !strings.HasPrefix(got[0], tt.want) {
+				t.Errorf("failures = %v, want exactly one, starting %q", got, tt.want)
 			}
 		})
 	}
