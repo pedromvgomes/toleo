@@ -724,3 +724,29 @@ func TestScratchHasRootLicenseIsFalseOnAFailure(t *testing.T) {
 		t.Errorf("hasRootLicense = %v, %v, want false and the injected failure", ok, err)
 	}
 }
+
+func TestGenericReleaseWritesOnlyItsChangelogAndThePlan(t *testing.T) {
+	r := releaseRepo(t)
+	r.Write(".toleo.yaml", writeConfig+"  - path: docs\n    language: generic\n    tag_prefix: docs/\n")
+	r.Write("docs/index.md", "hi\n")
+	r.Commit("chore: add docs", ".")
+	r.Tag("docs/v2.0.0")
+	rel := Release{Dir: "docs", Module: "docs", Previous: "v2.0.0", Version: "v2.1.0", Level: 0,
+		Reason: planfile.ReasonChanged, Notes: "## v2.1.0 - 2026-12-01\n\n### Features\n\n- add a page (abc1234)\n"}
+	p := preparedAt(t, r, []Release{rel})
+
+	if err := newTestWriter(r, nil, nil, output.Real{}).Write(p); err != nil {
+		t.Fatal(err)
+	}
+	var changed []string
+	for _, line := range strings.Split(strings.TrimSpace(r.Run("status", "--porcelain", "--untracked-files=all")), "\n") {
+		changed = append(changed, strings.TrimSpace(line[2:]))
+	}
+	slices.Sort(changed)
+	if want := []string{".toleo/release.yaml", "docs/CHANGELOG.md"}; !slices.Equal(changed, want) {
+		t.Errorf("changed files = %v, want %v", changed, want)
+	}
+	if got := readFile(t, r, ".toleo/release.yaml"); !strings.Contains(got, "version: v2.1.0") {
+		t.Errorf("plan = %q, want the docs release", got)
+	}
+}

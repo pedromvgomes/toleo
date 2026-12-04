@@ -652,3 +652,17 @@ func TestInitWritesNoGoWorkWithoutGoModules(t *testing.T) {
 		}
 	}
 }
+
+func TestGoWorkOmitsAGenericModule(t *testing.T) {
+	files := twoModules()
+	files["docs/index.md"] = "hi\n"
+	files[config.FileName] = "version: 1\nmodules:\n  - path: libs/a\n    language: go\n  - path: libs/b\n    language: go\n  - path: docs\n    language: generic\n"
+	dir := newRepo(t, files)
+	r := runInit(t, dir)
+	if r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.stderr)
+	}
+	if got := snapshot(t, dir)[WorkFileName]; got != wantWork {
+		t.Errorf("go.work = %q, want %q", got, wantWork)
+	}
+}

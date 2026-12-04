@@ -11,6 +11,7 @@ import (
 	"github.com/pedromvgomes/toleo/internal/github"
 	"github.com/pedromvgomes/toleo/internal/github/githubtest"
 	"github.com/pedromvgomes/toleo/internal/output"
+	"github.com/pedromvgomes/toleo/internal/planfile"
 )
 
 const (
@@ -346,5 +347,41 @@ func TestReleaseNotesReturnNoBodyWithAnError(t *testing.T) {
 				t.Errorf("body = %q, want empty", body)
 			}
 		})
+	}
+}
+
+func TestPublishTagsAGenericModuleAndCreatesItsRelease(t *testing.T) {
+	g := gittest.NewFake()
+	cfg := "version: 1\nmodules:\n  - path: libs/a\n    language: go\n    tag_prefix: libs/a/\n  - path: docs\n    language: generic\n    tag_prefix: docs/\n"
+	start := g.AddCommit("chore: start", "", ".toleo.yaml", "libs/a/go.mod", "docs/index.md")
+	g.SetFile(start, ".toleo.yaml", []byte(cfg))
+	g.SetFile(start, "libs/a/go.mod", []byte(goModA))
+	g.AddTag("libs/a/v0.1.0", start)
+	g.AddTag("docs/v2.0.0", start)
+	merged := g.AddCommit("chore: release", "", planfile.FileName, "docs/more.md", "docs/CHANGELOG.md")
+	g.SetFile(merged, "docs/CHANGELOG.md", []byte("# Changelog\n\n## v2.1.0 - 2026-12-01\n\n### Features\n\n- more docs\n"))
+	g.SetTreeHash(merged, "docs", "tree-docs")
+	f := planfile.File{Version: planfile.SchemaVersion, Releases: []planfile.Release{
+		{Path: "docs", Module: "docs", Previous: "v2.0.0", Version: "v2.1.0", Level: 0, Tree: "tree-docs", Reason: planfile.ReasonChanged},
+	}}
+
+	res, err := Determine(Deps{FS: planFS(t, f), Git: g}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gh := githubtest.NewFake()
+	out, err := Publish(PublishDeps{Git: g, GitHub: func() (github.Client, error) { return gh, nil }, Effects: output.Real{}}, res, PublishOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []gittest.CreatedTag{{Name: "docs/v2.1.0", Commit: merged, Message: "docs v2.1.0"}}; !reflect.DeepEqual(g.CreatedTags, want) {
+		t.Errorf("created tags = %+v, want %+v", g.CreatedTags, want)
+	}
+	wantCalls := []githubtest.Call{{Method: "CreateRelease", Args: []any{"docs/v2.1.0", merged, "docs v2.1.0", "### Features\n\n- more docs", false}}}
+	if got := gh.Calls(); !reflect.DeepEqual(got, wantCalls) {
+		t.Errorf("GitHub calls = %+v, want %+v", got, wantCalls)
+	}
+	if len(out.Released) != 1 || out.Released[0].Tag != "docs/v2.1.0" {
+		t.Errorf("outcome = %+v, want the docs release", out)
 	}
 }

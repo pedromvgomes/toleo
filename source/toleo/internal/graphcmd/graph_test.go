@@ -2,6 +2,7 @@ package graphcmd
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"flag"
 	"os"
@@ -176,5 +177,36 @@ func TestEmptyWorkDirIsTheProcessWorkingDirectory(t *testing.T) {
 	r := execute(t, &spec.Env{})
 	if r.code != 0 || !strings.Contains(r.stdout, "level 2") {
 		t.Errorf("exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
+	}
+}
+
+func TestGenericModuleSitsAtLevelZeroWithNoRequirements(t *testing.T) {
+	files := map[string]string{
+		".toleo.yaml":   "version: 1\nmodules:\n  - path: a\n    language: go\n  - path: docs\n    language: generic\n",
+		"a/go.mod":      "module example.com/a\n\ngo 1.22\n",
+		"docs/index.md": "hi\n",
+	}
+	r := runGraph(t, files, "--json")
+	if r.code != 0 {
+		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
+	}
+	var env struct {
+		Data Result `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(r.stdout), &env); err != nil {
+		t.Fatal(err)
+	}
+	var docs Module
+	for _, m := range env.Data.Modules {
+		if m.Path == "docs" {
+			docs = m
+		}
+	}
+	if docs.Language != "generic" || docs.Distribution != "tag" || docs.Module != "docs" ||
+		docs.Level != 0 || len(docs.Requires) != 0 || docs.Go != "" {
+		t.Errorf("docs = %+v, want a generic, tag-distributed module at level 0 with no requirements", docs)
+	}
+	if !strings.Contains(r.stdout, `"language": "generic"`) || !strings.Contains(r.stdout, `"distribution": "tag"`) {
+		t.Errorf("stdout lacks the language and distribution:\n%s", r.stdout)
 	}
 }
