@@ -51,6 +51,11 @@ type Git interface {
 	// ShowFile returns the contents of path as of rev.
 	ShowFile(rev, path string) ([]byte, error)
 
+	// ListTree returns the files under dir as of rev, as repository-relative paths in
+	// byte order, recursing into subdirectories. A dir of "" or "." is the repository
+	// root. A directory with no files, or none at all, gives an empty list.
+	ListTree(rev, dir string) ([]string, error)
+
 	// TreeHash returns the hash of the tree for dir as of rev.
 	TreeHash(rev, dir string) (string, error)
 

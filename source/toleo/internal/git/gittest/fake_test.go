@@ -505,6 +505,7 @@ func TestFakeFailNextFailsOnlyTheNextCallOfThatMethod(t *testing.T) {
 		"ResolveRev":         func(f *Fake) error { _, err := f.ResolveRev("HEAD"); return err },
 		"ShowFile":           func(f *Fake) error { _, err := f.ShowFile("HEAD", "a/x"); return err },
 		"TreeHash":           func(f *Fake) error { _, err := f.TreeHash("HEAD", ""); return err },
+		"ListTree":           func(f *Fake) error { _, err := f.ListTree("HEAD", "."); return err },
 		"IsShallow":          func(f *Fake) error { _, err := f.IsShallow(); return err },
 		"CreateAnnotatedTag": func(f *Fake) error { return f.CreateAnnotatedTag("v1", "HEAD", "m") },
 		"PushTags":           func(f *Fake) error { return f.PushTags("origin", []string{"v1"}) },

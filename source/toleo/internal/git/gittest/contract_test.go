@@ -180,6 +180,36 @@ func TestFakeMatchesExec(t *testing.T) {
 		case "first commit adding unknown":
 			s, err := g.FirstCommitAdding("nope.txt")
 			return pair(w.label(s), err != nil)
+		case "first commit adding directory":
+			s, err := g.FirstCommitAdding("ab")
+			return pair(w.label(s), err != nil)
+		case "first commit adding directory with later files":
+			s, err := g.FirstCommitAdding("a")
+			return pair(w.label(s), err != nil)
+		case "list directory":
+			files, err := g.ListTree("HEAD", "a")
+			return pair(files, err != nil)
+		case "list directory beside one it prefixes":
+			files, err := g.ListTree("HEAD", "ab")
+			return pair(files, err != nil)
+		case "list root":
+			files, err := g.ListTree("HEAD", ".")
+			return pair(files, err != nil)
+		case "list root by empty name":
+			files, err := g.ListTree("HEAD", "")
+			return pair(files, err != nil)
+		case "list directory at older rev":
+			files, err := g.ListTree(rev(0), "b")
+			return pair(files, err != nil)
+		case "list directory absent at rev":
+			files, err := g.ListTree(rev(0), "ab")
+			return pair(files, err != nil)
+		case "list unknown directory":
+			files, err := g.ListTree("HEAD", "nope")
+			return pair(files, err != nil)
+		case "list unknown rev":
+			files, err := g.ListTree("nope", "a")
+			return pair(len(files), err != nil)
 		case "last commit touching at head":
 			s, err := g.LastCommitTouching("b/y.txt", "HEAD")
 			return pair(w.label(s), err != nil)
@@ -231,6 +261,9 @@ func TestFakeMatchesExec(t *testing.T) {
 		"log commit alone on its path", "log commit alone off its path",
 		"log unknown commit alone", "log since and commit alone",
 		"first commit adding file", "first commit adding unknown",
+		"first commit adding directory", "first commit adding directory with later files",
+		"list directory", "list directory beside one it prefixes", "list root", "list root by empty name",
+		"list directory at older rev", "list directory absent at rev", "list unknown directory", "list unknown rev",
 		"last commit touching at head", "last commit touching at older rev",
 		"last commit touching unknown path", "last commit touching unknown rev",
 		"show file at head", "show file carried forward", "show file at older rev",
