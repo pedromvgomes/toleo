@@ -104,10 +104,10 @@ func TestFSDirectoryReads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Close()
+	defer func() { _ = d.Close() }()
 	rd := d.(fs.ReadDirFile)
-	if _, err := d.Read(make([]byte, 1)); err == nil {
-		t.Error("Read of a directory succeeded")
+	if n, err := d.Read(make([]byte, 1)); err == nil || n != 0 {
+		t.Errorf("Read of a directory = %d, %v, want 0 and an error", n, err)
 	}
 	first, err := rd.ReadDir(1)
 	if err != nil || len(first) != 1 || first[0].Name() != "a" {
@@ -122,6 +122,13 @@ func TestFSDirectoryReads(t *testing.T) {
 	}
 	if all, err := rd.ReadDir(-1); err != nil || len(all) != 0 {
 		t.Errorf("ReadDir(-1) after the end: %v, %v", all, err)
+	}
+	again, err := git.FS(f, "HEAD").Open("libs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if all, err := again.(fs.ReadDirFile).ReadDir(0); err != nil || len(all) != 2 {
+		t.Errorf("ReadDir(0) = %v, %v, want every entry", all, err)
 	}
 	info, err := d.Stat()
 	if err != nil || !info.IsDir() || info.Name() != "libs" || info.Mode()&fs.ModeDir == 0 || info.Sys() != nil {
@@ -143,8 +150,11 @@ func TestFSEntryInfoReportsTheFilesSize(t *testing.T) {
 			t.Fatal(err)
 		}
 		got = append(got, e.Name())
-		if e.Name() == "go.mod" && (info.Size() != 10 || info.Mode().IsDir() || e.Type() != 0) {
-			t.Errorf("go.mod info %v, type %v", info, e.Type())
+		if e.Name() == "go.mod" && (info.Size() != 10 || info.Mode() != 0o444 || e.Type() != 0) {
+			t.Errorf("go.mod info %v (mode %v), type %v", info, info.Mode(), e.Type())
+		}
+		if e.Name() == "pkg" && info.Mode() != fs.ModeDir|0o555 {
+			t.Errorf("pkg mode %v", info.Mode())
 		}
 	}
 	if !reflect.DeepEqual(got, []string{"go.mod", "pkg"}) {

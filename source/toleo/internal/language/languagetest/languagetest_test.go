@@ -19,9 +19,13 @@ import (
 type recorder struct {
 	testing.TB
 	failures []string
+	helpers  int
+	cleanups []func()
 }
 
-func (r *recorder) Helper() {}
+func (r *recorder) Helper() { r.helpers++ }
+
+func (r *recorder) Cleanup(f func()) { r.cleanups = append(r.cleanups, f) }
 
 func (r *recorder) Errorf(format string, args ...any) {
 	r.failures = append(r.failures, fmt.Sprintf(format, args...))
@@ -32,8 +36,8 @@ func (r *recorder) Fatalf(format string, args ...any) {
 	runtime.Goexit()
 }
 
-// failures runs Run on the fixture and returns what it reported.
-func failures(f Fixture) []string {
+// record runs Run on the fixture and returns the recorder it ran on.
+func record(f Fixture) *recorder {
 	r := &recorder{}
 	done := make(chan struct{})
 	go func() {
@@ -41,8 +45,11 @@ func failures(f Fixture) []string {
 		Run(r, f)
 	}()
 	<-done
-	return r.failures
+	return r
 }
+
+// failures runs Run on the fixture and returns what it reported.
+func failures(f Fixture) []string { return record(f).failures }
 
 // scripted is a loader whose behaviour each test sets.
 type scripted struct {
@@ -105,10 +112,25 @@ func TestRunReportsEachBreachOfTheContract(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.f.Loader = tt.l
 			got := failures(tt.f)
-			if len(got) == 0 || !strings.Contains(got[len(got)-1], tt.want) {
-				t.Errorf("failures = %v, want one containing %q", got, tt.want)
+			if len(got) != 1 || !strings.Contains(got[0], tt.want) {
+				t.Errorf("failures = %v, want exactly one, containing %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestRunAndUseMarkThemselvesAsHelpers(t *testing.T) {
+	l := newScripted(func(int) (language.Loaded, error) { return language.Loaded{}, nil })
+	if r := record(Fixture{Loader: l}); r.helpers == 0 {
+		t.Error("Run did not mark itself as a helper")
+	}
+	r := &recorder{}
+	Use(r, Stub{})
+	for _, f := range r.cleanups {
+		f()
+	}
+	if r.helpers == 0 {
+		t.Error("Use did not mark itself as a helper")
 	}
 }
 
