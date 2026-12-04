@@ -34,8 +34,20 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   replaces any loader of the same name. It imports only `config`. `internal/language/gomod` is the Go
   loader (a leaf: it imports `language` and `x/mod`, so in-package tests of the stage packages can
   register it), and `internal/language/languagetest` has the loader contract suite (`Run`), `Use`,
-  which registers loaders for one test, and a stub language with no manifest and major 0.
-  `internal/app` registers the Go loader.
+  which registers loaders (and the stages of a loader that is also `Stages`) for one test, and a stub
+  language with no manifest, major 0 and no-op stages. `Stages` (`Prepare`, `Resolve`, `Verify`,
+  `Check`, registered with `RegisterStages`) is what a language does at each stage of a release. A
+  stage is given only its own language's `Unit`s with their effective distribution, an `fs.FS` and
+  the `config.Config`, never a workspace, so `language` imports neither `workspace`, `checkcmd` nor
+  `publish`; it does nothing for a distribution it does not serve. `Prepare` returns a `Session`
+  holding one release: `Pin(staged)` rewrites the manifests and sibling requirements before the
+  workspace is reloaded, and `Seal(level, tree)` writes one level's integrity and lock data from a
+  `Tree` snapshot. `languagetest.RunStages` is the stage half of the contract suite.
+  `internal/language/golang` is the Go stages: it holds what moved out of `release` (go.sum
+  sealing), `initcmd` (the seeded proxy and `GOFLAGS`, `GOPROXY`, `GONOSUMDB`), `publish` (resolving
+  and building released versions) and `guard` (the guardrails as `Check`); `gosum`, `modrewrite`,
+  `major` and `guard` stay where they are, and `golang` reaches them. `internal/app` registers the Go
+  loader and stages.
 - `internal/workspace` builds the module graph from the configuration and each module's manifest:
   `Load` loads each module through the loader of its language and links modules of the same
   language by `Module.Name` (the module path for Go, a `/vN` suffix included), `Levels` orders them for release
@@ -48,9 +60,10 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   repository has none, writes the `go.work` joining the configured modules, and keeps `/go.work`
   and `/go.work.sum` in `.gitignore`. `--dry-run` prints what it would write, `--check` fails when
   a file is out of date. It never writes `.agentic-toolkit.yaml`. `--release` (with `--proxy-dir`)
-  writes none of that: it sets `GOWORK=off`, seeds a file-based module proxy with the planned
-  versions of `.toleo/release.yaml` through `gosum.SeedProxy`, and emits `GOFLAGS`, `GOPROXY` and
-  `GONOSUMDB` by appending to the file `GITHUB_ENV` names, or as `export` lines when it is unset.
+  writes none of that: it asks each language's `Resolve` stage for the environment (for Go
+  `GOWORK=off`, and `GOFLAGS`, `GOPROXY` and `GONOSUMDB` with a file-based module proxy seeded with
+  the planned versions of `.toleo/release.yaml`) and emits it by appending to the file `GITHUB_ENV`
+  names, or as `export` lines when it is unset. The `go.work` holds Go modules only.
 - `internal/graphcmd` is `toleo graph`: a read-only view of the workspace built with
   `internal/workspace` — each module's path, `go` version, tag prefix, level and direct
   requirements (with `bump_on`), plus the modules grouped by level — in human and `--json` form.
@@ -94,15 +107,18 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   non-zero when a `Finding` has severity `Error`. The workspace checks always run; the
   release-branch checks run on the branch the configuration's `release.branch` names, or on any
   branch with `--release`. Another package adds a check with `checkcmd.Register`. Each finding has
-  a stable id, so ids are part of the `--json` interface.
+  a stable id, so ids are part of the `--json` interface. The built-in `release-guardrails` check
+  runs each language's `Check` stage and keeps `go-directive-lower` out when the workspace check
+  already reports it.
 - `internal/guard` is the release guardrails over each module's `go.mod`: `Check` is pure (values
   in, `Violation`s out) and flags replace directives, local paths, pseudo-versions, unreleased or
   stale workspace dependencies, a release whose major disagrees with its module path
-  (`major-path-mismatch`), and a lower `go` directive than a dependency's. `guard.Register`
-  adds it to `toleo check` as the `release-guardrails` check, once; `internal/app` calls it
-  before building the check command. Each finding carries the violation's id.
+  (`major-path-mismatch`), and a lower `go` directive than a dependency's. It judges Go modules only
+  and imports no command: `internal/language/golang` calls it from the Go `Check` stage, which the
+  Writer, `publish`, `verify` and `check` reach through the stage registry. Each finding carries the
+  violation's id.
 - `internal/verifycmd` is `toleo verify`: a read-only, network-free check that HEAD is consistent
-  with the existing tags. It reports the `internal/guard` violations, resolves each workspace
+  with the existing tags. It reports the violations of each language's `Check` stage, resolves each exact workspace
   require against the tags that exist, lists the modules changed since their latest tag, and gives
   the order a release would tag them in. It exits non-zero (code `failed`) on a violation or an
   unresolved require; `--json` prints the envelope.
@@ -116,7 +132,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   under Breaking only), `Section.String` renders it, and `Prepend` and `Extract` write and read a
   version's `## ` section of a `CHANGELOG.md` (`Extract` returns `NotFoundError` as a value). It
   reads no files and runs no git commands.
-- `internal/modrewrite` pins the workspace requires of a release plan: `Rewrite` returns a `Change`
+- `internal/modrewrite` pins the workspace requires of a release plan, for Go modules only (the Go
+  `Pin` stage calls it): `Rewrite` returns a `Change`
   (file, before, after) per `go.mod` whose requires of releasing modules differ from the planned
   versions, editing only the version so comments and formatting survive, and `Apply` writes them
   through `output.Effects` to a `WritableFS`, so `--dry-run` changes nothing.
@@ -139,8 +156,10 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   literal pathspecs to archive only part of the tree.
 - `internal/release` is `toleo release`: `Prepare` decides the release at HEAD (selection,
   versions and notes, from flags or prompts) and hands it to a `Writer`, which applies it to the
-  working tree atomically (`go.mod` requires, `go.sum`, changelogs and `.toleo/release.yaml`),
-  computing go.sum and tree hashes from `internal/gosum` archives. `Open` is the default: on a
+  working tree atomically (the manifests and lock data each language's `Prepare` session pins and
+  seals, changelogs and `.toleo/release.yaml`). Its `compute` runs changelogs, migrations, each
+  session's `Pin`, a reload of the workspace, each language's `Check`, each session's `Seal` per
+  level through a `language.Tree` over a scratch repository, the tree hashes, and the plan file. `Open` is the default: on a
   clean, up-to-date base branch (`--base`, else the default branch of `origin`) it resets the
   `release.branch` branch to the base, runs `Prepare` there, commits, force-pushes, and opens or
   updates the release pull request (`PRBody`, `CommitMessage`), then switches back to the base.
@@ -155,8 +174,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   reads `.toleo/release.yaml` and, at the release commit (the last commit touching the plan, not
   HEAD), decides which planned versions have no tag yet; it refuses (with a stable `Code`) a plan
   that does not fit the workspace, a release commit `--branch` does not reach, a planned tag that
-  sits on another commit, a module whose tree drifted from the plan, or a `go.mod` the guardrails
-  reject; it loads the workspace at the release commit through `git.FS`. A bare `Publish` tags the pending versions on the release commit in `workspace.Levels`
+  sits on another commit, a module whose tree drifted from the plan, or a manifest its language's
+  `Check` stage rejects; it loads the workspace at the release commit through `git.FS`. A bare `Publish` tags the pending versions on the release commit in `workspace.Levels`
   order, pushes them in one atomic push, then creates the GitHub Release of every planned tag that
   has none, or publishes its draft (a sweep, so a run that failed part way is finished by the next
   one). A module with `float_major` then has its floating major tag (`<prefix>vN`, from v1.0.0 on,
@@ -172,7 +191,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   any other tag is refused with `CodeAssets`. `--finalize` publishes the unfinished Releases (or
   those of `--tags`), creating a missing one published, then floats and verifies; the `published`
   field lists them, and it is idempotent.
-  `--verify` (verify.go) proves each released version is what consumers get: it resolves with
+  `--verify` (verify.go) proves each released version is what consumers get, through the `Verify`
+  stage of its language (for Go in `internal/language/golang`): it resolves with
   `GOPROXY=direct`, polled with backoff until `--timeout`, and its hashes must equal the go.sum
   lines its release commit records in the workspace dependents. `--build` also builds the released
   dependents with a clean module cache and needs HEAD at the release commit. `--verify-only --tags`
