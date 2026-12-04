@@ -212,9 +212,15 @@ Releases, which the next run finishes.
 A module that sets `float_major` then has its floating major tag moved to the release commit
 ([versioning](versioning.md#floating-major-tags)).
 
-With `--verify`, it then proves that every version the run released is what consumers get: each
-resolves from its origin, retried until `--timeout`, with `go.sum` hashes equal to those its release
-commit records in its workspace dependents. `--build` also builds every released dependent with a
+With `--verify`, it then proves that every version the run released is what consumers get, for each
+module whose distribution is `registry`. A Go module resolves from its origin, retried until
+`--timeout`, with `go.sum` hashes equal to those its release commit records in its workspace
+dependents. A TypeScript package is looked up on its registry, the `publishConfig.registry` of its
+`package.json` or else `https://registry.npmjs.org`, retried until `--timeout`; it passes when the
+registry serves the version and, if the registry records a `gitHead` for it, `gitHead` is the release
+commit. `NPM_TOKEN`, when set, is sent to the registry as a bearer token, and a registry that
+answers 401 or 403 fails the verification at once. Nothing is installed or built for a TypeScript
+package. `--build` also builds every released dependent with a
 clean module cache; it builds the working tree, so it refuses a tag whose commit is not HEAD.
 `--verify-only` publishes nothing and verifies the versions `--tags` names. A dry run releases
 nothing, so it verifies nothing.
@@ -272,11 +278,11 @@ toleo publish --finalize --verify
 | `--plan` | Change nothing and list the pending versions and the tagged ones whose Release is a draft or missing. |
 | `--assets` | Tag the pending versions and attach the files of `<dir>/<tag>/` to each pending or unfinished tag's draft Release, publishing none. |
 | `--finalize` | Publish the Release of every tag whose Release is a draft or missing, or of `--tags`, then move the floating tags. |
-| `--verify` | Verify that every version this run released resolves and matches the `go.sum` lines of its release. |
+| `--verify` | Verify that every version this run released is on its registry and matches its release: the `go.sum` lines of a Go module, the commit of a TypeScript package. |
 | `--build` | When verifying, also build every released dependent with a clean module cache. Needs HEAD checked out at the release commit of every tag. |
 | `--verify-only` | Publish nothing and verify the versions of `--tags`. |
 | `--tags` | The tags `--verify-only` verifies or `--finalize` publishes, separated by commas. |
-| `--timeout` | How long verifying waits for the versions to resolve; no single download or `--build` build runs longer. Default `5m0s`. |
+| `--timeout` | How long verifying waits for the versions to resolve; no single download, registry request or `--build` build runs longer. Default `5m0s`. |
 | `--dry-run` | Report the tags, releases, assets and floating tags that would be created. |
 | `--json` | Print the result as a JSON document. |
 

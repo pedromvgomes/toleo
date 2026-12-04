@@ -1,5 +1,5 @@
 {
-  "schema": 7,
+  "schema": 8,
   "command": "status",
   "data": {
     "head": "ce8bf567750e8711c73525733c00cfda96074b4c",

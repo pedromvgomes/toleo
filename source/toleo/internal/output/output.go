@@ -14,7 +14,7 @@ import (
 // part of that interface. Adding a field does not change it; removing or
 // renaming a field of the envelope or of any command's data, or changing its
 // type or meaning, does.
-const SchemaVersion = 7
+const SchemaVersion = 8
 
 // CodeInternal is the code of an error that is not an [Error].
 const CodeInternal = "internal"

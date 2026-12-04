@@ -207,7 +207,12 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   `--verify` (verify.go) proves each released version is what consumers get, through the `Verify`
   stage of its language (for Go in `internal/language/golang`): it resolves with
   `GOPROXY=direct`, polled with backoff until `--timeout`, and its hashes must equal the go.sum
-  lines its release commit records in the workspace dependents. `--build` also builds the released
+  lines its release commit records in the workspace dependents. For TypeScript
+  (`internal/language/typescript`) a `registry` package is looked up on its registry
+  (`publishConfig.registry`, else npmjs.org) with the same backoff, `NPM_TOKEN` sent as a bearer
+  token, and passes when its `gitHead`, if the registry records one, is the release commit; the
+  HTTP client and environment are seams on `language.VerifyDeps`, filled from `CommandDeps`. Each
+  `verified` entry carries its `language`. `--build` also builds the released
   dependents with a clean module cache and needs HEAD at the release commit. `--verify-only --tags`
   publishes nothing. The result is the `verification` field of the JSON data, absent in a dry run;
   a verification that cannot finish after the push still prints the releases, with the failure as

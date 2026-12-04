@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,12 +14,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/git/gittest"
 	"github.com/pedromvgomes/toleo/internal/output"
+	"github.com/pedromvgomes/toleo/internal/workspace"
 )
 
 // The hashes the origin serves for example.com/a v0.2.0.
@@ -166,8 +171,8 @@ func TestVerifyMatchesTheGoSumLinesOfTheDependents(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Verification{OK: true, Verified: []Verified{
-		{Tag: "libs/a/v0.2.0", Sum: sumA, GoModSum: modSumA, Matches: true},
-		{Tag: "libs/b/v0.2.0", Sum: "h1:zip-b=", GoModSum: "h1:mod-b=", Matches: true},
+		{Tag: "libs/a/v0.2.0", Language: "go", Sum: sumA, GoModSum: modSumA, Matches: true},
+		{Tag: "libs/b/v0.2.0", Language: "go", Sum: "h1:zip-b=", GoModSum: "h1:mod-b=", Matches: true},
 	}}
 	if !reflect.DeepEqual(v, want) || v.Err() != nil {
 		t.Errorf("verification = %+v, want %+v", v, want)
@@ -631,5 +636,88 @@ func TestTempDirIsANewEmptyDirectory(t *testing.T) {
 	defer func() { _ = os.RemoveAll(dir) }()
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
 		t.Errorf("%s holds %v, %v", dir, entries, err)
+	}
+}
+
+// tsRepo is a repository of two TypeScript packages released at the commit
+// the returned targets name: @acme/a through a registry and @acme/c, which is
+// private, through its tag.
+func tsRepo(t *testing.T, registry string) (git.Git, []Target) {
+	t.Helper()
+	g := gittest.NewFake()
+	files := map[string]string{
+		"package.json":            `{"name":"acme","private":true,"workspaces":["packages/*"]}`,
+		"package-lock.json":       `{"name":"acme","lockfileVersion":3,"packages":{"":{"name":"acme"}}}`,
+		"packages/a/package.json": `{"name":"@acme/a","version":"1.3.0","publishConfig":{"registry":"` + registry + `"}}`,
+		"packages/c/package.json": `{"name":"@acme/c","version":"0.6.0","private":true}`,
+	}
+	var paths []string
+	for p := range files {
+		paths = append(paths, p)
+	}
+	commit := g.AddCommit("chore: release", "", paths...)
+	fsys := fstest.MapFS{}
+	for p, data := range files {
+		g.SetFile(commit, p, []byte(data))
+		fsys[p] = &fstest.MapFile{Data: []byte(data)}
+	}
+	cfg := config.Config{Modules: []config.Module{
+		{Path: "packages/a", Language: config.LanguageTypeScript, Distribution: config.DistributionRegistry, TagPrefix: "packages/a/"},
+		{Path: "packages/c", Language: config.LanguageTypeScript, Distribution: config.DistributionTag, TagPrefix: "packages/c/"},
+	}}
+	ws, err := workspace.Load(fsys, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return g, []Target{
+		{Release: Release{Path: "packages/a", Module: "@acme/a", Version: "v1.3.0", Tag: "packages/a/v1.3.0"}, Commit: commit, Workspace: ws, Config: cfg},
+		{Release: Release{Path: "packages/c", Module: "@acme/c", Version: "v0.6.0", Tag: "packages/c/v0.6.0"}, Commit: commit, Workspace: ws, Config: cfg},
+	}
+}
+
+func TestVerifyChecksARegistryPackageAgainstItsRegistry(t *testing.T) {
+	var hits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		_, _ = io.WriteString(w, `{"gitHead":"`+strings.Repeat("e", 40)+`"}`)
+	}))
+	defer srv.Close()
+	g, targets := tsRepo(t, srv.URL)
+	d := VerifyDeps{Git: g, Now: time.Now, Sleep: time.Sleep, HTTP: srv.Client(), Getenv: func(string) string { return "" }}
+	v, err := Verify(t.Context(), d, targets, VerifyOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hits != 1 || len(v.Verified) != 1 || v.OK {
+		t.Fatalf("verification = %+v after %d requests, want only the registry package, not OK", v, hits)
+	}
+	got := v.Verified[0]
+	if got.Tag != "packages/a/v1.3.0" || got.Language != config.LanguageTypeScript || got.Registry != srv.URL || got.Matches {
+		t.Errorf("verified = %+v", got)
+	}
+	wantCode(t, v.Err(), CodeMismatch, "gitHead", targets[0].Commit)
+	var b strings.Builder
+	v.lines(&b)
+	if !strings.HasPrefix(b.String(), "mismatch packages/a/v1.3.0: ") {
+		t.Errorf("lines = %q", b.String())
+	}
+	data, err := json.Marshal(got)
+	if err != nil || strings.Contains(string(data), "gomod_sum") || strings.Contains(string(data), `"sum"`) {
+		t.Errorf("json = %s, %v; want no go.sum hashes", data, err)
+	}
+}
+
+func TestVerifyPrintsTheRegistryOfAMatchingPackage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, `{}`) }))
+	defer srv.Close()
+	g, targets := tsRepo(t, srv.URL)
+	d := VerifyDeps{Git: g, Now: time.Now, Sleep: time.Sleep, HTTP: srv.Client(), Getenv: func(string) string { return "" }}
+	v, err := Verify(t.Context(), d, targets, VerifyOptions{})
+	if err != nil || !v.OK {
+		t.Fatalf("verification = %+v, %v", v, err)
+	}
+	var b strings.Builder
+	if err := v.human(&b); err != nil || b.String() != "verified packages/a/v1.3.0: on "+srv.URL+"\n" {
+		t.Errorf("human = %q, %v", b.String(), err)
 	}
 }

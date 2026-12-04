@@ -130,6 +130,14 @@ build rebuilds each at its release commit, `tag` reattaches the files (a file wh
 already has replaces that asset), and `ship` and `announce` finish the rest. Once every Release is
 published, nothing is pending or unfinished and a dispatch does nothing.
 
+## `NPM_TOKEN` for a private registry
+
+`publish --verify` reads `NPM_TOKEN` from the environment of the process and sends it as a bearer
+token to the registry it looks a TypeScript package up on. A public registry needs none. A registry
+that answers 401 or 403 fails the verification at once, saying to set it. The reusable `announce.yml`
+passes no such variable, so a repository whose packages sit on a private registry verifies them in a
+job of its own, with `NPM_TOKEN` in its `env:`, running `toleo publish --verify-only --tags <tags>`.
+
 ## The `token` secret
 
 The optional repository secret `TOLEO_TOKEN` is the `token` secret of `plan.yml`, `tag.yml` and

@@ -10,7 +10,7 @@ A successful command prints:
 
 ```json
 {
-  "schema": 7,
+  "schema": 8,
   "command": "graph",
   "data": {}
 }
@@ -18,7 +18,7 @@ A successful command prints:
 
 | Field | Type | Meaning |
 |---|---|---|
-| `schema` | integer | The version of the JSON interface. Currently `7`. |
+| `schema` | integer | The version of the JSON interface. Currently `8`. |
 | `command` | string | The command's name: `init`, `graph`, `status`, `check`, `verify`, `release`, `exec`, `publish`, `repo sync` or `repo check`. |
 | `data` | object | The command's result, described per command below. |
 
@@ -26,7 +26,7 @@ A failed command prints an error envelope in place of `data` and exits non-zero:
 
 ```json
 {
-  "schema": 7,
+  "schema": 8,
   "command": "publish",
   "error": {
     "message": "tag libs/foo/v1.2.3 already exists on another commit",
@@ -284,9 +284,16 @@ empty rather than null when it holds nothing.
 | `ok` | boolean | True when every version matches. |
 | `error` | object | `message` and `code`: why the verification could not finish. Absent when it finished, matching or not. |
 
-Each verified version has `tag`, `sum` (the hash of the module zip), `gomod_sum` (the hash of the
-`go.mod`) and `matches` (true when every `go.sum` line of the version in a workspace dependent at
-the release commit holds these hashes).
+Each verified version has `tag`, `language` (the module's language, `go` or `typescript`) and
+`matches`. What else it carries depends on the language:
+
+| Language | Fields | `matches` is true when |
+|---|---|---|
+| `go` | `sum` (the hash of the module zip) and `gomod_sum` (the hash of the `go.mod`) | every `go.sum` line of the version in a workspace dependent at the release commit holds these hashes |
+| `typescript` | `registry` (the registry that serves the version) and, when the registry records one, `git_head` (the commit it was built from) | the registry serves the version and records no `git_head` or the release commit; it has no `sum` or `gomod_sum` |
+
+Only the modules whose distribution is `registry` are verified; a `tag` or `assets` module is not
+listed.
 
 With `--verify-only`, `data` is the `verification` object itself.
 

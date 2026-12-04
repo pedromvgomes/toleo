@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/github"
+	"github.com/pedromvgomes/toleo/internal/language"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/release"
 )
@@ -142,6 +144,9 @@ type CommandDeps struct {
 	// TempDir creates the temporary directories of verifying. Nil means
 	// [TempDir].
 	TempDir func() (string, error)
+	// HTTP sends the requests that verify a version against a registry. Nil
+	// means a client that gives up on a request after [MinDownload].
+	HTTP language.HTTPClient
 }
 
 // Command returns the "publish" command, run in the working directory of its
@@ -164,6 +169,9 @@ func Command(d CommandDeps) *spec.Command {
 	}
 	if d.TempDir == nil {
 		d.TempDir = TempDir
+	}
+	if d.HTTP == nil {
+		d.HTTP = &http.Client{Timeout: MinDownload}
 	}
 	return &spec.Command{
 		Name:    Name,
@@ -298,9 +306,17 @@ func optionsOf(inv *spec.Invocation) (options, error) {
 }
 
 // verifyDeps are the seams of d that [Verify] reaches through, with g as its
-// git.
-func verifyDeps(d CommandDeps, g git.Git) VerifyDeps {
-	return VerifyDeps{Git: g, Run: d.Go, Now: d.Now, Sleep: d.Sleep, TempDir: d.TempDir}
+// git and getenv as its environment.
+func verifyDeps(d CommandDeps, g git.Git, getenv func(string) string) VerifyDeps {
+	return VerifyDeps{Git: g, Run: d.Go, Now: d.Now, Sleep: d.Sleep, TempDir: d.TempDir, HTTP: d.HTTP, Getenv: getenv}
+}
+
+// envOf reads the environment of inv.
+func envOf(inv *spec.Invocation) func(string) string {
+	return func(key string) string {
+		v, _ := inv.Env.LookupEnv(key)
+		return v
+	}
 }
 
 // verifyOnly verifies the tags of o in the repository in the working
@@ -311,7 +327,7 @@ func verifyOnly(ctx context.Context, d CommandDeps, inv *spec.Invocation, o opti
 	if err != nil {
 		return nil, err
 	}
-	v, err := Verify(ctx, verifyDeps(d, g), targets, o.opts)
+	v, err := Verify(ctx, verifyDeps(d, g, envOf(inv)), targets, o.opts)
 	if err != nil {
 		return nil, err
 	}
@@ -341,10 +357,7 @@ type session struct {
 // of inv.
 func open(d CommandDeps, inv *spec.Invocation) (session, error) {
 	s := session{dir: workDir(inv)}
-	s.getenv = func(key string) string {
-		v, _ := inv.Env.LookupEnv(key)
-		return v
-	}
+	s.getenv = envOf(inv)
 	s.git = git.NewWithRunner(s.dir, d.Run)
 	s.client = sync.OnceValues(func() (github.Client, error) { return d.GitHub(s.dir, d.Run, s.getenv) })
 	res, err := Determine(Deps{FS: os.DirFS(s.dir), Git: s.git}, Options{Branch: BranchFlag.Get(inv)})
@@ -472,7 +485,7 @@ func run(ctx context.Context, d CommandDeps, inv *spec.Invocation, o options) (R
 	for i, p := range verified {
 		targets[i] = Target{Release: p.Release, Commit: s.res.Commit, Workspace: s.res.Workspace, Config: s.res.Config}
 	}
-	v, err := Verify(ctx, verifyDeps(d, s.git), targets, o.opts)
+	v, err := Verify(ctx, verifyDeps(d, s.git, s.getenv), targets, o.opts)
 	if err != nil {
 		v = failedVerification(err)
 	}
