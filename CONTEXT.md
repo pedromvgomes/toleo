@@ -1,4 +1,4 @@
-# Toleomoja
+# Toleo
 A release pipeline for repositories of one or many modules, in any language, on any forge and CI platform.
 
 ## Language
@@ -30,15 +30,12 @@ Where pull requests, Releases and their assets live.
 **CI platform**:
 What runs the generated pipeline, and its permission and token model.
 
-**Actions repository**:
-`toleomoja/actions`, the home of the composite actions and reusable workflows that callers pin by floating major.
-
 ## Flagged ambiguities
 **"Module"** — also Go's unit, a Go module being one kind of **Module** here.
 Resolution: **Module** is the general concept; write "Go module" when the Go unit is meant. ADR 0022's word "package" means a **Module**.
 
 ## Example dialogue
-> **Dev:** The actions repository has no manifest. How does it get released?
+> **Dev:** The docs folder has no manifest. How does it get released?
 > **Domain expert:** It is a **Module** of **Language** **Generic**: its tags are its version, its **Distribution** is `tag`, and no **Stage** runs.
 > **Dev:** And the tool's own binary, a Go module?
 > **Domain expert:** **Language** Go, **Distribution** `assets`: it is released as files on the Release, not through the registry.

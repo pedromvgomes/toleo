@@ -1,24 +1,24 @@
-# toleomoja as a composite action: installs a verified toleomoja release binary, or builds toleomoja
-# from a checkout of this repository, and runs one toleomoja command.
+# toleo as a composite action: installs a verified toleo release binary, or builds toleo
+# from a checkout of this repository, and runs one toleo command.
 #
 # A downloaded binary is trusted in two links, each checked before the next is relied on:
-# checksums.txt is accepted only once its minisign signature verifies with toleomoja's release key,
+# checksums.txt is accepted only once its minisign signature verifies with toleo's release key,
 # and the archive is extracted and executed only once its SHA-256 matches the one checksums.txt
-# lists for it. The asset names are the ones `toleomoja update` selects: "toleomoja_<os>_<arch>.tar.gz",
+# lists for it. The asset names are the ones `toleo update` selects: "toleo_<os>_<arch>.tar.gz",
 # "checksums.txt" and "checksums.txt.minisig".
 #
 # Every input reaches a script through `env:`, never through an expression inside `run:`, so no
 # input value is ever parsed as shell.
-name: toleomoja
+name: toleo
 description: >-
-  Install toleomoja, a release tool for multi-module Go monorepos, and run one of its commands,
+  Install toleo, a release tool for multi-module Go monorepos, and run one of its commands,
   optionally authenticating its GitHub calls with a token the caller supplies.
-author: toleomoja
+author: toleo
 
 inputs:
   command:
     description: >-
-      The toleomoja command to run, with its flags, such as `check` or `publish --verify --json`.
+      The toleo command to run, with its flags, such as `check` or `publish --verify --json`.
       It is split into words on whitespace; quotes are not interpreted.
     required: true
   args:
@@ -28,18 +28,18 @@ inputs:
     default: ""
   version:
     description: >-
-      The toleomoja release to install: a version such as `1.4.2` or `v1.4.2`, or `latest`. Empty
+      The toleo release to install: a version such as `1.4.2` or `v1.4.2`, or `latest`. Empty
       means the release matching the ref the action is used at when that ref is a version tag
       (`v1.4.2`) or a major tag (`v1`, the highest `v1.x.y` release), and the latest release
       otherwise. A ref that is a full commit SHA names no release, so it requires an explicit
-      version. `source` builds toleomoja from `source/toleomoja` of the checkout at `source-path`
+      version. `source` builds toleo from `source/toleo` of the checkout at `source-path`
       instead of downloading it.
     required: false
     default: ""
   source-path:
     description: >-
       With `version: source`, the directory, relative to the workspace, holding a checkout of
-      toleomoja/toleomoja. Checking it out is the caller's step; the action only builds from it.
+      pedromvgomes/toleo. Checking it out is the caller's step; the action only builds from it.
     required: false
     default: "."
   token:
@@ -51,7 +51,7 @@ inputs:
   go-version:
     description: >-
       The Go version to set up for the command. Empty means the highest `go` directive among the
-      workspace modules `toleomoja graph` reports.
+      workspace modules `toleo graph` reports.
     required: false
     default: ""
   working-directory:
@@ -94,13 +94,13 @@ runs:
           fi
         }
 
-        dir="$(mktemp -d "${RUNNER_TEMP}/toleomoja-minisign.XXXXXX")"
+        dir="$(mktemp -d "${RUNNER_TEMP}/toleo-minisign.XXXXXX")"
         case "${RUNNER_OS}/${RUNNER_ARCH}" in
           Linux/X64)   url="$MINISIGN_LINUX_URL"; want="$MINISIGN_LINUX_SHA256"; member="minisign-linux/x86_64/minisign" ;;
           Linux/ARM64) url="$MINISIGN_LINUX_URL"; want="$MINISIGN_LINUX_SHA256"; member="minisign-linux/aarch64/minisign" ;;
           macOS/ARM64) url="$MINISIGN_MACOS_URL"; want="$MINISIGN_MACOS_SHA256"; member="minisign" ;;
           *)
-            echo "::error::toleomoja's action installs release binaries on Linux (X64, ARM64) and macOS (ARM64), not ${RUNNER_OS}/${RUNNER_ARCH}; use version: source"
+            echo "::error::toleo's action installs release binaries on Linux (X64, ARM64) and macOS (ARM64), not ${RUNNER_OS}/${RUNNER_ARCH}; use version: source"
             exit 1
             ;;
         esac
@@ -124,7 +124,7 @@ runs:
       if: inputs.version != 'source'
       shell: bash
       env:
-        TOLEOMOJA_REPO: toleomoja/toleomoja
+        TOLEO_REPO: pedromvgomes/toleo
         VERSION: ${{ inputs.version }}
         ACTION_REF: ${{ github.action_ref }}
         DOWNLOAD_TOKEN: ${{ github.token }}
@@ -132,12 +132,12 @@ runs:
         export GH_TOKEN="$DOWNLOAD_TOKEN"
 
         latest() {
-          gh release view --repo "$TOLEOMOJA_REPO" --json tagName --jq .tagName
+          gh release view --repo "$TOLEO_REPO" --json tagName --jq .tagName
         }
 
         # The highest vMAJOR.x.y release that is neither a draft nor a pre-release.
         latest_of_major() {
-          gh release list --repo "$TOLEOMOJA_REPO" --exclude-drafts --exclude-pre-releases \
+          gh release list --repo "$TOLEO_REPO" --exclude-drafts --exclude-pre-releases \
               --limit 1000 --json tagName |
             jq -r --arg major "$1" '
               [.[].tagName
@@ -157,7 +157,7 @@ runs:
             elif [[ "$ACTION_REF" =~ ^v([0-9]+)$ ]]; then
               tag="$(latest_of_major "${BASH_REMATCH[1]}")"
               if [[ -z "$tag" ]]; then
-                echo "::error::no ${ACTION_REF}.x.y release of ${TOLEOMOJA_REPO}"
+                echo "::error::no ${ACTION_REF}.x.y release of ${TOLEO_REPO}"
                 exit 1
               fi
             else
@@ -179,36 +179,36 @@ runs:
         case "$RUNNER_OS" in
           Linux) goos=linux ;;
           macOS) goos=darwin ;;
-          *) echo "::error::no toleomoja release asset for ${RUNNER_OS}"; exit 1 ;;
+          *) echo "::error::no toleo release asset for ${RUNNER_OS}"; exit 1 ;;
         esac
         case "$RUNNER_ARCH" in
           X64)   goarch=amd64 ;;
           ARM64) goarch=arm64 ;;
-          *) echo "::error::no toleomoja release asset for ${RUNNER_ARCH}"; exit 1 ;;
+          *) echo "::error::no toleo release asset for ${RUNNER_ARCH}"; exit 1 ;;
         esac
-        asset="toleomoja_${goos}_${goarch}.tar.gz"
+        asset="toleo_${goos}_${goarch}.tar.gz"
 
-        dir="$(mktemp -d "${RUNNER_TEMP}/toleomoja-release.XXXXXX")"
-        gh release download "$tag" --repo "$TOLEOMOJA_REPO" --dir "$dir" \
+        dir="$(mktemp -d "${RUNNER_TEMP}/toleo-release.XXXXXX")"
+        gh release download "$tag" --repo "$TOLEO_REPO" --dir "$dir" \
           --pattern "$asset" --pattern checksums.txt --pattern checksums.txt.minisig
-        echo "Downloaded ${asset} of toleomoja ${tag}"
+        echo "Downloaded ${asset} of toleo ${tag}"
         {
           echo "tag=${tag}"
           echo "dir=${dir}"
           echo "asset=${asset}"
         } >> "$GITHUB_OUTPUT"
 
-    # The public key is the base64 key line of source/toleomoja/internal/app/minisign.pub, the key
-    # `toleomoja update` trusts.
+    # The public key is the base64 key line of source/toleo/internal/app/minisign.pub, the key
+    # `toleo update` trusts.
     - id: verify-signature
       if: inputs.version != 'source'
       shell: bash
       env:
         MINISIGN: ${{ steps.install-minisign.outputs.path }}
         RELEASE_DIR: ${{ steps.download.outputs.dir }}
-        TOLEOMOJA_PUBLIC_KEY: RWSuder7AXeLxaLFBGGYsDp3yk7CvbXLGB0LjYNMIbXHPHfMp1c0q/J9
+        TOLEO_PUBLIC_KEY: RWSuder7AXeLxaLFBGGYsDp3yk7CvbXLGB0LjYNMIbXHPHfMp1c0q/J9
       run: |
-        "$MINISIGN" -V -P "$TOLEOMOJA_PUBLIC_KEY" \
+        "$MINISIGN" -V -P "$TOLEO_PUBLIC_KEY" \
           -m "${RELEASE_DIR}/checksums.txt" -x "${RELEASE_DIR}/checksums.txt.minisig"
 
     - id: verify-checksum
@@ -251,27 +251,27 @@ runs:
         RELEASE_DIR: ${{ steps.download.outputs.dir }}
         ASSET: ${{ steps.download.outputs.asset }}
       run: |
-        extract="$(mktemp -d "${RUNNER_TEMP}/toleomoja-extract.XXXXXX")"
+        extract="$(mktemp -d "${RUNNER_TEMP}/toleo-extract.XXXXXX")"
         tar -xzf "${RELEASE_DIR}/${ASSET}" -C "$extract"
-        count="$(find "$extract" -type f -name toleomoja | wc -l | tr -d ' ')"
+        count="$(find "$extract" -type f -name toleo | wc -l | tr -d ' ')"
         if [[ "$count" -ne 1 ]]; then
-          echo "::error::${ASSET} holds ${count} files named toleomoja, not one"
+          echo "::error::${ASSET} holds ${count} files named toleo, not one"
           exit 1
         fi
-        found="$(find "$extract" -type f -name toleomoja)"
+        found="$(find "$extract" -type f -name toleo)"
 
-        bin="$(mktemp -d "${RUNNER_TEMP}/toleomoja-bin.XXXXXX")"
-        install -m 0755 "$found" "${bin}/toleomoja"
+        bin="$(mktemp -d "${RUNNER_TEMP}/toleo-bin.XXXXXX")"
+        install -m 0755 "$found" "${bin}/toleo"
         echo "$bin" >> "$GITHUB_PATH"
-        echo "path=${bin}/toleomoja" >> "$GITHUB_OUTPUT"
-        "${bin}/toleomoja" version
+        echo "path=${bin}/toleo" >> "$GITHUB_OUTPUT"
+        "${bin}/toleo" version
 
-    # The toolchain that builds toleomoja is the one its own go.mod names.
-    - name: Set up Go to build toleomoja
+    # The toolchain that builds toleo is the one its own go.mod names.
+    - name: Set up Go to build toleo
       if: inputs.version == 'source'
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
-        go-version-file: ${{ inputs.source-path }}/source/toleomoja/go.mod
+        go-version-file: ${{ inputs.source-path }}/source/toleo/go.mod
         cache: false
 
     - id: build-source
@@ -280,56 +280,56 @@ runs:
       env:
         SOURCE_PATH: ${{ inputs.source-path }}
       run: |
-        module="${SOURCE_PATH}/source/toleomoja"
+        module="${SOURCE_PATH}/source/toleo"
         if [[ ! -f "${module}/go.mod" ]]; then
-          echo "::error::${module}/go.mod does not exist; check out toleomoja/toleomoja at source-path before this step"
+          echo "::error::${module}/go.mod does not exist; check out pedromvgomes/toleo at source-path before this step"
           exit 1
         fi
 
-        bin="$(mktemp -d "${RUNNER_TEMP}/toleomoja-bin.XXXXXX")"
-        # GOWORK=off: a go.work the caller's workspace exports does not list this copy of toleomoja,
+        bin="$(mktemp -d "${RUNNER_TEMP}/toleo-bin.XXXXXX")"
+        # GOWORK=off: a go.work the caller's workspace exports does not list this copy of toleo,
         # and the build would be refused.
-        CGO_ENABLED=0 GOWORK=off go -C "$module" build -trimpath -o "${bin}/toleomoja" ./cmd/toleomoja
+        CGO_ENABLED=0 GOWORK=off go -C "$module" build -trimpath -o "${bin}/toleo" ./cmd/toleo
         echo "$bin" >> "$GITHUB_PATH"
-        echo "path=${bin}/toleomoja" >> "$GITHUB_OUTPUT"
-        "${bin}/toleomoja" version
+        echo "path=${bin}/toleo" >> "$GITHUB_OUTPUT"
+        "${bin}/toleo" version
 
     # The Go version the command runs with: the go-version input, or else the highest `go`
-    # directive among the workspace modules, compared component by component. A workspace toleomoja
+    # directive among the workspace modules, compared component by component. A workspace toleo
     # cannot read yet, such as one `init` is about to configure, sets up no Go. GOTOOLCHAIN keeps
     # its default, so a module that asks for a newer toolchain fetches it.
     - name: Resolve the Go version
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
-        TOLEOMOJA: ${{ steps.install.outputs.path || steps.build-source.outputs.path }}
+        TOLEO: ${{ steps.install.outputs.path || steps.build-source.outputs.path }}
         GO_VERSION: ${{ inputs.go-version }}
       run: |
         version="$GO_VERSION"
         if [[ -z "$version" ]]; then
-          if graph="$("$TOLEOMOJA" graph --json)"; then
+          if graph="$("$TOLEO" graph --json)"; then
             version="$(jq -r '
               [.data.modules[].go | select(. != null and . != "")]
               | max_by(split(".") | map((capture("^(?<n>[0-9]+)") // {n: "0"}).n | tonumber))
               // empty' <<<"$graph")"
           else
-            echo "::warning::toleomoja graph failed, so no Go is set up; set go-version to choose one"
+            echo "::warning::toleo graph failed, so no Go is set up; set go-version to choose one"
           fi
         fi
-        echo "TOLEOMOJA_ACTION_GO_VERSION=${version}" >> "$GITHUB_ENV"
+        echo "TOLEO_ACTION_GO_VERSION=${version}" >> "$GITHUB_ENV"
 
     - id: setup-go
-      if: env.TOLEOMOJA_ACTION_GO_VERSION != ''
+      if: env.TOLEO_ACTION_GO_VERSION != ''
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
-        go-version: ${{ env.TOLEOMOJA_ACTION_GO_VERSION }}
+        go-version: ${{ env.TOLEO_ACTION_GO_VERSION }}
         cache: false
 
     - id: run
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
-        TOLEOMOJA: ${{ steps.install.outputs.path || steps.build-source.outputs.path }}
+        TOLEO: ${{ steps.install.outputs.path || steps.build-source.outputs.path }}
         COMMAND: ${{ inputs.command }}
         ARGS: ${{ inputs.args }}
       run: |
@@ -349,18 +349,18 @@ runs:
         done
 
         if [[ "$json" != true ]]; then
-          exec "$TOLEOMOJA" "${words[@]}"
+          exec "$TOLEO" "${words[@]}"
         fi
 
         # The command's stdout is shown in the log and captured; the json output is written even
         # when the command fails, since its error envelope is JSON too.
-        out="$(mktemp "${RUNNER_TEMP}/toleomoja-stdout.XXXXXX")"
+        out="$(mktemp "${RUNNER_TEMP}/toleo-stdout.XXXXXX")"
         set +e
-        "$TOLEOMOJA" "${words[@]}" | tee "$out"
+        "$TOLEO" "${words[@]}" | tee "$out"
         status="${PIPESTATUS[0]}"
         set -e
 
-        delimiter="TOLEOMOJA_JSON_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+        delimiter="TOLEO_JSON_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
         {
           echo "json<<${delimiter}"
           cat "$out"

@@ -35,6 +35,6 @@ want to release when their own code changes.
 
 ## Consequences
 
-- Release cascades are opt-in and visible in `.toleomoja.yaml`.
+- Release cascades are opt-in and visible in `.toleo.yaml`.
 - The configuration names edges only to opt into bumps; the edges themselves stay in `go.mod`.
 - A stale `bump_on` entry, left after a `require` is removed, fails `check` instead of being ignored.

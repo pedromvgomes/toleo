@@ -14,8 +14,8 @@ they carry, and who has to keep it valid.
 
 Each repository uses its own GitHub App.
 
-- `toleomoja init --app` runs GitHub's App-manifest flow. The user clicks "Create" and then
-  "Install"; toleomoja stores the App id and private key as encrypted repository secrets.
+- `toleo init --app` runs GitHub's App-manifest flow. The user clicks "Create" and then
+  "Install"; toleo stores the App id and private key as encrypted repository secrets.
 - The reusable workflow requires those secrets and mints an installation token for each run.
 
 ## Alternatives considered

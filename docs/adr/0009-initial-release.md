@@ -20,7 +20,7 @@ bump.
 
 - **Start from the repository's first commit.** Rejected: commits from before the module existed
   would fill its first release notes and drive its first bump.
-- **Require a manual first tag.** Rejected: it adds a manual step to adopting toleomoja, which
+- **Require a manual first tag.** Rejected: it adds a manual step to adopting toleo, which
   [ADR 0012](0012-release-notes-and-zero-manual-steps.md) rules out.
 - **Suggest `v1.0.0` or `v0.0.1`.** Not chosen as the default: `v1.0.0` declares stability nobody has
   decided on ([ADR 0007](0007-versioning-below-1-0.md)), and `v0.0.1` understates a module that
@@ -30,4 +30,4 @@ bump.
 
 - A module that moved, or was imported with history, sets `bootstrap_sha` to avoid inheriting
   unrelated commits.
-- Adopting toleomoja in an existing repository needs no tags beforehand.
+- Adopting toleo in an existing repository needs no tags beforehand.

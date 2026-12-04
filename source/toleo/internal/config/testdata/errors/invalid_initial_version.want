@@ -1,0 +1,3 @@
+.toleo.yaml:3: defaults.initial_version: invalid semver "1.0.0"
+.toleo.yaml:6: modules[0].initial_version: invalid semver "latest"
+.toleo.yaml:8: modules[1].initial_version: must be a string

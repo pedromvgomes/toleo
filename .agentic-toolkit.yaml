@@ -7,9 +7,9 @@ stacks:
   - github.com/pedromvgomes/agentic-toolkit.git/stacks/plannotator.yaml
   - github.com/pedromvgomes/agentic-toolkit.git/stacks/serena.yaml
   - github.com/pedromvgomes/agentic-toolkit.git/stacks/rtk.yaml
-  # toleomoja's own stack, the one other repositories adopt.
-  - ./agentic/stacks/toleomoja.yaml
+  # toleo's own stack, the one other repositories adopt.
+  - ./agentic/stacks/toleo.yaml
 
 # Repo definitions live under the default ./agentic root and are picked up by
 # convention scanning; the stack above lists the same skill and instruction by name.
-context: ./agentic/toleomoja.md
+context: ./agentic/toleo.md

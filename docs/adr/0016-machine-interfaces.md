@@ -6,7 +6,7 @@ Date: 2026-12-01
 
 ## Context
 
-toleomoja is driven by people, by CI and by coding agents. Scripts and agents need output they can
+toleo is driven by people, by CI and by coding agents. Scripts and agents need output they can
 parse without scraping text, and a way to see what a command would change before it changes it.
 
 ## Decision
@@ -27,7 +27,7 @@ parse without scraping text, and a way to see what a command would change before
   change to `data` would break them silently.
 - **`--json` only on some commands.** Rejected: a script would have to know which commands support
   it; a uniform rule is easier to rely on.
-- **An MCP server now.** Deferred: `--json` and `--dry-run` already let agents drive toleomoja
+- **An MCP server now.** Deferred: `--json` and `--dry-run` already let agents drive toleo
   through the shell, and an MCP server would be a second interface to keep in step.
 
 ## Consequences

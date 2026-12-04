@@ -1,6 +1,6 @@
 # 0023. The actions repository's contract with the tool, and the first releases
 
-Status: accepted.
+Status: accepted, superseded in part by [0026](0026-the-release-pipeline-is-rendered-into-each-repository.md): the pipeline is rendered into each repository and there is no actions repository.
 
 Date: 2026-12-03
 

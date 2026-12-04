@@ -1,3 +1,0 @@
-.toleomoja.yaml:3: pipeline.runner: unknown key
-.toleomoja.yaml:5: pipeline.stages.deploy: unknown key
-.toleomoja.yaml:8: pipeline.stages.build.env: unknown key

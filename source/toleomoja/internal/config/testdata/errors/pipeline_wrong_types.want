@@ -1,5 +1,0 @@
-.toleomoja.yaml:3: pipeline.source: must be a string
-.toleomoja.yaml:5: pipeline.go_version: must be a string
-.toleomoja.yaml:6: pipeline.build_command: must be a string
-.toleomoja.yaml:7: pipeline.test_command: must be a string
-.toleomoja.yaml:8: pipeline.stages: must be a mapping

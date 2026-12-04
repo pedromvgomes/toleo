@@ -7,7 +7,7 @@ Date: 2026-12-01
 ## Context
 
 In a squash-merging repository each pull request lands as one commit, which may touch several
-modules. toleomoja has to decide which modules a commit counts for, what bump it implies, and what
+modules. toleo has to decide which modules a commit counts for, what bump it implies, and what
 it contributes to each module's release notes.
 
 ## Decision
@@ -17,7 +17,7 @@ it contributes to each module's release notes.
 - **Type and breaking marks come from the message.** The commit's Conventional Commit type, its `!`
   and its `BREAKING CHANGE` footer apply to every module it touches. The footer is seen when the
   squash message includes the pull request body.
-- **The prompt can override per module.** During `toleomoja release` the user can change the bump a
+- **The prompt can override per module.** During `toleo release` the user can change the bump a
   commit implies for any one module.
 - **The note line is the subject.** The commit subject is the note line in every touched module's
   release notes.
@@ -28,7 +28,7 @@ it contributes to each module's release notes.
   change spanning modules would go unreleased in all but one, and scopes are free text that need
   not name a module.
 - **Use the pull request's individual commits.** Rejected: squash merge discards them from `main`,
-  so toleomoja would depend on GitHub's API for history that `git` no longer holds.
+  so toleo would depend on GitHub's API for history that `git` no longer holds.
 
 ## Consequences
 

@@ -1,4 +1,0 @@
-.toleomoja.yaml:2: defaults: must be a mapping
-.toleomoja.yaml:3: release: must be a mapping
-.toleomoja.yaml:4: exclude: must be a list
-.toleomoja.yaml:5: modules: must be a list

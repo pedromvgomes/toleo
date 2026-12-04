@@ -1,0 +1,2 @@
+.toleo.yaml:4: modules[0].bootstrap_sha: must be a hexadecimal commit id, not "main"
+.toleo.yaml:6: modules[1].bootstrap_sha: must be a string

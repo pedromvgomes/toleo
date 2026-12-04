@@ -7,7 +7,7 @@ Date: 2026-12-01
 ## Context
 
 Semantic versioning leaves `0.y.z` versions without compatibility rules, and Go modules below 1.0
-promise no stability. toleomoja still has to suggest a version for each release from the commits
+promise no stability. toleo still has to suggest a version for each release from the commits
 since the last one.
 
 ## Decision
@@ -21,7 +21,7 @@ For a module whose current version is below `v1.0.0`:
 | `fix` | patch |
 | any other commit, including one that is not a Conventional Commit | patch |
 
-toleomoja never suggests `v1.0.0`. A module reaches 1.0 only by an explicit override.
+toleo never suggests `v1.0.0`. A module reaches 1.0 only by an explicit override.
 
 A commit that does not follow Conventional Commits still counts as a change and suggests a patch.
 

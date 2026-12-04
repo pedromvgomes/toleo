@@ -1,0 +1,2 @@
+.toleo.yaml:4: modules[0].tag_prefix: must be a string
+.toleo.yaml:6: modules[1].tag_prefix: duplicates modules[0].tag_prefix "libs/a/"
