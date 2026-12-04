@@ -53,6 +53,8 @@ const (
 	// LanguageGeneric is a folder without a manifest, versioned by its tags
 	// alone.
 	LanguageGeneric = "generic"
+	// LanguageTypeScript is a package of an npm, pnpm or yarn workspace.
+	LanguageTypeScript = "typescript"
 )
 
 // The ways a module's releases reach their consumers.
@@ -84,6 +86,12 @@ var Distributions = map[string]DistributionSet{
 	LanguageGeneric: {
 		Default:   DistributionTag,
 		Supported: []string{DistributionTag, DistributionAssets},
+	},
+	// A TypeScript package's default is the registry unless its manifest is
+	// private, which its loader reports as the module's own default.
+	LanguageTypeScript: {
+		Default:   DistributionRegistry,
+		Supported: []string{DistributionRegistry, DistributionTag, DistributionAssets},
 	},
 }
 
@@ -203,6 +211,10 @@ type Module struct {
 	// no go.sum lines in its dependents, no seeded proxy entry and no network
 	// verification.
 	Distribution string
+	// DistributionDeclared is true when the module's entry names its
+	// distribution. A language whose default depends on the module's manifest
+	// supplies it only when the entry names none.
+	DistributionDeclared bool
 }
 
 // Error is one problem found in the configuration file.

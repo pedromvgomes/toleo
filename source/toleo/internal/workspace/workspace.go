@@ -149,6 +149,11 @@ func loadModule(fsys fs.FS, cm config.Module) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A language whose default depends on the manifest supplies it when the
+	// entry left the distribution at the language's default.
+	if !cm.DistributionDeclared && cm.Distribution == config.Distributions[languageOf(cm)].Default && loaded.Distribution != "" {
+		cm.Distribution = loaded.Distribution
+	}
 	m := &Module{
 		Dir:          cm.Path,
 		Name:         loaded.Name,

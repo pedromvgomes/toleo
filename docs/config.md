@@ -283,7 +283,7 @@ A problem is reported with the line it is on. Examples of messages:
 | `version: must be 1` | An unknown schema version. |
 | `modules[0].path: is required` | A module entry without a path. |
 | `modules[0].language: is required` | A module entry without a language. |
-| `modules[0].language: unknown language "cobol": use one of generic, go` | A language toleo does not support. |
+| `modules[0].language: unknown language "cobol": use one of generic, go, typescript` | A language toleo does not support. |
 | `modules[0].distribution: "tag" is not supported for go; supported: go: registry, assets` | A distribution the language does not support. |
 | `modules[1].path: duplicates modules[0].path` | The same path listed twice. |
 | `modules[1].tag_prefix: duplicates modules[0].tag_prefix "libs/"` | Two modules share a prefix. |

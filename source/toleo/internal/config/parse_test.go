@@ -71,6 +71,8 @@ func TestParseFullFileAppliesEveryKey(t *testing.T) {
 				InitialVersion: "v1.0.0",
 				Language:       LanguageGo,
 				Distribution:   DistributionAssets,
+
+				DistributionDeclared: true,
 			},
 			{
 				Path:           ".",
