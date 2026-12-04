@@ -193,8 +193,11 @@ func Command(d CommandDeps) *spec.Command {
 			"it leaves the version tags pushed, and the next run does not retry it.\n" +
 			"With --dry-run, print the tags, releases and floating tags instead of creating them.\n" +
 			"With --verify, then prove that every version the run released is what consumers\n" +
-			"get: it resolves from its origin, retried until --timeout, with go.sum hashes equal\n" +
-			"to those its release commit records in its workspace dependents. --build also\n" +
+			"get: a Go module resolves from its origin, retried until --timeout, with go.sum\n" +
+			"hashes equal to those its release commit records in its workspace dependents. A\n" +
+			"TypeScript package is looked up on its registry and must record no gitHead or the\n" +
+			"release commit; NPM_TOKEN is sent as a bearer token to the registry NPM_REGISTRY\n" +
+			"names, else npmjs.org, over https only. --build also\n" +
 			"builds every released dependent with a clean module cache; it builds the working\n" +
 			"tree, so it refuses a tag whose commit is not HEAD, and stops each build still\n" +
 			"running after --timeout. A verification that fails still prints what the run\n" +

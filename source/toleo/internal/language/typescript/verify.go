@@ -26,6 +26,10 @@ const DefaultRegistry = "https://registry.npmjs.org"
 // bearer token.
 const tokenEnv = "NPM_TOKEN"
 
+// registryEnv is the environment variable naming the one registry the token
+// is sent to, [DefaultRegistry] when unset.
+const registryEnv = "NPM_REGISTRY"
+
 // maxMetadata bounds how much of a registry's answer is read.
 const maxMetadata = 8 << 20
 
@@ -46,6 +50,26 @@ func registryOf(t language.Target) (string, error) {
 		}
 	}
 	return strings.TrimRight(registry, "/"), nil
+}
+
+// credential is a bearer token and, when it is empty, why none is sent.
+type credential struct {
+	token, withheld string
+}
+
+// tokenFor returns the credential for registry: token when registry is
+// tokenRegistry and tokenAllowed, else none, with the reason when a token was
+// set.
+func tokenFor(token, tokenRegistry, registry string) credential {
+	switch {
+	case token == "":
+		return credential{}
+	case registry != tokenRegistry:
+		return credential{withheld: fmt.Sprintf("%s is sent only to %s, the registry %s names, else the default", tokenEnv, tokenRegistry, registryEnv)}
+	case !tokenAllowed(registry):
+		return credential{withheld: tokenEnv + " is sent only over https"}
+	}
+	return credential{token: token}
 }
 
 // tokenAllowed reports whether a bearer token may be sent to registry: only
@@ -76,8 +100,10 @@ type metadata struct {
 // and was built from the release commit. Each is looked up with
 // GET <registry>/<name>/<version>, the registry being the publishConfig.registry
 // of the package's package.json, else [DefaultRegistry]. NPM_TOKEN, when set,
-// is sent as a bearer token to every registry looked up, but only over https
-// or to a loopback host. A version the registry does not serve yet is
+// is sent as a bearer token to the one registry NPM_REGISTRY names, else
+// [DefaultRegistry], and only over https or to a loopback host; a package
+// whose registry is another gets no token, so a changed publishConfig cannot
+// direct the credential elsewhere. A version the registry does not serve yet is
 // looked up again after [language.InitialBackoff], doubling each time, until
 // the timeout, counted from the start of the run, passes; it then fails with
 // [language.CodeUnresolved]. Each request is stopped when the timeout
@@ -103,13 +129,14 @@ func (Stages) Verify(ctx context.Context, req language.VerifyRequest) ([]languag
 	timeout := cmp.Or(req.Options.Timeout, language.DefaultTimeout)
 	deadline := d.Now().Add(timeout)
 	token := d.Getenv(tokenEnv)
+	tokenRegistry := strings.TrimRight(cmp.Or(d.Getenv(registryEnv), DefaultRegistry), "/")
 	var out []language.Verified
 	for _, t := range targets {
 		registry, err := registryOf(t)
 		if err != nil {
 			return nil, err
 		}
-		got, err := resolve(ctx, d, registry, token, t, deadline, timeout)
+		got, err := resolve(ctx, d, registry, tokenFor(token, tokenRegistry, registry), t, deadline, timeout)
 		if err != nil {
 			return nil, err
 		}
@@ -127,17 +154,13 @@ func (Stages) Verify(ctx context.Context, req language.VerifyRequest) ([]languag
 // resolve looks t up on registry until the registry serves it or deadline
 // passes. Each request runs until deadline, or for [language.MinDownload] when
 // less is left, and for no longer than timeout.
-func resolve(ctx context.Context, d language.VerifyDeps, registry, token string, t language.Target, deadline time.Time, timeout time.Duration) (metadata, error) {
+func resolve(ctx context.Context, d language.VerifyDeps, registry string, cred credential, t language.Target, deadline time.Time, timeout time.Duration) (metadata, error) {
 	version := strings.TrimPrefix(t.Version, "v")
 	endpoint := registry + "/" + strings.ReplaceAll(t.Name, "/", "%2f") + "/" + version
-	withheld := token != "" && !tokenAllowed(registry)
-	if withheld {
-		token = ""
-	}
 	wait := language.InitialBackoff
 	for {
 		attempt, cancel := context.WithTimeout(ctx, min(max(deadline.Sub(d.Now()), language.MinDownload), timeout))
-		got, err := lookupVersion(attempt, d.HTTP, endpoint, token, withheld, registry)
+		got, err := lookupVersion(attempt, d.HTTP, endpoint, cred, registry)
 		cancel()
 		if err == nil {
 			return got, nil
@@ -162,14 +185,14 @@ func (e accessError) Error() string { return string(e) }
 
 // lookupVersion makes one request for url. An answer other than 200 is an
 // error, an [accessError] for a 401 or 403.
-func lookupVersion(ctx context.Context, c language.HTTPClient, endpoint, token string, withheld bool, registry string) (metadata, error) {
+func lookupVersion(ctx context.Context, c language.HTTPClient, endpoint string, cred credential, registry string) (metadata, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return metadata{}, err
 	}
 	req.Header.Set("Accept", "application/json")
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+	if cred.token != "" {
+		req.Header.Set("Authorization", "Bearer "+cred.token)
 	}
 	resp, err := c.Do(req)
 	if err != nil {
@@ -180,9 +203,9 @@ func lookupVersion(ctx context.Context, c language.HTTPClient, endpoint, token s
 	case http.StatusOK:
 	case http.StatusUnauthorized, http.StatusForbidden:
 		switch {
-		case withheld:
-			return metadata{}, accessError(fmt.Sprintf("%s answered %s; %s is sent only over https", registry, resp.Status, tokenEnv))
-		case token == "":
+		case cred.withheld != "":
+			return metadata{}, accessError(fmt.Sprintf("%s answered %s; %s", registry, resp.Status, cred.withheld))
+		case cred.token == "":
 			return metadata{}, accessError(fmt.Sprintf("%s answered %s; set %s to read a private registry", registry, resp.Status, tokenEnv))
 		}
 		return metadata{}, accessError(fmt.Sprintf("%s answered %s to %s", registry, resp.Status, tokenEnv))

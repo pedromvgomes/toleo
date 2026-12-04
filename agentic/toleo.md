@@ -210,7 +210,7 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   lines its release commit records in the workspace dependents. For TypeScript
   (`internal/language/typescript`) a `registry` package is looked up on its registry
   (`publishConfig.registry`, else npmjs.org) with the same backoff, `NPM_TOKEN` sent as a bearer
-  token, and passes when its `gitHead`, if the registry records one, is the release commit; the
+  token to `NPM_REGISTRY` (default npmjs.org) only, and passes when its `gitHead`, if the registry records one, is the release commit; the
   HTTP client and environment are seams on `language.VerifyDeps`, filled from `CommandDeps`. Each
   `verified` entry carries its `language`. `--build` also builds the released
   dependents with a clean module cache and needs HEAD at the release commit. `--verify-only --tags`

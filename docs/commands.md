@@ -218,7 +218,7 @@ module whose distribution is `registry`. A Go module resolves from its origin, r
 dependents. A TypeScript package is looked up on its registry, the `publishConfig.registry` of its
 `package.json` or else `https://registry.npmjs.org`, retried until `--timeout`; it passes when the
 registry serves the version and, if the registry records a `gitHead` for it, `gitHead` is the release
-commit. `NPM_TOKEN`, when set, is sent to the registry as a bearer token, and a registry that
+commit. `NPM_TOKEN`, when set, is sent as a bearer token to the one registry `NPM_REGISTRY` names, else npmjs.org, over `https` only, and a registry that
 answers 401 or 403 fails the verification at once. Nothing is installed or built for a TypeScript
 package. `--build` also builds every released dependent with a
 clean module cache; it builds the working tree, so it refuses a tag whose commit is not HEAD.

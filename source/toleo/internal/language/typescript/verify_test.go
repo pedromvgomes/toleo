@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -208,7 +209,7 @@ func TestVerifyAcceptsAVersionThatRecordsNoGitHead(t *testing.T) {
 
 func TestVerifySendsNPMTokenAsABearerToken(t *testing.T) {
 	srv := newRegistry(t, publishedAs(releaseCommit))
-	if _, err := verifyOne(t, newClock(), srv.Client(), map[string]string{"NPM_TOKEN": "s3cret"}, targetOf(manifestFor(srv.URL)), 0); err != nil {
+	if _, err := verifyOne(t, newClock(), srv.Client(), map[string]string{"NPM_TOKEN": "s3cret", "NPM_REGISTRY": srv.URL}, targetOf(manifestFor(srv.URL)), 0); err != nil {
 		t.Fatal(err)
 	}
 	if got := srv.requests[0].Header.Get("Authorization"); got != "Bearer s3cret" {
@@ -223,7 +224,7 @@ func TestVerifyDoesNotWaitOutARegistryThatRefusesAccess(t *testing.T) {
 			c := newClock()
 			_, err := verifyOne(t, c, srv.Client(), nil, targetOf(manifestFor(srv.URL)), 0)
 			wantError(t, err, language.CodeVerify, "@acme/a@1.3.0", "set NPM_TOKEN")
-			_, err = verifyOne(t, c, srv.Client(), map[string]string{"NPM_TOKEN": "bad"}, targetOf(manifestFor(srv.URL)), 0)
+			_, err = verifyOne(t, c, srv.Client(), map[string]string{"NPM_TOKEN": "bad", "NPM_REGISTRY": srv.URL}, targetOf(manifestFor(srv.URL)), 0)
 			wantError(t, err, language.CodeVerify, "@acme/a@1.3.0", "answered", "to NPM_TOKEN")
 			if strings.Contains(err.Error(), "bad") {
 				t.Errorf("error %q reveals the token", err)
@@ -346,9 +347,30 @@ func TestVerifyWithholdsNPMTokenFromAPlainHTTPRegistry(t *testing.T) {
 		auth = r.Header.Get("Authorization")
 		return response(http.StatusUnauthorized, ""), nil
 	})
-	_, err := verifyOne(t, newClock(), client, map[string]string{"NPM_TOKEN": "s3cret"}, targetOf(manifestFor("http://registry.example")), 0)
+	env := map[string]string{"NPM_TOKEN": "s3cret", "NPM_REGISTRY": "http://registry.example/"}
+	_, err := verifyOne(t, newClock(), client, env, targetOf(manifestFor("http://registry.example")), 0)
 	wantError(t, err, language.CodeVerify, "only over https")
 	if auth != "" {
 		t.Errorf("Authorization = %q, want the token withheld", auth)
+	}
+}
+
+func TestVerifySendsNPMTokenOnlyToTheRegistryItNames(t *testing.T) {
+	var got []string
+	client := roundTrip(func(r *http.Request) (*http.Response, error) {
+		got = append(got, r.URL.Host+" "+r.Header.Get("Authorization"))
+		return response(http.StatusUnauthorized, ""), nil
+	})
+	env := map[string]string{"NPM_TOKEN": "s3cret"}
+	_, err := verifyOne(t, newClock(), client, env, targetOf(manifestFor("https://elsewhere.example")), 0)
+	wantError(t, err, language.CodeVerify, "sent only to "+DefaultRegistry, "NPM_REGISTRY")
+	env["NPM_REGISTRY"] = "https://private.example"
+	_, err = verifyOne(t, newClock(), client, env, targetOf(manifestFor("https://private.example")), 0)
+	wantError(t, err, language.CodeVerify, "to NPM_TOKEN")
+	_, err = verifyOne(t, newClock(), client, env, targetOf(manifestFor("")), 0)
+	wantError(t, err, language.CodeVerify, "sent only to https://private.example")
+	want := []string{"elsewhere.example ", "private.example Bearer s3cret", "registry.npmjs.org "}
+	if !slices.Equal(got, want) {
+		t.Errorf("requests = %q, want %q", got, want)
 	}
 }

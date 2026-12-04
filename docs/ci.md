@@ -133,12 +133,13 @@ published, nothing is pending or unfinished and a dispatch does nothing.
 ## `NPM_TOKEN` for a private registry
 
 `publish --verify` reads `NPM_TOKEN` from the environment of the process and sends it as a bearer
-token to every registry it looks a TypeScript package up on, but only over `https` or to a loopback
-host, so a token meant for one private registry reaches any other registry the workspace names;
-set it only where that is acceptable. A public registry needs none. A registry
-that answers 401 or 403 fails the verification at once, saying to set it. The reusable `announce.yml`
-passes no such variable, so a repository whose packages sit on a private registry verifies them in a
-job of its own, with `NPM_TOKEN` in its `env:`, running `toleo publish --verify-only --tags <tags>`.
+token to one registry only: the one `NPM_REGISTRY` names, else `https://registry.npmjs.org`, and only
+over `https` or to a loopback host. A package whose `publishConfig.registry` is any other gets no
+token, so a changed manifest cannot send the credential elsewhere. A public registry needs none. A
+registry that answers 401 or 403 fails the verification at once, saying what to set. The reusable
+`announce.yml` passes no such variables, so a repository whose packages sit on a private registry
+verifies them in a job of its own, with `NPM_TOKEN` and `NPM_REGISTRY` in its `env:`, running
+`toleo publish --verify-only --tags <tags>`.
 
 ## The `token` secret
 
