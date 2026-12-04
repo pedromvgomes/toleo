@@ -721,3 +721,31 @@ func TestVerifyPrintsTheRegistryOfAMatchingPackage(t *testing.T) {
 		t.Errorf("human = %q, %v", b.String(), err)
 	}
 }
+
+// registryClient is a [language.HTTPClient] that records the requests it
+// answers with a version built from no commit.
+type registryClient struct{ urls []string }
+
+func (c *registryClient) Do(r *http.Request) (*http.Response, error) {
+	c.urls = append(c.urls, r.URL.String())
+	return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+}
+
+func TestPublishVerifyOnlyAsksTheRegistryThroughTheHTTPSeam(t *testing.T) {
+	r := gittest.NewRepo(t)
+	r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: packages/a\n    language: typescript\n    tag_prefix: packages/a/\n")
+	r.Write("package.json", `{"name":"acme","private":true,"workspaces":["packages/*"]}`)
+	r.Write("package-lock.json", `{"name":"acme","lockfileVersion":3,"packages":{"":{"name":"acme"}}}`)
+	r.Write("packages/a/package.json", `{"name":"@acme/a","version":"1.3.0"}`)
+	r.Commit("chore: start", ".")
+	r.Tag("packages/a/v1.3.0")
+
+	client := &registryClient{}
+	got := execute(t, CommandDeps{Run: r.Runner(), HTTP: client}, r.Path(), nil, "--verify-only", "--tags", "packages/a/v1.3.0")
+	if want := "verified packages/a/v1.3.0: on https://registry.npmjs.org\n"; got.code != 0 || got.stdout != want {
+		t.Errorf("run = %+v, want %q", got, want)
+	}
+	if want := []string{"https://registry.npmjs.org/@acme%2fa/1.3.0"}; !slices.Equal(client.urls, want) {
+		t.Errorf("requests = %q, want %q", client.urls, want)
+	}
+}

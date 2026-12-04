@@ -131,6 +131,9 @@ func TestVerifyFindsAVersionBuiltFromTheReleaseCommit(t *testing.T) {
 	if req.Method != http.MethodGet || req.URL.EscapedPath() != "/@acme%2fa/1.3.0" {
 		t.Errorf("request = %s %s, want GET /@acme%%2fa/1.3.0", req.Method, req.URL.EscapedPath())
 	}
+	if req.Header.Get("Accept") != "application/json" {
+		t.Errorf("Accept = %q, want application/json", req.Header.Get("Accept"))
+	}
 	if req.Header.Get("Authorization") != "" {
 		t.Errorf("Authorization = %q, want none without NPM_TOKEN", req.Header.Get("Authorization"))
 	}
@@ -291,6 +294,9 @@ func TestVerifyFailsOnAManifestItCannotRead(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, err := verifyOne(t, newClock(), roundTrip(nil), nil, targetOf(fsys), 0)
 			wantError(t, err, language.CodeVerify, "@acme/a")
+			if registry, _ := registryOf(targetOf(fsys)); registry != "" {
+				t.Errorf("registry = %q, want none for a manifest that cannot be read", registry)
+			}
 		})
 	}
 }
