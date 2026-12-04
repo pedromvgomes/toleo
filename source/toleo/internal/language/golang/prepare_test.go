@@ -277,8 +277,7 @@ func TestSealFailsForAUnitOutsideTheWorkspace(t *testing.T) {
 func TestSealFailsWhenAGoSumCannotBeRead(t *testing.T) {
 	ft := newFakeTree(t)
 	staged := &failingRead{MapFS: tree(), name: "b/go.sum"}
-	session := pinned(t, staged.MapFS, treeConfig(), units())
-	session = prepare(t, staged, treeConfig(), units())
+	session := prepare(t, staged, treeConfig(), units())
 	if _, err := session.Seal(units()[:1], ft); err != nil {
 		t.Fatal(err)
 	}

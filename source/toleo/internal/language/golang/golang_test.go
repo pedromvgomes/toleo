@@ -1,7 +1,6 @@
 package golang
 
 import (
-	"io/fs"
 	"testing"
 	"testing/fstest"
 
@@ -64,14 +63,4 @@ func TestUnitsOfAnUnsetDistributionAreServedAsTheDefault(t *testing.T) {
 	if got := resolvable([]language.Unit{u}); len(got) != 0 {
 		t.Errorf("resolvable assets = %v, want none", got)
 	}
-}
-
-// readFS is the content of name in fsys.
-func readFS(t *testing.T, fsys fs.FS, name string) string {
-	t.Helper()
-	data, err := fs.ReadFile(fsys, name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(data)
 }

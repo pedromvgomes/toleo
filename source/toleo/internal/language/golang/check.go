@@ -38,8 +38,6 @@ func (Stages) Check(req language.CheckRequest) []language.Violation {
 		}
 		releasing[u.Dir] = u.Version
 	}
-	if len(releasing) > 0 {
-		judge(releasing)
-	}
+	judge(releasing)
 	return out
 }
