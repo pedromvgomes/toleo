@@ -1,5 +1,5 @@
 {
-  "schema": 7,
+  "schema": 8,
   "command": "repo check",
   "data": {
     "compliant": false,

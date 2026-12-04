@@ -187,6 +187,7 @@ func Verify(ctx context.Context, d VerifyDeps, targets []Target, o VerifyOptions
 			return Verification{}, err
 		}
 		for _, v := range verified {
+			v.Language = g.Language
 			byTag[v.Tag] = v
 		}
 	}
@@ -211,7 +212,7 @@ func RequireHead(g git.Git, targets []Target) error {
 }
 
 // Err is the error that stopped v, else a [CodeMismatch] error naming every
-// differing go.sum line, or nil when every target matches or v is nil.
+// differing line, or nil when every target matches or v is nil.
 func (v *Verification) Err() error {
 	if v == nil {
 		return nil
@@ -226,17 +227,21 @@ func (v *Verification) Err() error {
 	if len(problems) == 0 {
 		return nil
 	}
-	return &output.Error{Code: CodeMismatch, Message: "released versions differ from the go.sum lines of their release commit: " +
+	return &output.Error{Code: CodeMismatch, Message: "released versions differ from their release commit: " +
 		strings.Join(problems, "; ")}
 }
 
-// lines writes one line per target: "verified" with its hashes, or
-// "mismatch" with every differing go.sum line.
+// lines writes one line per target: "verified" with its hashes, or with its
+// registry and release commit when its language has no hashes, or "mismatch"
+// with every differing line.
 func (v *Verification) lines(b *strings.Builder) {
 	for _, r := range v.Verified {
-		if r.Matches {
+		switch {
+		case r.Matches && r.Registry != "":
+			fmt.Fprintf(b, "verified %s: on %s\n", r.Tag, r.Registry)
+		case r.Matches:
 			fmt.Fprintf(b, "verified %s: %s %s\n", r.Tag, r.Sum, r.GoModSum)
-		} else {
+		default:
 			fmt.Fprintf(b, "mismatch %s: %s\n", r.Tag, strings.Join(r.Problems, "; "))
 		}
 	}

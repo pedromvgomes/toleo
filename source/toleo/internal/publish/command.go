@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/github"
+	"github.com/pedromvgomes/toleo/internal/language"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/release"
 )
@@ -29,14 +31,14 @@ var (
 	// BranchFlag names the branch the release commit must be on.
 	BranchFlag = spec.StringFlag("branch", "the branch the release commit must be on", spec.Default(DefaultBranch))
 	// VerifyFlag verifies the versions the run released.
-	VerifyFlag = spec.BoolFlag("verify", "verify that every version this run released resolves and matches the go.sum lines of its release")
+	VerifyFlag = spec.BoolFlag("verify", "verify that every version this run released is on its registry and matches its release")
 	// VerifyOnlyFlag verifies the versions of --tags and publishes nothing.
 	VerifyOnlyFlag = spec.BoolFlag("verify-only", "publish nothing and verify the versions of --tags")
 	// TagsFlag names the tags --verify-only verifies or --finalize publishes.
 	TagsFlag = spec.StringFlag("tags", "the tags --verify-only verifies or --finalize publishes, separated by commas")
 	// TimeoutFlag bounds how long verifying waits for the versions to resolve,
 	// how long each download may run, and how long each --build build may run.
-	TimeoutFlag = spec.StringFlag("timeout", "how long verifying waits for the versions to resolve; no single download or --build build runs longer", spec.Default(DefaultTimeout.String()))
+	TimeoutFlag = spec.StringFlag("timeout", "how long verifying waits for the versions to resolve; no single download, registry request or --build build runs longer", spec.Default(DefaultTimeout.String()))
 	// BuildFlag builds the released dependents when verifying.
 	BuildFlag = spec.BoolFlag("build", "when verifying, also build every released dependent with a clean module cache; needs HEAD checked out at the release commit of every tag")
 	// PlanFlag reports what publishing has left to do and changes nothing.
@@ -142,6 +144,9 @@ type CommandDeps struct {
 	// TempDir creates the temporary directories of verifying. Nil means
 	// [TempDir].
 	TempDir func() (string, error)
+	// HTTP sends the requests that verify a version against a registry. Nil
+	// means [http.DefaultClient]; each request is bounded by its context.
+	HTTP language.HTTPClient
 }
 
 // Command returns the "publish" command, run in the working directory of its
@@ -165,6 +170,9 @@ func Command(d CommandDeps) *spec.Command {
 	if d.TempDir == nil {
 		d.TempDir = TempDir
 	}
+	if d.HTTP == nil {
+		d.HTTP = http.DefaultClient
+	}
 	return &spec.Command{
 		Name:    Name,
 		Summary: "Tag the merged release plan and create its GitHub Releases",
@@ -185,8 +193,11 @@ func Command(d CommandDeps) *spec.Command {
 			"it leaves the version tags pushed, and the next run does not retry it.\n" +
 			"With --dry-run, print the tags, releases and floating tags instead of creating them.\n" +
 			"With --verify, then prove that every version the run released is what consumers\n" +
-			"get: it resolves from its origin, retried until --timeout, with go.sum hashes equal\n" +
-			"to those its release commit records in its workspace dependents. --build also\n" +
+			"get: a Go module resolves from its origin, retried until --timeout, with go.sum\n" +
+			"hashes equal to those its release commit records in its workspace dependents. A\n" +
+			"TypeScript package is looked up on its registry and must record no gitHead or the\n" +
+			"release commit; NPM_TOKEN is sent as a bearer token to the registry NPM_REGISTRY\n" +
+			"names, else npmjs.org, over https or to a loopback host only. --build also\n" +
 			"builds every released dependent with a clean module cache; it builds the working\n" +
 			"tree, so it refuses a tag whose commit is not HEAD, and stops each build still\n" +
 			"running after --timeout. A verification that fails still prints what the run\n" +
@@ -298,9 +309,17 @@ func optionsOf(inv *spec.Invocation) (options, error) {
 }
 
 // verifyDeps are the seams of d that [Verify] reaches through, with g as its
-// git.
-func verifyDeps(d CommandDeps, g git.Git) VerifyDeps {
-	return VerifyDeps{Git: g, Run: d.Go, Now: d.Now, Sleep: d.Sleep, TempDir: d.TempDir}
+// git and getenv as its environment.
+func verifyDeps(d CommandDeps, g git.Git, getenv func(string) string) VerifyDeps {
+	return VerifyDeps{Git: g, Run: d.Go, Now: d.Now, Sleep: d.Sleep, TempDir: d.TempDir, HTTP: d.HTTP, Getenv: getenv}
+}
+
+// envOf reads the environment of inv.
+func envOf(inv *spec.Invocation) func(string) string {
+	return func(key string) string {
+		v, _ := inv.Env.LookupEnv(key)
+		return v
+	}
 }
 
 // verifyOnly verifies the tags of o in the repository in the working
@@ -311,7 +330,7 @@ func verifyOnly(ctx context.Context, d CommandDeps, inv *spec.Invocation, o opti
 	if err != nil {
 		return nil, err
 	}
-	v, err := Verify(ctx, verifyDeps(d, g), targets, o.opts)
+	v, err := Verify(ctx, verifyDeps(d, g, envOf(inv)), targets, o.opts)
 	if err != nil {
 		return nil, err
 	}
@@ -341,10 +360,7 @@ type session struct {
 // of inv.
 func open(d CommandDeps, inv *spec.Invocation) (session, error) {
 	s := session{dir: workDir(inv)}
-	s.getenv = func(key string) string {
-		v, _ := inv.Env.LookupEnv(key)
-		return v
-	}
+	s.getenv = envOf(inv)
 	s.git = git.NewWithRunner(s.dir, d.Run)
 	s.client = sync.OnceValues(func() (github.Client, error) { return d.GitHub(s.dir, d.Run, s.getenv) })
 	res, err := Determine(Deps{FS: os.DirFS(s.dir), Git: s.git}, Options{Branch: BranchFlag.Get(inv)})
@@ -472,7 +488,7 @@ func run(ctx context.Context, d CommandDeps, inv *spec.Invocation, o options) (R
 	for i, p := range verified {
 		targets[i] = Target{Release: p.Release, Commit: s.res.Commit, Workspace: s.res.Workspace, Config: s.res.Config}
 	}
-	v, err := Verify(ctx, verifyDeps(d, s.git), targets, o.opts)
+	v, err := Verify(ctx, verifyDeps(d, s.git, s.getenv), targets, o.opts)
 	if err != nil {
 		v = failedVerification(err)
 	}

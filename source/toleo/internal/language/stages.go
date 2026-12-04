@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"net/http"
 	"slices"
 	"sync"
 	"time"
@@ -185,14 +186,24 @@ type Target struct {
 // Verified is one released version as its origin serves it.
 type Verified struct {
 	Tag string `json:"tag"`
+	// Language is the language of the module the version belongs to.
+	Language string `json:"language"`
 	// Sum is the hash of the module zip, the hash of a "<module> <version>"
-	// go.sum line.
-	Sum string `json:"sum"`
+	// go.sum line. It is empty for a language without such hashes.
+	Sum string `json:"sum,omitempty"`
 	// GoModSum is the hash of the go.mod, the hash of a
-	// "<module> <version>/go.mod" go.sum line.
-	GoModSum string `json:"gomod_sum"`
-	// Matches is true when every lock line of the version at the release
-	// commit holds these hashes.
+	// "<module> <version>/go.mod" go.sum line. It is empty for a language
+	// without such hashes.
+	GoModSum string `json:"gomod_sum,omitempty"`
+	// Registry is the registry that serves the version, empty for a language
+	// whose versions have no registry of their own.
+	Registry string `json:"registry,omitempty"`
+	// GitHead is the commit the registry records the version was built from,
+	// empty when it records none.
+	GitHead string `json:"git_head,omitempty"`
+	// Matches is true when the version is what its release commit says: every
+	// lock line holds its hashes, or the registry's commit is the release
+	// commit.
 	Matches bool `json:"matches"`
 	// Problems describe each lock line that differs.
 	Problems []string `json:"-"`
@@ -246,6 +257,11 @@ const (
 	CodeBuild = "build"
 )
 
+// HTTPClient sends an HTTP request, as [net/http.Client] does.
+type HTTPClient interface {
+	Do(*http.Request) (*http.Response, error)
+}
+
 // VerifyDeps are the process boundaries of [Stages.Verify].
 type VerifyDeps struct {
 	// Git is the repository's git.
@@ -259,6 +275,10 @@ type VerifyDeps struct {
 	// TempDir creates a new empty directory, which the verification removes
 	// when done.
 	TempDir func() (string, error)
+	// HTTP sends the requests to a registry's API.
+	HTTP HTTPClient
+	// Getenv reads the environment of the process.
+	Getenv func(string) string
 }
 
 // VerifyOptions configure a verification.
