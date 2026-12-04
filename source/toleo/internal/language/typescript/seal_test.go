@@ -147,3 +147,19 @@ func TestSealFailsWhereTheLockfileCannotBeRead(t *testing.T) {
 		t.Error("Seal read a directory as a lockfile")
 	}
 }
+
+func TestSealWritesTheLockfilesOfSeveralWorkspacesInOrderOfTheirRoots(t *testing.T) {
+	fsys := fstest.MapFS{}
+	var units []language.Unit
+	for _, root := range []string{"b", "a"} {
+		fsys[root+"/package.json"] = &fstest.MapFile{Data: []byte(`{"name":"` + root + `","workspaces":["p/*"]}`)}
+		fsys[root+"/package-lock.json"] = &fstest.MapFile{Data: []byte(`{"packages":{"p/x":{"version":"1.0.0"}}}`)}
+		fsys[root+"/p/x/package.json"] = &fstest.MapFile{Data: []byte(`{"name":"` + root + `x","version":"1.0.0"}`)}
+		units = append(units, language.Unit{Dir: root + "/p/x", Name: root + "x", Version: "v1.1.0", Distribution: "registry"})
+	}
+	s, _ := Stages{}.Prepare(language.PrepareRequest{FS: fsys, Units: units})
+	changes, err := s.Seal(units, noTree{})
+	if err != nil || len(changes) != 2 || changes[0].File != "a/package-lock.json" || changes[1].File != "b/package-lock.json" {
+		t.Errorf("Seal = %+v, %v, want the lockfiles of a then b", changes, err)
+	}
+}

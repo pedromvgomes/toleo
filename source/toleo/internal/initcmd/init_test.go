@@ -718,3 +718,19 @@ func TestInitReportsAWorkspaceItCannotRead(t *testing.T) {
 		t.Errorf("exit %d, stderr %q", r.code, r.stderr)
 	}
 }
+
+func TestInitSortsAPackageThatPrecedesAGoModule(t *testing.T) {
+	dir := newRepo(t, map[string]string{
+		"package.json":          `{"name":"root","private":true,"workspaces":["apps/*"]}`,
+		"package-lock.json":     `{}`,
+		"apps/web/package.json": `{"name":"web"}`,
+		"libs/a/go.mod":         modA,
+	})
+	if r := runInit(t, dir); r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.stderr)
+	}
+	want := "modules:\n  - path: apps/web\n    language: typescript\n  - path: libs/a\n    language: go\n"
+	if got := snapshot(t, dir)[config.FileName]; !strings.HasSuffix(got, want) {
+		t.Errorf(".toleo.yaml = %q, want it to end with %q", got, want)
+	}
+}

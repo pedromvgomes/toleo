@@ -1,9 +1,10 @@
 package typescript
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
-	"sort"
+	"slices"
 )
 
 // span is a half-open range of bytes of a file.
@@ -146,7 +147,7 @@ func stringEdit(v span, s string) edit {
 
 // apply returns data with the edits made. The spans must not overlap.
 func apply(data []byte, edits []edit) []byte {
-	sort.Slice(edits, func(a, b int) bool { return edits[a].at.start > edits[b].at.start })
+	slices.SortFunc(edits, func(a, b edit) int { return cmp.Compare(b.at.start, a.at.start) })
 	out := append([]byte(nil), data...)
 	for _, e := range edits {
 		out = append(out[:e.at.start], append([]byte(e.text), out[e.at.end:]...)...)

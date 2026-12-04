@@ -15,7 +15,9 @@ import (
 	"go.vipengele.org/update/updatecmd"
 	"go.vipengele.org/update/updatetest"
 
+	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/git/gittest"
+	"github.com/pedromvgomes/toleo/internal/language"
 )
 
 // testVersion is the version the App under test runs as, and servedVersion the
@@ -448,5 +450,31 @@ func TestTheAppRunsTheStagesOfAGenericModule(t *testing.T) {
 	got := runIn(t, testDeps(t, newServer(t)), dir, "init", "--release", "--proxy-dir", t.TempDir())
 	if got.code != 0 && strings.Contains(got.stderr, "no stages registered") {
 		t.Errorf("init --release: exit %d, stderr %q", got.code, got.stderr)
+	}
+}
+
+func TestTheAppLoadsATypeScriptPackageAndRunsItsStages(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		".toleo.yaml":             "version: 1\nmodules:\n  - path: packages/a\n    language: typescript\n",
+		"package.json":            `{"name":"root","private":true,"workspaces":["packages/*"]}`,
+		"package-lock.json":       "{}\n",
+		"packages/a/package.json": `{"name":"@acme/a","version":"1.0.0"}`,
+	}
+	for name, content := range files {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := runIn(t, testDeps(t, newServer(t)), dir, "graph", "--json")
+	if got.code != 0 || !strings.Contains(got.stdout, `"language": "typescript"`) {
+		t.Errorf("graph: exit %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
+	}
+	if _, ok := language.StagesFor(config.LanguageTypeScript); !ok {
+		t.Error("the App registers no stages for typescript")
 	}
 }

@@ -73,6 +73,7 @@ func workspacePackages(fsys fs.FS, root string) ([]string, error) {
 			include = append(include, segs)
 		}
 	}
+	// WalkDir visits the directories in lexical order.
 	var out []string
 	err = fs.WalkDir(fsys, root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -100,7 +101,6 @@ func workspacePackages(fsys fs.FS, root string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	slices.Sort(out)
 	return out, nil
 }
 
