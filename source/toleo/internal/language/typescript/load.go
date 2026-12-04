@@ -141,11 +141,17 @@ func (l Loader) Load(fsys fs.FS, m config.Module) (language.Loaded, error) {
 		ManifestPath: path.Join(m.Path, manifestName),
 		Distribution: distribution,
 	}
+	deps := pkg.deps()
+	if len(deps) == 0 {
+		return loaded, nil
+	}
+	// The workspace is walked only for a package that has requirements to
+	// match against its siblings.
 	siblings, err := packageNames(fsys, root)
 	if err != nil {
 		return language.Loaded{}, fmt.Errorf("module %s: %w", m.Path, err)
 	}
-	for _, d := range pkg.deps() {
+	for _, d := range deps {
 		if d.name == name || !slices.Contains(siblings, d.name) {
 			continue
 		}

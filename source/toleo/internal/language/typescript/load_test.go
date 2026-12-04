@@ -150,13 +150,13 @@ func TestLoadRefusesWhatItCannotRead(t *testing.T) {
 			"package-lock.json": {Data: []byte(`{}`)},
 		}, "distribution registry is not possible for a private package", config.DistributionRegistry},
 		{"malformed sibling", fstest.MapFS{
-			"p/x/package.json":  {Data: []byte(`{"name":"x"}`)},
+			"p/x/package.json":  {Data: []byte(`{"name":"x","dependencies":{"y":"1.0.0"}}`)},
 			"p/y/package.json":  {Data: []byte(`{`)},
 			"package.json":      {Data: []byte(root)},
 			"package-lock.json": {Data: []byte(`{}`)},
 		}, "p/y/package.json: malformed JSON", ""},
 		{"malformed pnpm workspace", fstest.MapFS{
-			"p/x/package.json":    {Data: []byte(`{"name":"x"}`)},
+			"p/x/package.json":    {Data: []byte(`{"name":"x","dependencies":{"y":"1.0.0"}}`)},
 			"pnpm-workspace.yaml": {Data: []byte("packages: [\n")},
 			"pnpm-lock.yaml":      {Data: []byte(``)},
 		}, "pnpm-workspace.yaml", ""},

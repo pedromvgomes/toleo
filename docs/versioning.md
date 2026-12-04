@@ -91,7 +91,7 @@ changes from.
 
 A `generic` module has no manifest, so the history of an untagged one starts at the first commit
 under its directory. A `typescript` package has a `package.json`, but its `version` there is
-informational: its releases are its tags, and the `version` is stamped from the plan. A module that moved, or was imported with history, sets `bootstrap_sha` to avoid inheriting
+informational: its releases are its tags, and a `version` the manifest has is stamped from the plan. A module that moved, or was imported with history, sets `bootstrap_sha` to avoid inheriting
 unrelated commits. Adopting toleo in an existing repository needs no tags beforehand. A module
 with tags only of an earlier major than its module path admits starts after the latest of those
 tags.
