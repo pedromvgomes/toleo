@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,8 +14,11 @@ import (
 	cli "go.vipengele.org/cli/core"
 	"go.vipengele.org/cli/spec"
 
+	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/git/gittest"
+	"github.com/pedromvgomes/toleo/internal/language"
+	"github.com/pedromvgomes/toleo/internal/language/languagetest"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files")
@@ -415,5 +419,48 @@ modules:
 	}
 	if got := strings.Join(reqs, ","); got != "libs/b>libs/a,libs/b>libs/c" {
 		t.Errorf("requires = %s, want libs/b>libs/a,libs/b>libs/c", got)
+	}
+}
+
+// rangeStub is a language whose modules require one another by version range.
+type rangeStub struct{ languagetest.Stub }
+
+func (s rangeStub) Load(fsys fs.FS, m config.Module) (language.Loaded, error) {
+	loaded, err := s.Stub.Load(fsys, m)
+	for i := range loaded.Requires {
+		loaded.Requires[i].Exact = false
+	}
+	return loaded, err
+}
+
+func stubRepo(t *testing.T) *gittest.Repo {
+	t.Helper()
+	r := gittest.NewRepo(t)
+	r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: s1\n    language: stub\n    tag_prefix: s1/\n  - path: s2\n    language: stub\n    tag_prefix: s2/\n")
+	r.Write("s1/README.md", "s1\n")
+	r.Write("s2/README.md", "s2\n")
+	r.Commit("chore: start", ".")
+	return r
+}
+
+func TestOnlyExactRequiresAreResolvedAgainstTags(t *testing.T) {
+	languagetest.Use(t, rangeStub{languagetest.Stub{Requires: []string{"s1"}}})
+	got := data(t, execute(t, stubRepo(t).Path(), "--json").stdout)
+	if len(got.Requires) != 0 || len(got.Violations) != 0 {
+		t.Errorf("requires = %+v, violations = %+v; want none", got.Requires, got.Violations)
+	}
+	languagetest.Use(t, languagetest.Stub{Requires: []string{"s1"}})
+	got = data(t, execute(t, stubRepo(t).Path(), "--json").stdout)
+	if len(got.Requires) != 1 || got.Requires[0].Resolved {
+		t.Errorf("requires = %+v, want s2's exact require of s1, unresolved", got.Requires)
+	}
+}
+
+func TestAModuleOfALanguageWithoutStagesFailsTheRun(t *testing.T) {
+	languagetest.Use(t, languagetest.Stub{})
+	language.UnregisterStages(languagetest.StubName)
+	r := execute(t, stubRepo(t).Path())
+	if r.code == 0 || !strings.Contains(r.stderr, `no stages registered for language "stub"`) {
+		t.Errorf("exit %d, stderr %q", r.code, r.stderr)
 	}
 }

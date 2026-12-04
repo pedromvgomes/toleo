@@ -17,11 +17,12 @@ import (
 	"go.vipengele.org/update/updatecmd"
 
 	"github.com/pedromvgomes/toleo/internal/checkcmd"
+	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/execcmd"
 	"github.com/pedromvgomes/toleo/internal/graphcmd"
-	"github.com/pedromvgomes/toleo/internal/guard"
 	"github.com/pedromvgomes/toleo/internal/initcmd"
 	"github.com/pedromvgomes/toleo/internal/language"
+	"github.com/pedromvgomes/toleo/internal/language/golang"
 	"github.com/pedromvgomes/toleo/internal/language/gomod"
 	"github.com/pedromvgomes/toleo/internal/publish"
 	"github.com/pedromvgomes/toleo/internal/release"
@@ -111,7 +112,7 @@ func newApp(d Deps, updateCfg update.Config) *cli.App {
 	a.Add(graphcmd.Command())
 	a.Add(statuscmd.Command())
 	language.RegisterLoader(gomod.Loader{})
-	guard.Register()
+	language.RegisterStages(config.LanguageGo, golang.Stages{})
 	a.Add(checkcmd.Command(checkcmd.Deps{}))
 	a.Add(verifycmd.Command(verifycmd.Deps{}))
 	a.Add(release.Command(release.CommandDeps{Now: d.Now}))

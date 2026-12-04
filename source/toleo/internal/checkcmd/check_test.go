@@ -72,9 +72,17 @@ func execute(t *testing.T, d Deps, env *spec.Env, args ...string) result {
 	return result{code: code, stdout: stdout.String(), stderr: stderr.String()}
 }
 
+// taggedDeps is the git of a repository that tags a at the version b requires, so the
+// release guardrails find the requires of clean resolved.
+func taggedDeps() Deps {
+	g := gittest.NewFake()
+	g.AddTag("a/v0.1.0", g.AddCommit("feat: a", ""))
+	return Deps{Git: func(string) git.Git { return g }}
+}
+
 func runCheck(t *testing.T, files map[string]string, args ...string) result {
 	t.Helper()
-	return execute(t, Deps{Git: func(string) git.Git { return gittest.NewFake() }}, &spec.Env{WorkDir: newRepo(t, files)}, args...)
+	return execute(t, taggedDeps(), &spec.Env{WorkDir: newRepo(t, files)}, args...)
 }
 
 func golden(t *testing.T, name, got string) {
@@ -310,7 +318,7 @@ func (failWriter) Write([]byte) (int, error) { return 0, errors.New("stdout clos
 
 func TestPrintFailureFailsTheRun(t *testing.T) {
 	for _, args := range [][]string{nil, {"--json"}} {
-		r := execute(t, Deps{}, &spec.Env{WorkDir: newRepo(t, clean), Stdout: failWriter{}}, args...)
+		r := execute(t, taggedDeps(), &spec.Env{WorkDir: newRepo(t, clean), Stdout: failWriter{}}, args...)
 		if r.code != 1 || !strings.Contains(r.stderr, "stdout closed") {
 			t.Errorf("args %v: exit %d, stderr %q", args, r.code, r.stderr)
 		}
@@ -319,7 +327,7 @@ func TestPrintFailureFailsTheRun(t *testing.T) {
 
 func TestEmptyWorkDirIsTheProcessWorkingDirectory(t *testing.T) {
 	t.Chdir(newRepo(t, clean))
-	r := execute(t, Deps{}, &spec.Env{})
+	r := execute(t, taggedDeps(), &spec.Env{})
 	if r.code != 0 || r.stdout != "ok\n" {
 		t.Errorf("exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
 	}
