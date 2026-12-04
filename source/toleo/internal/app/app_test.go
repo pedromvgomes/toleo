@@ -416,3 +416,37 @@ func TestRepoSyncPinsTheWorkflowsAtTheRunningRelease(t *testing.T) {
 		t.Errorf("check exit code = %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
 	}
 }
+
+func newGenericRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	files := map[string]string{
+		".toleo.yaml":   "version: 1\nmodules:\n  - path: docs\n    language: generic\n",
+		"docs/index.md": "hi\n",
+	}
+	for name, content := range files {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func TestTheAppLoadsAGenericModule(t *testing.T) {
+	got := runIn(t, testDeps(t, newServer(t)), newGenericRepo(t), "graph", "--json")
+	if got.code != 0 || !strings.Contains(got.stdout, `"language": "generic"`) {
+		t.Errorf("graph: exit %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
+	}
+}
+
+func TestTheAppRunsTheStagesOfAGenericModule(t *testing.T) {
+	dir := newGenericRepo(t)
+	got := runIn(t, testDeps(t, newServer(t)), dir, "init", "--release", "--proxy-dir", t.TempDir())
+	if got.code != 0 && strings.Contains(got.stderr, "no stages registered") {
+		t.Errorf("init --release: exit %d, stderr %q", got.code, got.stderr)
+	}
+}
