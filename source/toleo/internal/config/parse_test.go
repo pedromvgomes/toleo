@@ -36,11 +36,7 @@ func TestParseFullFileAppliesEveryKey(t *testing.T) {
 		},
 		Release: Release{Branch: "release/next"},
 		Pipeline: Pipeline{
-			Source:        PipelineSourceLocal,
 			DefaultBranch: "trunk",
-			GoVersion:     "1.24",
-			BuildCommand:  "go build -v ./...",
-			TestCommand:   "go test -race ./...",
 			Build:         Stage{Permissions: map[string]string{"packages": "read"}},
 			Ship:          Stage{Permissions: map[string]string{"contents": "write", "id-token": "write"}},
 		},
@@ -99,10 +95,7 @@ func TestParseMinimalFileTakesTheDefaults(t *testing.T) {
 		Defaults: Defaults{InitialVersion: DefaultInitialVersion},
 		Release:  Release{Branch: DefaultReleaseBranch},
 		Pipeline: Pipeline{
-			Source:        DefaultPipelineSource,
 			DefaultBranch: DefaultPipelineBranch,
-			BuildCommand:  DefaultBuildCommand,
-			TestCommand:   DefaultTestCommand,
 		},
 	}
 	if !reflect.DeepEqual(got, want) {

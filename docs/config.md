@@ -18,11 +18,7 @@ defaults:
 release:
   branch: toleo/release
 pipeline:
-  source: release
   default_branch: main
-  go_version: ""
-  build_command: go build ./...
-  test_command: go test ./...
   stages:
     build:
       permissions: {}
@@ -105,21 +101,13 @@ Optional, and additive at `version: 1`: a file without it takes every default be
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `pipeline.source` | `release` or `local` | `release` | Where the generated workflow takes toleo from. `local` calls this repository's own reusable workflows and builds toleo from source. |
 | `pipeline.default_branch` | non-empty string | `main` | The branch whose pushes publish releases. |
-| `pipeline.go_version` | string | `""`: the highest `go` directive among the workspace modules | The Go version the workflow sets up. |
-| `pipeline.build_command` | non-empty string | `go build ./...` | Builds a module, run in its directory. |
-| `pipeline.test_command` | non-empty string | `go test ./...` | Tests a module, run in its directory. |
 | `pipeline.stages.build.permissions` | mapping of permission to `read` or `write` | empty | GitHub permissions the build stage holds beyond `contents: read`. |
 | `pipeline.stages.ship.permissions` | mapping of permission to `read` or `write` | empty | GitHub permissions the ship stage holds beyond `contents: read`. |
 
 ```yaml
 pipeline:
-  source: local
   default_branch: trunk
-  go_version: "1.24"
-  build_command: go build -v ./...
-  test_command: go test -race ./...
   stages:
     build:
       permissions:
@@ -128,6 +116,12 @@ pipeline:
       permissions:
         id-token: write
 ```
+
+`pipeline` has no key for the toolchain, the build command or the test command, and none for where
+toleo comes from: the build and ship stages are the repository's own workflows and hold the commands,
+and the pipeline installs the toleo release that verifies, or builds toleo from source in toleo's own
+repository. An unknown key, `source`, `go_version`, `build_command` and `test_command` included, is
+an error.
 
 Only the stages `build` and `ship` exist. A permission name is one of the GitHub Actions
 `permissions` keys: `actions`, `attestations`, `checks`, `contents`, `deployments`, `discussions`,
@@ -325,9 +319,9 @@ A problem is reported with the line it is on. Examples of messages:
 | `modules[0].float_major: must be true or false` | A value of the wrong type. |
 | `modules[0].bootstrap_sha: must be a hexadecimal commit id, not "main"` | A branch name instead of a commit. |
 | `defaults.initial_version: invalid semver "1.0"` | A version without the leading `v`. |
-| `pipeline.source: must be "release" or "local", not "remote"` | An unknown pipeline source. |
+| `pipeline.source: unknown key` | A key the pipeline no longer reads: `source`, `go_version`, `build_command` and `test_command` are removed. |
 | `pipeline.stages.deploy: unknown key` | A stage other than `build` and `ship`. |
 | `pipeline.stages.ship.permissions.contents-write: unknown key` | Not a GitHub permission name. |
 | `pipeline.stages.ship.permissions.contents: must be "read" or "write", not "none": ...` | A permission value that would narrow the baseline. |
 | `pipeline.stages.build.permissions.contents: the stage is credential-free and may not write` | A write permission on the build stage. |
-| `pipeline.build_command: must not be empty` | An empty command or branch. |
+| `pipeline.default_branch: must not be empty` | An empty branch. |

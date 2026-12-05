@@ -1,3 +1,1 @@
 .toleo.yaml:3: pipeline.default_branch: must not be empty
-.toleo.yaml:4: pipeline.build_command: must not be empty
-.toleo.yaml:5: pipeline.test_command: must not be empty

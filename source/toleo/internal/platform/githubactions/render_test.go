@@ -1,0 +1,580 @@
+package githubactions
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"go.yaml.in/yaml/v3"
+
+	"github.com/pedromvgomes/toleo/internal/pipeline"
+	"github.com/pedromvgomes/toleo/internal/platform"
+	"github.com/pedromvgomes/toleo/internal/platform/platformtest"
+)
+
+func modules(ms ...pipeline.Module) pipeline.Model {
+	return pipeline.Model{
+		DefaultBranch: "main",
+		Build:         map[string]string{"contents": "read"},
+		Ship:          map[string]string{"contents": "read"},
+		Modules:       ms,
+	}
+}
+
+func mod(path, id string, requires ...string) pipeline.Module {
+	if requires == nil {
+		requires = []string{}
+	}
+	return pipeline.Module{Path: path, ID: id, Requires: requires}
+}
+
+// diamond is a requires b and c, which both require a.
+func diamond() pipeline.Model {
+	return modules(
+		mod("libs/a", "libs-a"),
+		mod("libs/b", "libs-b", "libs-a"),
+		mod("libs/c", "libs-c", "libs-a"),
+		mod("services/d", "services-d", "libs-a", "libs-b", "libs-c"),
+	)
+}
+
+func renderAll(t *testing.T, model pipeline.Model, repository string) map[string][]byte {
+	t.Helper()
+	files, err := Renderer{}.Render(model, platform.RenderInput{SigningKey: embeddedKey(t), Repository: repository})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string][]byte{}
+	for _, f := range files {
+		out[f.Path] = f.Content
+	}
+	return out
+}
+
+// workflow is the parts of a workflow the tests read.
+type workflow struct {
+	Name        string `yaml:"name"`
+	On          map[string]any
+	Permissions map[string]string `yaml:"permissions"`
+	Concurrency struct {
+		Group            string `yaml:"group"`
+		CancelInProgress bool   `yaml:"cancel-in-progress"`
+	} `yaml:"concurrency"`
+	Jobs map[string]job `yaml:"jobs"`
+}
+
+type job struct {
+	Needs       []string          `yaml:"needs"`
+	If          string            `yaml:"if"`
+	Uses        string            `yaml:"uses"`
+	With        map[string]string `yaml:"with"`
+	Secrets     any               `yaml:"secrets"`
+	Permissions map[string]string `yaml:"permissions"`
+	Outputs     map[string]string `yaml:"outputs"`
+	Steps       []step            `yaml:"steps"`
+}
+
+type step struct {
+	ID   string            `yaml:"id"`
+	Name string            `yaml:"name"`
+	Uses string            `yaml:"uses"`
+	Run  string            `yaml:"run"`
+	Env  map[string]string `yaml:"env"`
+	With map[string]string `yaml:"with"`
+}
+
+func parseWorkflow(t *testing.T, content []byte) workflow {
+	t.Helper()
+	var w workflow
+	if err := yaml.Unmarshal(content, &w); err != nil {
+		t.Fatalf("%v\n%s", err, content)
+	}
+	var raw struct {
+		On map[string]any `yaml:"on"`
+	}
+	if err := yaml.Unmarshal(content, &raw); err != nil {
+		t.Fatal(err)
+	}
+	w.On = raw.On
+	return w
+}
+
+func workflowOf(t *testing.T, model pipeline.Model) workflow {
+	t.Helper()
+	return parseWorkflow(t, renderAll(t, model, "o/r")[WorkflowPath])
+}
+
+func TestRendererPassesTheRenderContract(t *testing.T) {
+	platformtest.RunRender(t, Renderer{})
+}
+
+func TestRenderIsTheSameForTheSameModel(t *testing.T) {
+	a, b := renderAll(t, diamond(), "o/r"), renderAll(t, diamond(), "o/r")
+	if !reflect.DeepEqual(a, b) {
+		t.Error("two renderings of one model differ")
+	}
+}
+
+func TestRenderProducesTheWorkflowTheActionAndTheScaffolds(t *testing.T) {
+	files, err := Renderer{}.Render(diamond(), platform.RenderInput{SigningKey: embeddedKey(t), Repository: "o/r"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]platform.Mode{}
+	var paths []string
+	for _, f := range files {
+		got[f.Path] = f.Mode
+		paths = append(paths, f.Path)
+	}
+	want := map[string]platform.Mode{
+		WorkflowPath: platform.ModeManaged,
+		ActionPath:   platform.ModeManaged,
+		BuildPath:    platform.ModeScaffold,
+		ShipPath:     platform.ModeScaffold,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("files = %v, want %v", got, want)
+	}
+	if !slices.IsSorted(paths) {
+		t.Errorf("files are not sorted: %v", paths)
+	}
+}
+
+func TestEveryUsesIsPinnedToACommitWithAVersionComment(t *testing.T) {
+	pinned := regexp.MustCompile(`^\s*-?\s*uses: [\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$`)
+	for _, repository := range []string{"o/r", SourceRepository} {
+		for path, content := range renderAll(t, diamond(), repository) {
+			for _, line := range strings.Split(string(content), "\n") {
+				trimmed := strings.TrimSpace(line)
+				if !strings.Contains(trimmed, "uses:") || strings.HasPrefix(trimmed, "#") {
+					continue
+				}
+				if strings.Contains(trimmed, "uses: ./") {
+					continue
+				}
+				if !pinned.MatchString(line) {
+					t.Errorf("%s: %q is not pinned to a commit with a version comment", path, line)
+				}
+			}
+		}
+	}
+}
+
+func TestNoExpressionReachesARunScript(t *testing.T) {
+	for _, repository := range []string{"o/r", SourceRepository} {
+		files := renderAll(t, diamond(), repository)
+		w := parseWorkflow(t, files[WorkflowPath])
+		for name, j := range w.Jobs {
+			for _, s := range j.Steps {
+				if strings.Contains(s.Run, "${{") {
+					t.Errorf("%s: step %q expands an expression in its script:\n%s", name, s.Name, s.Run)
+				}
+			}
+		}
+		var action struct {
+			Runs struct {
+				Steps []step `yaml:"steps"`
+			} `yaml:"runs"`
+		}
+		if err := yaml.Unmarshal(files[ActionPath], &action); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range action.Runs.Steps {
+			if strings.Contains(s.Run, "${{") {
+				t.Errorf("action: step %q expands an expression in its script:\n%s", s.Name, s.Run)
+			}
+		}
+		for _, p := range []string{BuildPath, ShipPath} {
+			for _, s := range parseWorkflow(t, files[p]).Jobs["build"].Steps {
+				if strings.Contains(s.Run, "${{") {
+					t.Errorf("%s: step %q expands an expression in its script", p, s.Name)
+				}
+			}
+			for _, s := range parseWorkflow(t, files[p]).Jobs["ship"].Steps {
+				if strings.Contains(s.Run, "${{") {
+					t.Errorf("%s: step %q expands an expression in its script", p, s.Name)
+				}
+			}
+		}
+	}
+}
+
+func TestOnlyTagAndAnnounceWrite(t *testing.T) {
+	w := workflowOf(t, diamond())
+	if len(w.Permissions) != 0 {
+		t.Errorf("workflow permissions = %v, want none", w.Permissions)
+	}
+	for name, j := range w.Jobs {
+		writes := j.Permissions["contents"] == "write"
+		stage, _, _ := strings.Cut(name, "-")
+		want := stage == "tag" || stage == "announce"
+		if writes != want {
+			t.Errorf("%s: contents write = %v, want %v", name, writes, want)
+		}
+		if len(j.Permissions) == 0 {
+			t.Errorf("%s: holds no permissions block", name)
+		}
+	}
+}
+
+func TestBuildAndShipAddTheStagePermissionsOfTheConfiguration(t *testing.T) {
+	model := diamond()
+	model.Build = map[string]string{"contents": "read", "id-token": "write"}
+	model.Ship = map[string]string{"contents": "write", "packages": "read"}
+	w := workflowOf(t, model)
+	if got := w.Jobs["build-libs-a"].Permissions; !reflect.DeepEqual(got, model.Build) {
+		t.Errorf("build permissions = %v, want %v", got, model.Build)
+	}
+	if got := w.Jobs["ship-services-d"].Permissions; !reflect.DeepEqual(got, model.Ship) {
+		t.Errorf("ship permissions = %v, want %v", got, model.Ship)
+	}
+}
+
+func TestEveryModuleHasAChainWaitingForItsRequirements(t *testing.T) {
+	model := diamond()
+	w := workflowOf(t, model)
+	stages := []string{"build", "tag", "ship", "announce"}
+	for _, m := range model.Modules {
+		for i, stage := range stages {
+			j, ok := w.Jobs[stage+"-"+m.ID]
+			if !ok {
+				t.Fatalf("no %s job for %s", stage, m.ID)
+			}
+			want := []string{"plan"}
+			if i > 0 {
+				want = append(want, stages[i-1]+"-"+m.ID)
+			}
+			for _, r := range m.Requires {
+				want = append(want, stage+"-"+r)
+			}
+			if !reflect.DeepEqual(j.Needs, want) {
+				t.Errorf("%s-%s needs %v, want %v", stage, m.ID, j.Needs, want)
+			}
+			wantIf := "${{ !cancelled() && needs.plan.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), '" + m.Path + "') }}"
+			if j.If != wantIf {
+				t.Errorf("%s-%s if = %q, want %q", stage, m.ID, j.If, wantIf)
+			}
+		}
+	}
+	for name, j := range w.Jobs {
+		if name == "plan" || name == "release-pr" {
+			continue
+		}
+		if !slices.Contains(j.Needs, "plan") {
+			t.Errorf("%s does not need plan", name)
+		}
+	}
+	if got, want := len(w.Jobs), 2+4*len(model.Modules); got != want {
+		t.Errorf("%d jobs, want %d", got, want)
+	}
+}
+
+func TestIndependentModulesDoNotWaitForEachOther(t *testing.T) {
+	w := workflowOf(t, modules(mod("x", "x"), mod("y", "y")))
+	if got, want := w.Jobs["tag-x"].Needs, []string{"plan", "build-x"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("tag-x needs %v, want %v", got, want)
+	}
+}
+
+func TestAPathWithAQuoteStaysALiteralInTheGate(t *testing.T) {
+	w := workflowOf(t, modules(mod("it's", "it-s")))
+	if got := w.Jobs["tag-it-s"].If; !strings.Contains(got, "'it''s'") {
+		t.Errorf("gate = %q, want the path as an expression string with the quote doubled", got)
+	}
+	if got := w.Jobs["tag-it-s"].Steps[len(w.Jobs["tag-it-s"].Steps)-1].Env["MODULE"]; got != "it's" {
+		t.Errorf("MODULE = %q", got)
+	}
+}
+
+func TestTheStagesCallTheScaffoldsWithTheModulesInputs(t *testing.T) {
+	w := workflowOf(t, diamond())
+	build := w.Jobs["build-libs-b"]
+	wantBuild := map[string]string{
+		"module":     "libs/b",
+		"pending":    "${{ needs.plan.outputs.pending-libs-b }}",
+		"unfinished": "${{ needs.plan.outputs.unfinished-libs-b }}",
+		"artifact":   "toleo-assets-libs-b",
+	}
+	if build.Uses != "./"+BuildPath || !reflect.DeepEqual(build.With, wantBuild) {
+		t.Errorf("build = %q with %v, want %q with %v", build.Uses, build.With, "./"+BuildPath, wantBuild)
+	}
+	ship := w.Jobs["ship-libs-b"]
+	wantShip := map[string]string{
+		"module":     "libs/b",
+		"pending":    "${{ needs.plan.outputs.pending-libs-b }}",
+		"unfinished": "${{ needs.plan.outputs.unfinished-libs-b }}",
+	}
+	if ship.Uses != "./"+ShipPath || !reflect.DeepEqual(ship.With, wantShip) || ship.Secrets != "inherit" {
+		t.Errorf("ship = %q with %v secrets %v, want %q with %v and inherited secrets", ship.Uses, ship.With, ship.Secrets, "./"+ShipPath, wantShip)
+	}
+	tag := w.Jobs["tag-libs-b"]
+	var downloads bool
+	for _, s := range tag.Steps {
+		if strings.HasPrefix(s.Uses, "actions/download-artifact@") && s.With["name"] == "toleo-assets-libs-b" {
+			downloads = true
+		}
+	}
+	if !downloads {
+		t.Error("tag-libs-b does not download the artifact the build uploads")
+	}
+}
+
+func TestTheScaffoldsDeclareEveryInputTheWorkflowPasses(t *testing.T) {
+	files := renderAll(t, diamond(), "o/r")
+	w := parseWorkflow(t, files[WorkflowPath])
+	for path, jobName := range map[string]string{BuildPath: "build-libs-a", ShipPath: "ship-libs-a"} {
+		scaffold := parseWorkflow(t, files[path])
+		call, ok := scaffold.On["workflow_call"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s has no workflow_call trigger", path)
+		}
+		declared := call["inputs"].(map[string]any)
+		passed := w.Jobs[jobName].With
+		for name := range passed {
+			if _, ok := declared[name]; !ok {
+				t.Errorf("%s passes %s, which %s does not declare", jobName, name, path)
+			}
+		}
+		for name := range declared {
+			if _, ok := passed[name]; !ok {
+				t.Errorf("%s declares %s, which %s does not pass", path, name, jobName)
+			}
+		}
+	}
+}
+
+func TestTheTriggersAndTheConcurrencyGroups(t *testing.T) {
+	w := workflowOf(t, diamond())
+	for _, trigger := range []string{"pull_request", "push", "workflow_dispatch"} {
+		if _, ok := w.On[trigger]; !ok {
+			t.Errorf("no %s trigger", trigger)
+		}
+	}
+	for _, trigger := range []string{"pull_request", "push"} {
+		paths := w.On[trigger].(map[string]any)["paths"]
+		if !reflect.DeepEqual(paths, []any{".toleo/release.yaml"}) {
+			t.Errorf("%s paths = %v", trigger, paths)
+		}
+	}
+	if w.Concurrency.CancelInProgress {
+		t.Error("a release run is cancelled by the next one")
+	}
+	group := w.Concurrency.Group
+	release := "format('toleo-release-{0}', github.repository)"
+	pr := "format('toleo-pr-{0}', github.event.pull_request.number)"
+	if !strings.Contains(group, release) || !strings.Contains(group, pr) ||
+		!strings.HasPrefix(group, "${{ github.event_name == 'pull_request' && "+pr) {
+		t.Errorf("group = %q, want release runs in toleo-release-<repository> and pull requests in a group of their own", group)
+	}
+}
+
+func TestTheReleasePRJobChecksTheReleaseOnPullRequestsFromTheRepository(t *testing.T) {
+	j := workflowOf(t, diamond()).Jobs["release-pr"]
+	if !strings.Contains(j.If, "github.event_name == 'pull_request'") || !strings.Contains(j.If, "head.repo.full_name == github.repository") {
+		t.Errorf("if = %q", j.If)
+	}
+	last := j.Steps[len(j.Steps)-1]
+	if last.Run != "toleo check --release" {
+		t.Errorf("last step runs %q", last.Run)
+	}
+	if j.Steps[1].Uses != "./.github/actions/toleo" {
+		t.Errorf("toleo is installed through %q", j.Steps[1].Uses)
+	}
+}
+
+func TestTheDefaultBranchTriggersPushesAndTheDispatchGuard(t *testing.T) {
+	model := diamond()
+	model.DefaultBranch = "trunk"
+	w := workflowOf(t, model)
+	branches := w.On["push"].(map[string]any)["branches"]
+	if !reflect.DeepEqual(branches, []any{"trunk"}) {
+		t.Errorf("push branches = %v", branches)
+	}
+	plan := w.Jobs["plan"]
+	for _, id := range []string{"Require the default branch", "Read the release plan"} {
+		var found bool
+		for _, s := range plan.Steps {
+			if s.Name == id && s.Env["DEFAULT_BRANCH"] == "trunk" {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("step %q does not take the default branch trunk", id)
+		}
+	}
+}
+
+func TestEveryRenderedFileIsValidYAMLThatEndsInOneNewline(t *testing.T) {
+	for path, content := range renderAll(t, diamond(), "o/r") {
+		var v any
+		if err := yaml.Unmarshal(content, &v); err != nil {
+			t.Errorf("%s: %v", path, err)
+		}
+		if !bytes.HasSuffix(content, []byte("\n")) || bytes.HasSuffix(content, []byte("\n\n")) {
+			t.Errorf("%s does not end in exactly one newline", path)
+		}
+	}
+}
+
+// planStep is the step of the plan job that splits the plan, and its environment.
+func planStep(t *testing.T, model pipeline.Model) step {
+	t.Helper()
+	for _, s := range workflowOf(t, model).Jobs["plan"].Steps {
+		if s.ID == "plan" {
+			return s
+		}
+	}
+	t.Fatal("the plan job has no plan step")
+	return step{}
+}
+
+func TestThePlanJobExposesOneOutputPerModule(t *testing.T) {
+	model := diamond()
+	outputs := workflowOf(t, model).Jobs["plan"].Outputs
+	if _, ok := outputs["modules"]; !ok {
+		t.Error("no modules output")
+	}
+	for _, m := range model.Modules {
+		for _, kind := range []string{"pending-", "unfinished-"} {
+			want := "${{ steps.plan.outputs." + kind + m.ID + " }}"
+			if got := outputs[kind+m.ID]; got != want {
+				t.Errorf("output %s%s = %q, want %q", kind, m.ID, got, want)
+			}
+		}
+	}
+}
+
+func TestThePlanStepKnowsEveryChainByIDAndPath(t *testing.T) {
+	model := diamond()
+	var chains []chain
+	if err := json.Unmarshal([]byte(planStep(t, model).Env["CHAINS"]), &chains); err != nil {
+		t.Fatal(err)
+	}
+	var want []chain
+	for _, m := range model.Modules {
+		want = append(want, chain{ID: m.ID, Path: m.Path})
+	}
+	if !reflect.DeepEqual(chains, want) {
+		t.Errorf("chains = %v, want %v", chains, want)
+	}
+}
+
+// samplePlan is the output of `toleo publish --plan --json` for two modules.
+const samplePlan = `{"schema_version":1,"command":"publish","data":{
+ "pending":[{"tag":"libs/a/v1.1.0","module":"example.com/a","path":"libs/a","version":"v1.1.0","level":0,"commit":"1111111111111111111111111111111111111111"}],
+ "unfinished":[{"tag":"libs/b/v1.0.1","module":"example.com/b","path":"libs/b","version":"v1.0.1","level":1,"commit":"2222222222222222222222222222222222222222"}]}}`
+
+// runPlanStep runs the script of the plan step on plan, as GitHub does, and returns the lines it
+// appended to GITHUB_OUTPUT, its combined output and its error.
+func runPlanStep(t *testing.T, model pipeline.Model, plan string) (map[string]string, string, error) {
+	t.Helper()
+	s := planStep(t, model)
+	dir := t.TempDir()
+	planFile := filepath.Join(dir, "plan.json")
+	outFile := filepath.Join(dir, "output")
+	if err := os.WriteFile(planFile, []byte(plan), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "-e", "-c", s.Run)
+	cmd.Env = append(os.Environ(), "PLAN_FILE="+planFile, "GITHUB_OUTPUT="+outFile, "CHAINS="+s.Env["CHAINS"])
+	out, err := cmd.CombinedOutput()
+	written, _ := os.ReadFile(outFile)
+	lines := map[string]string{}
+	for _, l := range strings.Split(strings.TrimSpace(string(written)), "\n") {
+		if l == "" {
+			continue
+		}
+		k, v, _ := strings.Cut(l, "=")
+		lines[k] = v
+	}
+	return lines, string(out), err
+}
+
+func TestThePlanStepIsStructurallyComplete(t *testing.T) {
+	s := planStep(t, diamond())
+	for _, want := range []string{"unique", "index($p) | not", "exit 1", "GITHUB_OUTPUT", "tojson", "toleo repo sync"} {
+		if !strings.Contains(s.Run, want) {
+			t.Errorf("the plan step does not contain %q:\n%s", want, s.Run)
+		}
+	}
+	if s.Env["PLAN_FILE"] != "${{ steps.publish.outputs.file }}" {
+		t.Errorf("PLAN_FILE = %q", s.Env["PLAN_FILE"])
+	}
+}
+
+func TestThePlanStepSplitsAPlanPerModule(t *testing.T) {
+	if _, err := exec.LookPath("jq"); err == nil {
+		got, out, err := runPlanStep(t, diamond(), samplePlan)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		a := `[{"tag":"libs/a/v1.1.0","module":"example.com/a","path":"libs/a","version":"v1.1.0","level":0,"commit":"1111111111111111111111111111111111111111"}]`
+		b := `[{"tag":"libs/b/v1.0.1","module":"example.com/b","path":"libs/b","version":"v1.0.1","level":1,"commit":"2222222222222222222222222222222222222222"}]`
+		want := map[string]string{
+			"modules":               `["libs/a","libs/b"]`,
+			"pending-libs-a":        a,
+			"unfinished-libs-a":     `[]`,
+			"pending-libs-b":        `[]`,
+			"unfinished-libs-b":     b,
+			"pending-libs-c":        `[]`,
+			"unfinished-libs-c":     `[]`,
+			"pending-services-d":    `[]`,
+			"unfinished-services-d": `[]`,
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("outputs = %v, want %v", got, want)
+		}
+	}
+}
+
+func TestThePlanStepOutputsNothingForAnEmptyPlan(t *testing.T) {
+	if _, err := exec.LookPath("jq"); err == nil {
+		got, out, err := runPlanStep(t, diamond(), `{"data":{"pending":[],"unfinished":[]}}`)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if got["modules"] != "[]" || got["pending-libs-a"] != "[]" {
+			t.Errorf("outputs = %v", got)
+		}
+		got, out, err = runPlanStep(t, diamond(), `{"data":{}}`)
+		if err != nil || got["modules"] != "[]" {
+			t.Errorf("a plan with no lists: %v %v\n%s", got, err, out)
+		}
+	}
+}
+
+func TestThePlanStepFailsNamingAPlannedModuleWithoutAChain(t *testing.T) {
+	if _, err := exec.LookPath("jq"); err == nil {
+		plan := `{"data":{"pending":[{"path":"libs/zzz"}],"unfinished":[{"path":"libs/yyy"},{"path":"libs/a"}]}}`
+		got, out, err := runPlanStep(t, diamond(), plan)
+		if err == nil {
+			t.Fatalf("the step succeeded: %v", got)
+		}
+		if !strings.Contains(out, "libs/yyy, libs/zzz") || !strings.Contains(out, "toleo repo sync") {
+			t.Errorf("output = %q, want it to name the modules and the remedy", out)
+		}
+		if len(got) != 0 {
+			t.Errorf("a failing step wrote outputs: %v", got)
+		}
+	}
+}
+
+func TestYAMLScalarReadsBackAsTheSameString(t *testing.T) {
+	for _, in := range []string{"main", "true", "12", "a: b", "line1\nline2", "it's"} {
+		got := yamlScalar(in)
+		if strings.Contains(got, "\n") {
+			t.Errorf("yamlScalar(%q) = %q spreads over several lines", in, got)
+		}
+		var back string
+		if err := yaml.Unmarshal([]byte(got), &back); err != nil || back != in {
+			t.Errorf("yamlScalar(%q) = %s reads back as %q, %v", in, got, back, err)
+		}
+	}
+}

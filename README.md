@@ -45,9 +45,10 @@ the `gh` CLI or a `GH_TOKEN` able to open pull requests on it.
 2. **`toleo init`** writes `.toleo.yaml` listing every Go module and every workspace package, the `go.work` joining the Go modules,
    and the `/go.work` and `/go.work.sum` lines of `.gitignore`. Review `.toleo.yaml`, then commit
    it and the `.gitignore` change. Never commit `go.work` or `go.work.sum`.
-3. **`toleo repo sync`** writes the release pipeline into `.github/workflows/`: `toleo.yml`,
-   which toleo owns, and `toleo-build.yml` and `toleo-ship.yml`, which are yours to fill with
-   the build of your release files and the publishing of them. Commit and merge the three. See
+3. **`toleo repo sync`** writes the release pipeline: `.github/workflows/toleo.yml` and the
+   `.github/actions/toleo` action that installs toleo, which toleo owns, and `toleo-build.yml` and
+   `toleo-ship.yml` in `.github/workflows/`, which are yours to fill with the build of your release
+   files and the publishing of them. Commit and merge the four. See
    [docs/ci.md](docs/ci.md) for the pipeline, its contract and branch protection.
 4. **`toleo release`**, on an up-to-date default branch, asks which modules to release and at
    which versions, then opens the release pull request from the `toleo/release` branch.
@@ -80,6 +81,6 @@ announce                      draft GitHub Release, runs your ship stage, then p
 - [Commands](docs/commands.md): every command and flag.
 - [JSON output](docs/json.md): the `--json` envelope and each command's data.
 - [Versioning](docs/versioning.md): how versions are suggested, majors and floating tags.
-- [CI](docs/ci.md): the reusable workflow and the composite action.
+- [CI](docs/ci.md): the generated pipeline, its stages and the install action.
 - [Agents](docs/agents.md): teaching coding agents to release with toleo.
 - [Decisions](docs/adr/README.md): the reasoning behind the release model.

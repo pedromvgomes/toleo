@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	cli "go.vipengele.org/cli/core"
@@ -44,6 +45,13 @@ const PathsLayout = paths.LayoutXDG
 //
 //go:embed minisign.pub
 var publicKey string
+
+// SigningKey returns the key line of the minisign public key, the base64 key every toleo release
+// is verified against, as the install action of a pipeline carries it.
+func SigningKey() string {
+	lines := strings.Split(strings.TrimSpace(publicKey), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
+}
 
 // Identity names the tool: its binary, the GitHub repository its releases are
 // published from, the prefix of its TOLEO_* environment variables and the
@@ -124,7 +132,7 @@ func newApp(d Deps, updateCfg update.Config) *cli.App {
 	a.Add(release.Command(release.CommandDeps{Now: d.Now}))
 	a.Add(execcmd.Command(execcmd.Deps{}))
 	a.Add(publish.Command(publish.CommandDeps{}))
-	a.Add(repocmd.Command(repocmd.Deps{Version: d.Build.Version}))
+	a.Add(repocmd.Command(repocmd.Deps{SigningKey: SigningKey()}))
 	return a
 }
 

@@ -1,6 +1,10 @@
 version: 1
 pipeline:
   runner: ubuntu
+  source: local
+  go_version: "1.24"
+  build_command: go build ./...
+  test_command: go test ./...
   stages:
     deploy:
       permissions: {}

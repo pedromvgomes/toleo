@@ -312,20 +312,20 @@ as missing, which is unfinished all the same.
 
 ## `repo check`
 
-Error codes: `config`, `dev-build`, `drift` (a file is drifted or missing; `data` is printed first).
+Error codes: `config`, `workspace` (a manifest that cannot be loaded, or two modules whose paths give one job id), `repository` (neither the CI platform nor the `origin` remote names the repository), `drift` (a file is drifted or missing; `data` is printed first).
 
 | Field | Type | Meaning |
 |---|---|---|
 | `compliant` | boolean | True when every file is `ok`. |
-| `files` | list of file | Every pipeline workflow, sorted by path. |
+| `files` | list of file | Every pipeline file, sorted by path. |
 
 Each file has `path` (relative to the repository root), `status` (`ok`, `drifted` or `missing`)
 and `kind` (`managed` or `scaffold`). A scaffold is never `drifted`.
 
 ## `repo sync`
 
-Error codes: `config`, `dev-build`, `confirm` (a drifted managed file and neither a terminal nor
-`--yes`).
+Error codes: `config`, `workspace`, `repository`, `confirm` (a drifted managed file and neither a
+terminal nor `--yes`).
 
 | Field | Type | Meaning |
 |---|---|---|

@@ -1,29 +1,31 @@
 # toleo-build — this file is yours.
 # toleo created it once and will never modify or delete it again.
 #
-# The build stage of the toleo pipeline. toleo.yml calls it after plan and before any tag
-# exists, so a build that fails leaves no tag behind. Here it builds toleo's release binaries
-# with goreleaser (source/toleo/.goreleaser.yaml): the archives and checksums.txt that
-# `toleo update` and the action at the repository root download and verify. toleo-ship.yml
-# signs checksums.txt once the tag stage has attached them to the draft Release.
+# The build stage of the toleo pipeline. toleo.yml calls it for each module the release plan lists,
+# after plan and before any tag exists, so a build that fails leaves no tag behind. Here it builds
+# toleo's release binaries with goreleaser (source/toleo/.goreleaser.yaml): the archives and
+# checksums.txt that `toleo update` and the install action of other repositories download and
+# verify. toleo-ship.yml signs checksums.txt once the tag stage has attached them to the draft
+# Release.
 #
 # The contract with toleo.yml:
 #
-# - It keeps `on: workflow_call` and the inputs `pending` and `unfinished`. toleo.yml calls it
-#   with both, and fails when either is missing.
+# - It keeps `on: workflow_call` and the inputs `module`, `pending`, `unfinished` and `artifact`.
+#   toleo.yml calls it with all four, and fails when one is missing.
 # - It runs without credentials: toleo.yml passes it no secret, and its token holds exactly the
 #   permissions pipeline.stages.build in .toleo.yaml grants, `contents: read` and what that adds.
 #   This file declares no `permissions:` of its own, so it never narrows or widens that grant.
-# - `pending` and `unfinished` are JSON arrays of the versions to build, those with no tag yet and
-#   those whose tag exists but whose Release is still a draft or missing. Each entry has `tag`,
-#   `module`, `path`, `version`, `level` and `commit`, the release commit to build at.
-# - It uploads one artifact named `toleo-assets`, laid out `<tag>/<files>`, such as
-#   `v0.1.0/toleo_linux_amd64.tar.gz`. The tag stage attaches each tag's files to its draft
-#   Release.
+# - `module` is the path of the module to build. `pending` and `unfinished` are JSON arrays of its
+#   versions to build, those with no tag yet and those whose tag exists but whose Release is still
+#   a draft or missing. Each entry has `tag`, `module`, `path`, `version`, `level` and `commit`, the
+#   release commit to build at.
+# - It uploads one artifact, named by the input `artifact`, laid out `<tag>/<files>`, such as
+#   `v0.1.0/toleo_linux_amd64.tar.gz`. The tag stage of the module attaches each tag's files to
+#   its draft Release.
 #
 # toleo is the workspace's one module and requires no other workspace module, so a release is
 # at most one entry and the build resolves nothing through the seeded module proxy that
-# `init --release` sets up. A plan with more than one entry, or a tag that is not vX.Y.Z, fails
+# `init --release` sets up. A module with more than one entry, or a tag that is not vX.Y.Z, fails
 # the build.
 #
 # No expression is expanded into a script: the scripts read every value from `env:`.
@@ -32,14 +34,22 @@ name: toleo-build
 on:
   workflow_call:
     inputs:
+      module:
+        description: The path of the module to build.
+        type: string
+        required: true
       pending:
-        description: The versions with no tag yet, as a JSON array.
+        description: The versions of the module with no tag yet, as a JSON array.
         type: string
         default: '[]'
       unfinished:
-        description: The tagged versions whose Release is a draft or missing, as a JSON array.
+        description: The tagged versions of the module whose Release is a draft or missing, as a JSON array.
         type: string
         default: '[]'
+      artifact:
+        description: The name of the artifact that holds the built files, laid out as <tag>/<files>.
+        type: string
+        required: true
 
 jobs:
   build:
@@ -48,6 +58,7 @@ jobs:
       - id: entry
         name: Read the release to build
         env:
+          MODULE: ${{ inputs.module }}
           PENDING: ${{ inputs.pending }}
           UNFINISHED: ${{ inputs.unfinished }}
         run: |
@@ -55,6 +66,10 @@ jobs:
           count="$(jq 'length' <<<"$entries")"
           if [[ "$count" -ne 1 ]]; then
             echo "::error::the plan lists ${count} releases to build; toleo releases one module, so want exactly one"
+            exit 1
+          fi
+          if [[ "$(jq -r '.[0].path' <<<"$entries")" != "$MODULE" ]]; then
+            echo "::error::the release to build is not of the module ${MODULE//[$'\r\n']/ }"
             exit 1
           fi
           tag="$(jq -r '.[0].tag' <<<"$entries")"
@@ -127,6 +142,6 @@ jobs:
         name: Upload the release assets
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: toleo-assets
+          name: ${{ inputs.artifact }}
           path: ${{ steps.stage.outputs.dir }}/
           if-no-files-found: error

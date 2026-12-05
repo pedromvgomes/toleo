@@ -299,36 +299,38 @@ toleo publish --assets dist --module services/b
 
 ## toleo repo
 
-Generates the workflows of the release pipeline from the [`pipeline`](config.md#pipeline) settings
-of `.toleo.yaml`. It renders three files:
+Generates the release pipeline from `.toleo.yaml` and the workspace: a job chain of build, tag, ship
+and announce for each module, behind one plan job. `repo sync` and `repo check` load the workspace
+to render it, so a manifest that cannot be loaded is a `workspace` error and not drift, and a new
+requirement between two modules is drift until `repo sync`. It renders four files:
 
 | File | Kind | Owner |
 |---|---|---|
 | `.github/workflows/toleo.yml` | managed | toleo. It opens with `# Managed by toleo`; any difference from the rendering is drift, and `repo sync` rewrites it. |
+| `.github/actions/toleo/action.yml` | managed | toleo, as `toleo.yml`. The local action that installs toleo. |
 | `.github/workflows/toleo-build.yml` | scaffold | The repository. toleo creates it once, as a stage that builds nothing, and never compares, rewrites or deletes it. |
 | `.github/workflows/toleo-ship.yml` | scaffold | The repository, as `toleo-build.yml`. |
 
 `toleo.yml` runs on a pull request or a push to `pipeline.default_branch` that changes
-`.toleo/release.yaml`, and on `workflow_dispatch`. Its `release-pr` job builds, tests and checks
-the release pull request; on the default branch `plan`, `build`, `tag`, `ship` and `announce` run in
-that order, each only after the one before succeeds. `build` gets no secret and `ship` gets
-`secrets: inherit`; each holds `contents: read` plus what its `pipeline.stages` entry adds. The
-optional repository secret `TOLEO_TOKEN` is the token of `plan`, `tag` and `announce`. Never make
-`release-pr` a required check: the workflow does not start on an ordinary pull request, so a
-required check would stay pending on it. A release a failed run left unfinished is finished by
-running the workflow from the default branch with `workflow_dispatch`.
+`.toleo/release.yaml`, and on `workflow_dispatch`. Its `release-pr` job runs `toleo check --release`
+on the release pull request. On the default branch `plan` reads the release plan, and each module the
+plan lists runs `build`, `tag`, `ship` and `announce` in that order, each only after the one before
+succeeds and after the same stage of every module it requires, directly or not. `build` gets no
+secret and `ship` gets `secrets: inherit`; each holds `contents: read` plus what its
+`pipeline.stages` entry adds. The optional repository secret `TOLEO_TOKEN` is the token of `plan`,
+`tag` and `announce`. Never make `release-pr` a required check: the workflow does not start on an
+ordinary pull request, so a required check would stay pending on it. A release a failed run left
+unfinished is finished by running the workflow from the default branch with `workflow_dispatch`.
 
-With `pipeline.source: release`, the default, `toleo.yml` calls the reusable workflows of
-`pedromvgomes/toleo` at the ref the running toleo pins: its moving major tag (`v1`) from v1.0.0
-on, and its exact tag (`v0.4.2`, `v1.3.0-rc.1`) for a v0 release or a pre-release, which no moving
-major tag points at. A development build of toleo has no release to pin, so both commands fail
-with the code `dev-build`. With `pipeline.source: local` it calls this repository's own
-`./.github/workflows/*.yml` and builds toleo from source at the commit that runs.
+The repository comes from the CI platform (`GITHUB_REPOSITORY`), else from the URL of the `origin`
+remote. When neither names one, both commands fail with the code `repository`. The install action
+downloads the latest toleo release and verifies its signature and checksum before it runs it, except
+in `pedromvgomes/toleo`, whose action builds toleo from the checked-out commit.
 
 ## toleo repo sync
 
-Writes every pipeline workflow that is missing and rewrites a drifted `toleo.yml`. A scaffold that
-exists is never touched. Overwriting a drifted `toleo.yml` is confirmed on the terminal, or with
+Writes every pipeline file that is missing and rewrites a drifted managed file. A scaffold that
+exists is never touched. Overwriting a drifted managed file is confirmed on the terminal, or with
 `--yes` when standard input is not one; without either it fails with the code `confirm` and writes
 nothing. A declined confirmation writes nothing and exits zero.
 
@@ -340,13 +342,13 @@ toleo repo sync --yes --json
 
 | Flag | Meaning |
 |---|---|
-| `--yes` | Overwrite a drifted `toleo.yml` without asking. |
+| `--yes` | Overwrite a drifted managed file without asking. |
 | `--dry-run` | Print each file that would be created or updated, write none, and exit zero. |
 | `--json` | Print the result as a JSON document. |
 
 ## toleo repo check
 
-Compares the pipeline workflows with what `.toleo.yaml` renders and lists each file as `ok`,
+Compares the pipeline files with what `.toleo.yaml` and the workspace render and lists each file as `ok`,
 `drifted` or `missing`. A scaffold that exists is `ok` whatever it holds. It exits non-zero, with
 the code `drift`, when any file is drifted or missing.
 

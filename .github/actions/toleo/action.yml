@@ -1,0 +1,29 @@
+# Managed by toleo — edit .toleo.yaml, then run `toleo repo sync`.
+#
+# Installs toleo for the steps of the job that follow and puts it on PATH.
+#
+# This repository is toleo's own, so the action builds toleo from the checked-out commit instead of
+# downloading a release: a release that breaks the rendering or the behaviour of the previous one
+# can still release itself.
+#
+# Every value reaches a script through `env:`, never through an expression inside `run:`.
+name: toleo
+description: Install toleo and put it on PATH.
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Go to build toleo
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: source/toleo/go.mod
+        cache: false
+    - name: Build toleo
+      shell: bash
+      run: |
+        bin="$(mktemp -d "${RUNNER_TEMP}/toleo-bin.XXXXXX")"
+        # GOWORK=off: a go.work the workspace exports does not list this copy of toleo, and the
+        # build would be refused.
+        CGO_ENABLED=0 GOWORK=off go -C source/toleo build -trimpath -o "${bin}/toleo" ./cmd/toleo
+        echo "$bin" >> "$GITHUB_PATH"
+        "${bin}/toleo" version
