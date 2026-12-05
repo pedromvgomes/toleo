@@ -69,12 +69,12 @@ func TestRemoteURLErrorsOmitCredentials(t *testing.T) {
 		if strings.Contains(err.Error(), secret) {
 			t.Errorf("ParseRemoteURL error leaks the secret: %v", err)
 		}
-		_, err = ResolveRepo(env(nil), func() (string, error) { return raw, nil })
+		_, err = ResolveRepo("", func() (string, error) { return raw, nil })
 		if err == nil || strings.Contains(err.Error(), secret) {
 			t.Errorf("ResolveRepo error = %v", err)
 		}
 	}
-	_, err := ResolveRepo(env(map[string]string{"GITHUB_REPOSITORY": secret}), nil)
+	_, err := ResolveRepo(secret, nil)
 	if err == nil || strings.Contains(err.Error(), secret) {
 		t.Errorf("GITHUB_REPOSITORY error = %v", err)
 	}
@@ -82,7 +82,7 @@ func TestRemoteURLErrorsOmitCredentials(t *testing.T) {
 
 func TestResolveRepoPrefersEnv(t *testing.T) {
 	called := false
-	got, err := ResolveRepo(env(map[string]string{"GITHUB_REPOSITORY": "a/b"}), func() (string, error) {
+	got, err := ResolveRepo("a/b", func() (string, error) {
 		called = true
 		return "https://github.com/x/y", nil
 	})
@@ -93,14 +93,14 @@ func TestResolveRepoPrefersEnv(t *testing.T) {
 
 func TestResolveRepoRejectsBadEnv(t *testing.T) {
 	for _, v := range []string{"nope", "a/", "/b", "a/b/c"} {
-		if _, err := ResolveRepo(env(map[string]string{"GITHUB_REPOSITORY": v}), nil); err == nil {
+		if _, err := ResolveRepo(v, nil); err == nil {
 			t.Errorf("%q: want error", v)
 		}
 	}
 }
 
 func TestResolveRepoFromRemote(t *testing.T) {
-	got, err := ResolveRepo(env(nil), func() (string, error) { return "git@github.com:o/r.git", nil })
+	got, err := ResolveRepo("", func() (string, error) { return "git@github.com:o/r.git", nil })
 	if err != nil || got != (Repo{Owner: "o", Name: "r"}) {
 		t.Fatalf("got %v, %v", got, err)
 	}
@@ -108,10 +108,10 @@ func TestResolveRepoFromRemote(t *testing.T) {
 
 func TestResolveRepoRemoteErrors(t *testing.T) {
 	boom := errors.New("boom")
-	if _, err := ResolveRepo(env(nil), func() (string, error) { return "", boom }); !errors.Is(err, boom) {
+	if _, err := ResolveRepo("", func() (string, error) { return "", boom }); !errors.Is(err, boom) {
 		t.Fatalf("got %v", err)
 	}
-	if _, err := ResolveRepo(env(nil), func() (string, error) { return "junk", nil }); err == nil {
+	if _, err := ResolveRepo("", func() (string, error) { return "junk", nil }); err == nil {
 		t.Fatal("want error")
 	}
 }

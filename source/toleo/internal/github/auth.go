@@ -21,13 +21,14 @@ type Repo struct {
 // String returns "owner/name".
 func (r Repo) String() string { return r.Owner + "/" + r.Name }
 
-// ResolveRepo returns the repository named by GITHUB_REPOSITORY, else the one the origin
-// remote URL points to. remoteURL is consulted only when GITHUB_REPOSITORY is empty.
-func ResolveRepo(getenv func(string) string, remoteURL func() (string, error)) (Repo, error) {
-	if v := strings.TrimSpace(getenv("GITHUB_REPOSITORY")); v != "" {
+// ResolveRepo returns the repository hint names, as owner/name, else the one the origin
+// remote URL points to. The hint is what the CI platform reports as the repository of the
+// run, empty outside one, and remoteURL is consulted only when it is empty.
+func ResolveRepo(hint string, remoteURL func() (string, error)) (Repo, error) {
+	if v := strings.TrimSpace(hint); v != "" {
 		owner, name, ok := strings.Cut(v, "/")
 		if !ok || !validSegment(owner) || !validSegment(name) {
-			return Repo{}, errors.New("GITHUB_REPOSITORY is not owner/name")
+			return Repo{}, errors.New("the repository the CI platform reports is not owner/name")
 		}
 		return Repo{Owner: owner, Name: name}, nil
 	}

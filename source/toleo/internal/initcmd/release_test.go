@@ -25,6 +25,7 @@ import (
 	"github.com/pedromvgomes/toleo/internal/language/languagetest"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/planfile"
+	"github.com/pedromvgomes/toleo/internal/platform/githubactions"
 )
 
 const (
@@ -156,7 +157,7 @@ func TestReleaseSeedsProxyWithPlannedVersions(t *testing.T) {
 	if err := os.WriteFile(ghEnv, []byte("EARLIER=1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	vars := map[string]string{GitHubEnvVar: ghEnv, "GOPROXY": "https://corp.example,direct"}
+	vars := map[string]string{githubactions.EnvFileVar: ghEnv, "GOPROXY": "https://corp.example,direct"}
 	got := executeRelease(t, r.Path(), vars, testDeps(t, r.Runner()), "--proxy-dir", "proxy")
 	if got.code != 0 {
 		t.Fatalf("exit %d: %s", got.code, got.stderr)
@@ -213,7 +214,7 @@ func TestReleasePrintsExportLinesAndJSON(t *testing.T) {
 	r := releaseRepo(t, true)
 	runnerTemp := t.TempDir()
 	proxy := filepath.Join(runnerTemp, "toleo-proxy")
-	vars := map[string]string{golang.RunnerTempVar: runnerTemp}
+	vars := map[string]string{githubactions.TempDirVar: runnerTemp}
 
 	got := executeRelease(t, r.Path(), vars, testDeps(t, r.Runner()))
 	if got.code != 0 {
@@ -296,7 +297,7 @@ func TestReleaseEnvironmentBuildsConsumerOfUntaggedVersion(t *testing.T) {
 	r := releaseRepo(t, true)
 	r.Write(WorkFileName, "go 1.22\n\nuse (\n\t./libs/a\n\t./libs/b\n)\n")
 	ghEnv := filepath.Join(t.TempDir(), "github_env")
-	vars := map[string]string{GitHubEnvVar: ghEnv, "GOPROXY": "off"}
+	vars := map[string]string{githubactions.EnvFileVar: ghEnv, "GOPROXY": "off"}
 	if got := executeRelease(t, r.Path(), vars, testDeps(t, r.Runner())); got.code != 0 {
 		t.Fatalf("exit %d: %s", got.code, got.stderr)
 	}
@@ -338,14 +339,14 @@ func TestReleaseWithoutPlanSetsOnlyGOWORK(t *testing.T) {
 	r := releaseRepo(t, false)
 	runnerTemp := t.TempDir()
 	ghEnv := filepath.Join(t.TempDir(), "github_env")
-	vars := map[string]string{golang.RunnerTempVar: runnerTemp}
+	vars := map[string]string{githubactions.TempDirVar: runnerTemp}
 
 	got := executeRelease(t, r.Path(), vars, testDeps(t, r.Runner()))
 	if got.code != 0 || got.stdout != "export GOWORK='off'\n" || got.stderr != "" {
 		t.Errorf("got %+v", got)
 	}
 
-	vars[GitHubEnvVar] = ghEnv
+	vars[githubactions.EnvFileVar] = ghEnv
 	got = executeRelease(t, r.Path(), vars, testDeps(t, r.Runner()), "--json", "--proxy-dir", "proxy")
 	if got.code != 0 {
 		t.Fatalf("exit %d: %s", got.code, got.stderr)
@@ -368,7 +369,7 @@ func TestReleaseSeedsNoProxyEntryForAModuleDistributedAsAssets(t *testing.T) {
 	r := releaseRepo(t, true)
 	r.Write(config.FileName, "version: 1\nmodules:\n  - path: libs/a\n    language: go\n    distribution: assets\n  - path: libs/b\n    language: go\n")
 	runnerTemp := t.TempDir()
-	got := executeRelease(t, r.Path(), map[string]string{golang.RunnerTempVar: runnerTemp}, testDeps(t, r.Runner()), "--json")
+	got := executeRelease(t, r.Path(), map[string]string{githubactions.TempDirVar: runnerTemp}, testDeps(t, r.Runner()), "--json")
 	if got.code != 0 {
 		t.Fatalf("exit %d: %s", got.code, got.stderr)
 	}
@@ -395,7 +396,7 @@ func TestReleaseDryRunCreatesAndWritesNothing(t *testing.T) {
 	runnerTemp := t.TempDir()
 	proxy := filepath.Join(runnerTemp, "toleo-proxy")
 	ghEnv := filepath.Join(t.TempDir(), "github_env")
-	vars := map[string]string{golang.RunnerTempVar: runnerTemp, GitHubEnvVar: ghEnv}
+	vars := map[string]string{githubactions.TempDirVar: runnerTemp, githubactions.EnvFileVar: ghEnv}
 
 	got := executeRelease(t, r.Path(), vars, testDeps(t, r.Runner()), "--dry-run")
 	if got.code != 0 {
@@ -557,11 +558,8 @@ func TestReleaseFailures(t *testing.T) {
 			d.mkdirTemp = func(string, string) (string, error) { return "", errors.New("disk full") }
 			return d
 		}, code: output.CodeInternal},
-		{name: "GOPROXY with a line break", vars: map[string]string{"GOPROXY": "a\nb", GitHubEnvVar: "env"}, args: []string{"--proxy-dir", "proxy"}, code: output.CodeInternal},
-		{name: "unwritable GITHUB_ENV", deps: func(d releaseDeps) releaseDeps {
-			d.appendFile = func(string, []byte) error { return errors.New("read-only") }
-			return d
-		}, vars: map[string]string{GitHubEnvVar: "env"}, args: []string{"--proxy-dir", "proxy"}, code: output.CodeInternal},
+		{name: "GOPROXY with a line break", vars: map[string]string{"GOPROXY": "a\nb", githubactions.EnvFileVar: "env"}, args: []string{"--proxy-dir", "proxy"}, code: output.CodeInternal},
+		{name: "unwritable GITHUB_ENV", vars: map[string]string{githubactions.EnvFileVar: "/dev/null/env"}, args: []string{"--proxy-dir", "proxy"}, code: output.CodeInternal},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -591,21 +589,6 @@ func TestReleaseHumanReportsWriteFailures(t *testing.T) {
 	}
 	if err := r.human(&bytes.Buffer{}, failWriter{}); err == nil {
 		t.Error("failing stderr: no error")
-	}
-}
-
-func TestAppendFileCreatesThenAppends(t *testing.T) {
-	name := filepath.Join(t.TempDir(), "env")
-	for _, line := range []string{"A=1\n", "B=2\n"} {
-		if err := appendFile(name, []byte(line)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if got := readFile(t, name); got != "A=1\nB=2\n" {
-		t.Errorf("content = %q", got)
-	}
-	if err := appendFile(filepath.Join(name, "under-a-file"), nil); err == nil {
-		t.Error("append under a file: no error")
 	}
 }
 
