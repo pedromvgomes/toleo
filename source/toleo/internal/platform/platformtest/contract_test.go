@@ -2,6 +2,7 @@ package platformtest
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -23,19 +24,45 @@ func TestFakePassesTheContract(t *testing.T) {
 type recorder struct {
 	testing.TB
 	failures []string
+	helpers  map[string]bool
 }
 
-func (r *recorder) Helper() {}
+// Helper records the name of the function that called it.
+func (r *recorder) Helper() {
+	pc, _, _, _ := runtime.Caller(1)
+	name := runtime.FuncForPC(pc).Name()
+	if r.helpers == nil {
+		r.helpers = map[string]bool{}
+	}
+	r.helpers[name[strings.LastIndex(name, ".")+1:]] = true
+}
 
 func (r *recorder) Errorf(format string, args ...any) {
 	r.failures = append(r.failures, fmt.Sprintf(format, args...))
 }
 
-// failing runs the suite on newPlatform and returns what it reported.
-func failing(newPlatform Factory) []string {
+// record runs the suite on newPlatform and returns the recorder that watched it.
+func record(newPlatform Factory) *recorder {
 	r := &recorder{}
 	Run(r, newPlatform)
-	return r.failures
+	return r
+}
+
+// failing runs the suite on newPlatform and returns what it reported.
+func failing(newPlatform Factory) []string {
+	return record(newPlatform).failures
+}
+
+func TestEveryHelperOfTheSuiteMarksItself(t *testing.T) {
+	r := record(fakeFactory)
+	for _, name := range []string{
+		"Run", "expect", "reportsItsScene", "providesNothingOutsideARun", "exportsInOrder",
+		"exportsNothingInADryRun", "refusesALineBreak", "exportsNowhereWithoutATarget",
+	} {
+		if !r.helpers[name] {
+			t.Errorf("%s never calls Helper", name)
+		}
+	}
 }
 
 // broken is a platform that reports and exports wrongly in the ways its fields say.
@@ -44,6 +71,24 @@ type broken struct {
 	silent     bool
 	dryExports bool
 	acceptsNL  bool
+	runURL     bool
+	tempDir    bool
+	noTarget   bool
+	noReport   bool
+}
+
+func (b *broken) RunURL() (string, bool) {
+	if b.runURL {
+		return "https://example.com/other", true
+	}
+	return b.Fake.RunURL()
+}
+
+func (b *broken) TempDir() (string, bool) {
+	if b.tempDir {
+		return "/other", true
+	}
+	return b.Fake.TempDir()
 }
 
 func (b *broken) Repository() (string, bool) {
@@ -60,6 +105,13 @@ func (b *broken) ExportEnv(vars []platform.Var, e output.Effects) (string, error
 		}
 		return b.scene.EnvFile, nil
 	}
+	if b.noTarget {
+		_, err := b.Fake.ExportEnv(vars, e)
+		return "", err
+	}
+	if _, real := e.(output.Real); b.noReport && !real {
+		return b.scene.EnvFile, nil
+	}
 	if b.dryExports {
 		fmt.Fprintf(&b.exported, "stray\n")
 	}
@@ -74,6 +126,10 @@ func TestTheContractFailsAPlatformThatBreaksIt(t *testing.T) {
 		"wrong repository":    {func(s Scene) *broken { return &broken{Fake: NewFake(s)} }, "Repository"},
 		"no repository":       {func(s Scene) *broken { return &broken{Fake: NewFake(s), silent: true} }, "Repository"},
 		"line break accepted": {func(s Scene) *broken { return &broken{Fake: NewFake(s), acceptsNL: true} }, "accepted"},
+		"wrong run url":       {func(s Scene) *broken { return &broken{Fake: NewFake(s), runURL: true} }, "RunURL"},
+		"wrong temp dir":      {func(s Scene) *broken { return &broken{Fake: NewFake(s), tempDir: true} }, "TempDir"},
+		"no target":           {func(s Scene) *broken { return &broken{Fake: NewFake(s), noTarget: true} }, "want a target"},
+		"dry run is silent":   {func(s Scene) *broken { return &broken{Fake: NewFake(s), noReport: true} }, "a dry run reported"},
 		"dry run exports":     {func(s Scene) *broken { return &broken{Fake: NewFake(s), dryExports: true} }, "exported"},
 	} {
 		got := failing(func(_ testing.TB, s Scene) (platform.Platform, func() string) {
