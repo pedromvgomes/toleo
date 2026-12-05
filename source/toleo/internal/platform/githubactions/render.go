@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"embed"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -33,6 +34,8 @@ const (
 	BuildPath = WorkflowDir + "/toleo-build.yml"
 	// ShipPath is the scaffold of the ship stage.
 	ShipPath = WorkflowDir + "/toleo-ship.yml"
+	// ValidatePath is the scaffold of the validate stage.
+	ValidatePath = WorkflowDir + "/toleo-validate.yml"
 	// SourceRepository is the repository whose pipeline builds toleo from source instead of
 	// downloading a release.
 	SourceRepository = "pedromvgomes/toleo"
@@ -56,6 +59,26 @@ var registry = []fileSpec{
 	{path: ActionPath, tmpl: "templates/action.yml.tmpl", mode: platform.ModeManaged},
 	{path: BuildPath, tmpl: "templates/scaffolds/toleo-build.yml.tmpl", mode: platform.ModeScaffold},
 	{path: ShipPath, tmpl: "templates/scaffolds/toleo-ship.yml.tmpl", mode: platform.ModeScaffold},
+	{path: ValidatePath, tmpl: "templates/scaffolds/toleo-validate.yml.tmpl", mode: platform.ModeScaffold},
+}
+
+// toolchainSetup is the step that installs one toolchain on a runner: the action, the input that
+// takes the version, and the other inputs the step sets.
+type toolchainSetup struct {
+	Name         string
+	Uses         string
+	VersionInput string
+	With         []entry
+}
+
+// toolchains maps the name of a toolchain, as a language reports it, to its setup step.
+var toolchains = map[string]toolchainSetup{
+	"go": {
+		Name:         "Go",
+		Uses:         "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0",
+		VersionInput: "go-version",
+		With:         []entry{{"cache", "false"}},
+	},
 }
 
 // templates are the registry's templates, parsed once. Their delimiters are <% and %>, so the
@@ -85,11 +108,15 @@ type moduleData struct {
 	TagNeeds      string
 	ShipNeeds     string
 	AnnounceNeeds string
+	// Toolchain is the setup step of the module's announce job, nil when the module needs none.
+	Toolchain *toolchainSetup
 }
 
 // templateData is the view the templates render.
 type templateData struct {
-	Marker        string
+	Marker string
+	// Contract is the line every scaffold carries to say which contract it follows.
+	Contract      string
 	DefaultBranch string
 	SigningKey    string
 	// Chains is the JSON list of {id, path} of every module, as a YAML scalar.
@@ -102,9 +129,12 @@ type templateData struct {
 
 // Render returns the files of the pipeline of model, sorted by path. The install action builds
 // toleo from source when in names [SourceRepository], and downloads and verifies a release
-// otherwise.
+// otherwise. A module whose toolchain the renderer has no setup for is an error naming it.
 func (Renderer) Render(model pipeline.Model, in platform.RenderInput) ([]platform.File, error) {
-	data := buildData(model, in)
+	data, err := buildData(model, in)
+	if err != nil {
+		return nil, err
+	}
 	files := make([]platform.File, 0, len(registry))
 	for _, f := range registry {
 		var buf bytes.Buffer
@@ -124,11 +154,19 @@ type chain struct {
 	Path string `json:"path"`
 }
 
-func buildData(model pipeline.Model, in platform.RenderInput) templateData {
+func buildData(model pipeline.Model, in platform.RenderInput) (templateData, error) {
 	chains := make([]chain, len(model.Modules))
 	mods := make([]moduleData, len(model.Modules))
 	for i, m := range model.Modules {
 		chains[i] = chain{ID: m.ID, Path: m.Path}
+		var setup *toolchainSetup
+		if m.Toolchain != "" {
+			s, ok := toolchains[m.Toolchain]
+			if !ok {
+				return templateData{}, fmt.Errorf("module %s needs the toolchain %q, which the GitHub Actions renderer cannot set up", m.Path, m.Toolchain)
+			}
+			setup = &s
+		}
 		gate := "${{ !cancelled() && needs.plan.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), " + exprString(m.Path) + ") }}"
 		mods[i] = moduleData{
 			ID:            m.ID,
@@ -138,12 +176,14 @@ func buildData(model pipeline.Model, in platform.RenderInput) templateData {
 			TagNeeds:      needs(m, "build-"+m.ID, "tag"),
 			ShipNeeds:     needs(m, "tag-"+m.ID, "ship"),
 			AnnounceNeeds: needs(m, "ship-"+m.ID, "announce"),
+			Toolchain:     setup,
 		}
 	}
 	// A list of two string fields always marshals.
 	list, _ := json.Marshal(chains)
 	return templateData{
 		Marker:        platform.ManagedMarker,
+		Contract:      platform.ContractLine(),
 		DefaultBranch: yamlScalar(model.DefaultBranch),
 		SigningKey:    yamlScalar(in.SigningKey),
 		Chains:        yamlScalar(string(list)),
@@ -151,7 +191,7 @@ func buildData(model pipeline.Model, in platform.RenderInput) templateData {
 		Build:         permissions(model.Build),
 		Ship:          permissions(model.Ship),
 		Modules:       mods,
-	}
+	}, nil
 }
 
 // needs returns the needs list, as a YAML flow sequence, of the stage job of m: the plan job,

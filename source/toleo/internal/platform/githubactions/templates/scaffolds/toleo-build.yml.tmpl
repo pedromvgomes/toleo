@@ -6,6 +6,8 @@
 # exists, so a build that fails leaves no tag behind. It builds the files a release ships, such as
 # binaries and archives; a module whose release is only the tag builds nothing.
 #
+<%.Contract%>
+#
 # The contract with toleo.yml:
 #
 # - It keeps `on: workflow_call` and the inputs `module`, `pending`, `unfinished` and `artifact`.

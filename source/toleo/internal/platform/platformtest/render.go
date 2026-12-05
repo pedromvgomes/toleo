@@ -14,7 +14,9 @@ import (
 
 // RunRender holds a platform.Renderer to the behaviour the commands rely on: the same model
 // renders the same files, every module has a chain in the managed files, every managed file
-// carries the managed marker, and the scaffolds are the same whatever the modules. It takes a
+// carries the managed marker and checks the pipeline is current, every scaffold names the contract
+// the managed files call, the scaffolds are the same whatever the modules, a module's toolchain is
+// set up only where the module has one, and a toolchain the renderer cannot set up is an error. It takes a
 // testing.TB, so a test of the suite itself can hand it a recorder and watch it fail.
 func RunRender(t testing.TB, r platform.Renderer) {
 	t.Helper()
@@ -24,6 +26,10 @@ func RunRender(t testing.TB, r platform.Renderer) {
 		marksManagedFiles,
 		rendersAChainPerModule,
 		rendersAFixedSetOfScaffolds,
+		checksThePipelineIsCurrent,
+		namesTheScaffoldContract,
+		setsUpOnlyTheToolchainsOfTheModules,
+		rejectsAToolchainItCannotSetUp,
 	} {
 		c(t, r)
 	}
@@ -143,4 +149,50 @@ func rendersAFixedSetOfScaffolds(t testing.TB, r platform.Renderer) {
 	many, one := scaffolds(render(t, r, diamondModel())), scaffolds(render(t, r, soloModel()))
 	expect(t, len(many) > 0, "Render returns no scaffold")
 	expect(t, reflect.DeepEqual(many, one), "the scaffolds depend on the modules: %v for four, %v for one", many, one)
+}
+
+func managedContent(files []platform.File) []byte {
+	var out []byte
+	for _, f := range files {
+		if f.Mode == platform.ModeManaged {
+			out = append(out, f.Content...)
+		}
+	}
+	return out
+}
+
+func checksThePipelineIsCurrent(t testing.TB, r platform.Renderer) {
+	t.Helper()
+	expect(t, bytes.Contains(managedContent(render(t, r, diamondModel())), []byte("toleo repo check")),
+		"no managed file runs toleo repo check")
+}
+
+func namesTheScaffoldContract(t testing.TB, r platform.Renderer) {
+	t.Helper()
+	for _, f := range render(t, r, diamondModel()) {
+		if f.Mode != platform.ModeScaffold {
+			continue
+		}
+		got, ok := platform.ReadContract(f.Content)
+		expect(t, ok && got == platform.ScaffoldContract,
+			"scaffold %s names contract %d (named: %v), want %d", f.Path, got, ok, platform.ScaffoldContract)
+	}
+}
+
+func setsUpOnlyTheToolchainsOfTheModules(t testing.TB, r platform.Renderer) {
+	t.Helper()
+	without := managedContent(render(t, r, soloModel()))
+	model := soloModel()
+	model.Modules[0].Toolchain = "go"
+	with := managedContent(render(t, r, model))
+	expect(t, !bytes.Equal(without, with), "a module with a go toolchain renders the same as one with none")
+}
+
+func rejectsAToolchainItCannotSetUp(t testing.TB, r platform.Renderer) {
+	t.Helper()
+	model := soloModel()
+	model.Modules[0].Toolchain = "no-such-toolchain"
+	_, err := r.Render(model, renderInput)
+	expect(t, err != nil && strings.Contains(err.Error(), "no-such-toolchain"),
+		"Render of a module with an unknown toolchain returns %v, want an error naming it", err)
 }

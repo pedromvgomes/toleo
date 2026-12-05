@@ -7,6 +7,7 @@ import (
 	"testing/fstest"
 
 	"github.com/pedromvgomes/toleo/internal/config"
+	"github.com/pedromvgomes/toleo/internal/language/generic"
 	"github.com/pedromvgomes/toleo/internal/language/gomod"
 	"github.com/pedromvgomes/toleo/internal/language/languagetest"
 	"github.com/pedromvgomes/toleo/internal/workspace"
@@ -111,6 +112,27 @@ func TestFromWorkspaceCarriesBranchAndPermissions(t *testing.T) {
 	}
 	if want := map[string]string{"contents": "write"}; !reflect.DeepEqual(m.Ship, want) {
 		t.Errorf("Ship = %v, want %v", m.Ship, want)
+	}
+}
+
+func TestFromWorkspaceNamesTheToolchainOfEachModule(t *testing.T) {
+	languagetest.Use(t, gomod.Loader{}, generic.Loader{})
+	cfg := config.Config{}
+	cfg.Modules = []config.Module{{Path: "a"}, {Path: "docs", Language: config.LanguageGeneric}}
+	ws, err := workspace.Load(fstest.MapFS{"a/go.mod": gomodFile("example.com/a")}, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := FromWorkspace(cfg, ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, mod := range m.Modules {
+		got[mod.ID] = mod.Toolchain
+	}
+	if want := map[string]string{"a": "go", "docs": ""}; !reflect.DeepEqual(got, want) {
+		t.Errorf("toolchains = %v, want %v", got, want)
 	}
 }
 

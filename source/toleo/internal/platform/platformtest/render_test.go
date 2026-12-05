@@ -29,6 +29,11 @@ type renderer struct {
 	ghostModule   bool
 	noScaffold    bool
 	scaffoldPerID bool
+	noRepoCheck   bool
+	noContract    bool
+	staleContract bool
+	noToolchain   bool
+	anyToolchain  bool
 	calls         *int
 }
 
@@ -48,9 +53,18 @@ func (r renderer) Render(m pipeline.Model, _ platform.RenderInput) ([]platform.F
 	} else {
 		body.WriteString("# hand written\n")
 	}
+	if !r.noRepoCheck {
+		body.WriteString("run toleo repo check\n")
+	}
 	for _, mod := range m.Modules {
 		if !r.noChains {
 			body.WriteString("build-" + mod.ID + "\n")
+		}
+		if mod.Toolchain != "" && !r.noToolchain {
+			if mod.Toolchain != "go" && !r.anyToolchain {
+				return nil, fmt.Errorf("no setup for %s", mod.Toolchain)
+			}
+			body.WriteString("setup " + mod.Toolchain + "\n")
 		}
 		if !r.noPaths {
 			body.WriteString("path " + mod.Path + "\n")
@@ -62,8 +76,15 @@ func (r renderer) Render(m pipeline.Model, _ platform.RenderInput) ([]platform.F
 	if r.random && r.calls != nil {
 		fmt.Fprintf(&body, "# call %d\n", *r.calls)
 	}
+	scaffold := platform.ContractLine() + "\n"
+	switch {
+	case r.noContract:
+		scaffold = "# scaffold\n"
+	case r.staleContract:
+		scaffold = "# toleo-scaffold-contract: 0\n"
+	}
 	files := []platform.File{
-		{Path: "a/build.yml", Mode: platform.ModeScaffold, Content: []byte("# scaffold\n")},
+		{Path: "a/build.yml", Mode: platform.ModeScaffold, Content: []byte(scaffold)},
 		{Path: "b/toleo.yml", Mode: platform.ModeManaged, Content: []byte(body.String())},
 	}
 	if r.noManaged {
@@ -74,7 +95,7 @@ func (r renderer) Render(m pipeline.Model, _ platform.RenderInput) ([]platform.F
 	}
 	if r.scaffoldPerID {
 		for _, mod := range m.Modules {
-			files = append(files, platform.File{Path: "s/" + mod.ID + ".yml", Mode: platform.ModeScaffold, Content: []byte("# s\n")})
+			files = append(files, platform.File{Path: "s/" + mod.ID + ".yml", Mode: platform.ModeScaffold, Content: []byte(scaffold)})
 		}
 		slices.SortFunc(files, func(a, b platform.File) int { return strings.Compare(a.Path, b.Path) })
 	}
@@ -111,6 +132,8 @@ func TestEveryHelperOfTheRenderSuiteMarksItself(t *testing.T) {
 	for _, name := range []string{
 		"RunRender", "render", "rendersDeterministically", "rendersFilesAtRelativePaths",
 		"marksManagedFiles", "rendersAChainPerModule", "rendersAFixedSetOfScaffolds",
+		"checksThePipelineIsCurrent", "namesTheScaffoldContract",
+		"setsUpOnlyTheToolchainsOfTheModules", "rejectsAToolchainItCannotSetUp",
 	} {
 		if !r.helpers[name] {
 			t.Errorf("%s never calls Helper", name)
@@ -139,6 +162,11 @@ func TestTheRenderSuiteReportsWhatARendererGetsWrong(t *testing.T) {
 		"ghost module":  {renderer{ghostModule: true}, "names a module the model does not hold"},
 		"no scaffold":   {renderer{noScaffold: true}, "no scaffold"},
 		"scaffold/mod":  {renderer{scaffoldPerID: true}, "scaffolds depend on the modules"},
+		"no repo check": {renderer{noRepoCheck: true}, "runs toleo repo check"},
+		"no contract":   {renderer{noContract: true}, "names contract 0 (named: false)"},
+		"stale":         {renderer{staleContract: true}, "names contract 0 (named: true)"},
+		"toolchain":     {renderer{noToolchain: true}, "renders the same as one with none"},
+		"unknown ok":    {renderer{anyToolchain: true}, "returns <nil>, want an error naming it"},
 	} {
 		got := strings.Join(recordRender(tc.r).failures, "\n")
 		if !strings.Contains(got, tc.want) {

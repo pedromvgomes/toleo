@@ -138,6 +138,7 @@ func TestRenderProducesTheWorkflowTheActionAndTheScaffolds(t *testing.T) {
 		ActionPath:   platform.ModeManaged,
 		BuildPath:    platform.ModeScaffold,
 		ShipPath:     platform.ModeScaffold,
+		ValidatePath: platform.ModeScaffold,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("files = %v, want %v", got, want)
@@ -189,6 +190,11 @@ func TestNoExpressionReachesARunScript(t *testing.T) {
 		for _, s := range action.Runs.Steps {
 			if strings.Contains(s.Run, "${{") {
 				t.Errorf("action: step %q expands an expression in its script:\n%s", s.Name, s.Run)
+			}
+		}
+		for _, s := range parseWorkflow(t, files[ValidatePath]).Jobs["validate"].Steps {
+			if strings.Contains(s.Run, "${{") {
+				t.Errorf("%s: step %q expands an expression in its script", ValidatePath, s.Name)
 			}
 		}
 		for _, p := range []string{BuildPath, ShipPath} {
@@ -264,14 +270,14 @@ func TestEveryModuleHasAChainWaitingForItsRequirements(t *testing.T) {
 		}
 	}
 	for name, j := range w.Jobs {
-		if name == "plan" || name == "release-pr" {
+		if name == "plan" || name == "release-pr" || name == "validate" {
 			continue
 		}
 		if !slices.Contains(j.Needs, "plan") {
 			t.Errorf("%s does not need plan", name)
 		}
 	}
-	if got, want := len(w.Jobs), 2+4*len(model.Modules); got != want {
+	if got, want := len(w.Jobs), 3+4*len(model.Modules); got != want {
 		t.Errorf("%d jobs, want %d", got, want)
 	}
 }
@@ -386,6 +392,125 @@ func TestTheReleasePRJobChecksTheReleaseOnPullRequestsFromTheRepository(t *testi
 	}
 	if j.Steps[1].Uses != "./.github/actions/toleo" {
 		t.Errorf("toleo is installed through %q", j.Steps[1].Uses)
+	}
+}
+
+func TestEveryJobThatInstallsToleoChecksThePipelineRightAfter(t *testing.T) {
+	w := workflowOf(t, diamond())
+	checked := 0
+	for name, j := range w.Jobs {
+		for i, s := range j.Steps {
+			if s.Uses != "./.github/actions/toleo" {
+				continue
+			}
+			checked++
+			if i+1 >= len(j.Steps) || j.Steps[i+1].Run != "toleo repo check" {
+				t.Errorf("%s: the step after the install is not `toleo repo check`", name)
+			}
+		}
+	}
+	// release-pr, plan, and a tag and an announce job for each of the four modules.
+	if want := 2 + 2*4; checked != want {
+		t.Errorf("%d jobs install toleo, want %d", checked, want)
+	}
+}
+
+func TestTheValidateJobCallsTheScaffoldOnceAfterReleasePR(t *testing.T) {
+	j := workflowOf(t, diamond()).Jobs["validate"]
+	if j.Uses != "./"+ValidatePath || !reflect.DeepEqual(j.Needs, []string{"release-pr"}) || len(j.With) != 0 {
+		t.Errorf("validate = %q needs %v with %v", j.Uses, j.Needs, j.With)
+	}
+	if !strings.Contains(j.If, "github.event_name == 'pull_request'") || !strings.Contains(j.If, "head.repo.full_name == github.repository") {
+		t.Errorf("if = %q", j.If)
+	}
+	if !reflect.DeepEqual(j.Permissions, map[string]string{"contents": "read"}) {
+		t.Errorf("permissions = %v", j.Permissions)
+	}
+	if one := workflowOf(t, modules(mod("x", "x"))).Jobs["validate"]; one.Uses != j.Uses {
+		t.Errorf("validate differs with the modules: %q", one.Uses)
+	}
+}
+
+func TestEveryScaffoldNamesTheContractAndTheValidateScaffoldIsCallable(t *testing.T) {
+	files := renderAll(t, diamond(), "o/r")
+	for _, p := range []string{BuildPath, ShipPath, ValidatePath} {
+		if got, ok := platform.ReadContract(files[p]); !ok || got != platform.ScaffoldContract {
+			t.Errorf("%s names contract %d (named: %v)", p, got, ok)
+		}
+	}
+	w := parseWorkflow(t, files[ValidatePath])
+	if _, ok := w.On["workflow_call"]; !ok {
+		t.Errorf("toleo-validate.yml has no workflow_call trigger: %v", w.On)
+	}
+	if len(w.Jobs["validate"].Steps) == 0 {
+		t.Error("toleo-validate.yml has no validate job")
+	}
+}
+
+func goModel() pipeline.Model {
+	m := modules(mod("libs/a", "libs-a"), mod("docs", "docs"))
+	m.Modules[0].Toolchain = "go"
+	return m
+}
+
+func TestOnlyTheAnnounceJobOfAModuleWithAToolchainSetsItUp(t *testing.T) {
+	w := workflowOf(t, goModel())
+	for name, j := range w.Jobs {
+		var setup, read *step
+		for i, s := range j.Steps {
+			switch {
+			case strings.HasPrefix(s.Uses, "actions/setup-go@"):
+				setup = &j.Steps[i]
+			case s.ID == "toolchain":
+				read = &j.Steps[i]
+			}
+		}
+		want := name == "announce-libs-a"
+		if (setup != nil) != want || (read != nil) != want {
+			t.Errorf("%s: setup %v, version step %v, want both %v", name, setup != nil, read != nil, want)
+		}
+	}
+	steps := w.Jobs["announce-libs-a"].Steps
+	var read, setup, publish = -1, -1, -1
+	for i, s := range steps {
+		switch {
+		case s.ID == "toolchain":
+			read = i
+		case strings.HasPrefix(s.Uses, "actions/setup-go@"):
+			setup = i
+		case strings.HasPrefix(s.Run, "toleo publish --finalize"):
+			publish = i
+		}
+	}
+	if !(read < setup && setup < publish) {
+		t.Fatalf("steps are out of order: read %d, setup %d, publish %d", read, setup, publish)
+	}
+	if got := steps[read].Env["MODULE"]; got != "libs/a" {
+		t.Errorf("the version step reads module %q", got)
+	}
+	if !strings.Contains(steps[read].Run, "toleo graph --json | jq") || strings.Contains(steps[read].Run, "${{") {
+		t.Errorf("version step runs %q", steps[read].Run)
+	}
+	with := steps[setup].With
+	if with["go-version"] != "${{ steps.toolchain.outputs.version }}" || with["cache"] != "false" {
+		t.Errorf("setup-go with %v", with)
+	}
+}
+
+func TestARepositoryOfModulesWithoutToolchainsSetsUpNothing(t *testing.T) {
+	for path, content := range renderAll(t, modules(mod("docs", "docs"), mod("web", "web")), "o/r") {
+		if strings.Contains(string(content), "setup-go") || strings.Contains(string(content), "id: toolchain") {
+			t.Errorf("%s sets up a toolchain nobody asked for", path)
+		}
+	}
+}
+
+func TestAToolchainWithoutASetupIsARenderErrorNamingIt(t *testing.T) {
+	m := modules(mod("x", "x"))
+	m.Modules[0].Toolchain = "zig"
+	_, err := Renderer{}.Render(m, platform.RenderInput{SigningKey: embeddedKey(t), Repository: "o/r"})
+	if err == nil || !strings.Contains(err.Error(), `"zig"`) || !strings.Contains(err.Error(), "x") {
+		t.Errorf("err = %v, want one naming module x and the toolchain zig", err)
 	}
 }
 
