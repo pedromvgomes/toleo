@@ -124,3 +124,14 @@ func TestAppendFileAppendsAndCreatesPrivately(t *testing.T) {
 		t.Error("want an error for a path under a file")
 	}
 }
+
+func TestFromGetenvReadsAnUnsetVariableAsEmpty(t *testing.T) {
+	env := map[string]string{RepositoryVar: "o/r"}
+	p := FromGetenv(func(k string) string { return env[k] })
+	if got, ok := p.Repository(); !ok || got != "o/r" {
+		t.Errorf("Repository = %q, %v", got, ok)
+	}
+	if got, ok := p.TempDir(); ok || got != "" {
+		t.Errorf("TempDir = %q, %v", got, ok)
+	}
+}

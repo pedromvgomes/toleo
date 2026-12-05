@@ -39,6 +39,12 @@ var _ platform.Platform = Platform{}
 // New returns the platform that reads its environment through lookup.
 func New(lookup Lookup) Platform { return Platform{lookup: lookup} }
 
+// FromGetenv returns the platform that reads its environment through getenv, which
+// reports an unset variable as empty.
+func FromGetenv(getenv func(string) string) Platform {
+	return New(func(key string) (string, bool) { return getenv(key), true })
+}
+
 // get returns the value of key, and false when it is unset or empty.
 func (p Platform) get(key string) (string, bool) {
 	v, ok := p.lookup(key)

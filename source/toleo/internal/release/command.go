@@ -133,7 +133,7 @@ type CommandDeps struct {
 // authenticates as the person running toleo: with GH_TOKEN, else GITHUB_TOKEN, else the
 // token `gh auth token` prints.
 func NewGitHub(dir string, run git.Runner, getenv func(string) string) (forge.Forge, error) {
-	hint, _ := githubactions.New(func(key string) (string, bool) { return getenv(key), true }).Repository()
+	hint, _ := githubactions.FromGetenv(getenv).Repository()
 	repo, err := github.ResolveRepo(hint, func() (string, error) {
 		out, err := gitIn(run, dir, "remote", "get-url", Remote)
 		return strings.TrimSpace(string(out)), err
