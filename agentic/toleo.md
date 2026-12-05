@@ -180,7 +180,17 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   the only place `GITHUB_ENV`, `GITHUB_SERVER_URL`, `GITHUB_RUN_ID`, `GITHUB_REPOSITORY` and
   `RUNNER_TEMP` are read. `language` imports only `config`, so `ResolveRequest` carries the runner
   temporary directory as `TempDir`. `internal/platform/platformtest` has the in-memory `Fake`
-  (`NewFake(Scene)`) and `Run`, the contract suite every implementation passes.
+  (`NewFake(Scene)`) and `Run`, the contract suite every implementation passes. The package also
+  holds `Renderer`, `Render(pipeline.Model, RenderInput{SigningKey, Repository}) ([]File, error)`,
+  with `File{Path, Mode, Content}` and `Mode` (`ModeManaged` or `ModeScaffold`) and `ManagedMarker`;
+  `githubactions.Renderer` is the GitHub one, rendering `toleo.yml`, the install action and the
+  build and ship scaffolds from embedded templates (delimiters `<%` and `%>`, since the scripts hold
+  `[[` and `${{`), and `platformtest.RunRender` is the contract suite of a renderer.
+- `internal/pipeline` is the neutral model of the release pipeline: `FromWorkspace(cfg, ws)` returns
+  a `Model{DefaultBranch, Build, Ship, Modules}` whose modules, ordered by path, carry a `Path`, an
+  `ID` (the slug of the path, `root` for `.`, a collision between two paths an error) and `Requires`,
+  the IDs of every module reached through any chain of requires (`workspace.Requirements`). It
+  knows no platform.
 - `internal/gosum` computes go.sum hashes for a workspace version before its tag exists. `Archive`
   reads the tree as `git archive` yields it to the go command (the go command archives the tagged
   commit, not a directory, so `x/mod/zip`'s `CreateFromDir` and `CreateFromVCS` are not used),
@@ -245,52 +255,50 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   a verification that cannot finish after the push still prints the releases, with the failure as
   `verification.error`. Every go run gets a context bound by `--timeout`; the go command, clock,
   sleep and temp dirs are seams on `CommandDeps`.
-- `internal/repocmd` is `toleo repo sync` and `toleo repo check`: it renders the release
-  pipeline from the `pipeline` key of `.toleo.yaml` through embedded `text/template` templates,
-  after gt's split between managed and scaffold files. `toleo.yml` is managed: any difference from
-  the rendering is `drifted`, and sync rewrites it after a confirmation (`--yes`, else a terminal).
-  `toleo-build.yml` and `toleo-ship.yml` are scaffolds, created once and then never compared,
-  rewritten or deleted, so they are `ok` whatever they hold; their header comments state the
-  contract with `toleo.yml`. `Pin` is the ref the rendered `uses:` lines pin: the moving major tag
-  from v1.0.0 on and the exact tag before it or for a pre-release, because `float_major` never
-  floats a v0; a development build has no pin and fails with `CodeDevBuild`. With
-  `pipeline.source: local` the files call this repository's own workflows with `version: source`.
-  Statuses are `ok`, `drifted` and `missing`; `repo check` exits non-zero on drift, `--dry-run`
-  writes nothing. It works on a `FS` seam over the repository root.
+- `internal/repocmd` is `toleo repo sync` and `toleo repo check`: it loads `.toleo.yaml` and the
+  workspace, builds the `pipeline.Model` and renders it through a `platform.Renderer` (default
+  `githubactions.Renderer`), after gt's split between managed and scaffold files. The workflow
+  `toleo.yml` and the install action `.github/actions/toleo/action.yml` are managed: any difference
+  from the rendering is `drifted`, and sync rewrites it after a confirmation (`--yes`, else a
+  terminal). `toleo-build.yml` and `toleo-ship.yml` are scaffolds, created once and then never
+  compared, rewritten or deleted, so they are `ok` whatever they hold; their header comments state
+  the contract with `toleo.yml`. A manifest that cannot be loaded is a `workspace` error, not drift.
+  The repository the rendering is for comes from the platform's `Repository()`, else the origin
+  remote through `github.ResolveRepo`; neither is the `repository` error. The signing key is a
+  `Deps` field, `app.SigningKey()`, the key line of `internal/app/minisign.pub`. Statuses are `ok`,
+  `drifted` and `missing`; `repo check` exits non-zero on drift, `--dry-run` writes nothing. It works
+  on a `FS` seam over the repository root.
 - `internal/config` loads and validates `.toleo.yaml`: an unknown or repeated key is an error. Each
   module declares its `language` and may declare its `distribution`; `config.Distributions` lists the
   distributions each language supports, and a pair outside it is an error.
-  The optional `pipeline` key (`source`, `default_branch`, `go_version`, `build_command`,
-  `test_command` and the additive `stages.build` and `stages.ship` `permissions`) is what
-  `internal/repocmd` renders.
+  The optional `pipeline` key (`default_branch` and the additive `stages.build` and `stages.ship`
+  `permissions`) is what `internal/pipeline` carries into the rendering.
 - Releases are signed with the minisign key embedded from `internal/app/minisign.pub`.
 - `docs/config.md`, `docs/commands.md`, `docs/json.md` and `docs/versioning.md` are the user
   reference. A test in `internal/app` (`docs_test.go`) fails when a command or flag of the App is
   missing from `docs/commands.md`, so a new command or flag is documented there in the same change.
-  `README.md` carries install and the quickstart, `docs/ci.md` the generated pipeline, the reusable
-  workflows and the composite action, and `docs/agents.md` adopting the toleo agentic-toolkit stack.
-- `action.yml` at the repository root is toleo as a composite GitHub Action: it installs a release
-  binary only after `checksums.txt` verifies against the minisign key and the archive matches its
-  listed SHA-256 (or builds from source with `version: source`), optionally exports a caller-supplied
-  token as `GH_TOKEN`, and runs one toleo command. `internal/distribution` holds the tests that
-  guard it and the workflows statically: the key it trusts is the one `internal/app/minisign.pub`
-  embeds, and its steps are pinned and ordered so verification precedes execution. `ci-test.yml` lints the workflows and
-  `action.yml` with actionlint.
-- `.github/workflows/plan.yml`, `release-pr.yml`, `tag.yml` and `announce.yml` are the reusable
-  workflows of the release pipeline, each a single job that checks out `pedromvgomes/toleo` at
-  `toleo-ref` into `.toleo-action` and runs toleo through the root action; no expression is
-  expanded into a script. `plan` runs `publish --plan` and reports `pending`, `unfinished` and
-  `has-work`; `release-pr` builds, tests and runs `check --release` on the release pull request;
-  `tag` runs `publish --assets` on the artifact `toleo-assets` (`<tag>/<files>`) and `announce`
-  runs `publish --finalize --verify`. Only `tag` and `announce` hold `contents: write`, and each
-  takes the optional secret `token` (the repository's `TOLEO_TOKEN`, else `github.token`).
-  `internal/distribution` guards their triggers, permissions, pins and gating.
-- `.github/workflows/toleo.yml` is the managed caller `toleo repo sync` renders here with
-  `pipeline.source: local`: on a pull request or push that changes `.toleo/release.yaml`, and on
-  `workflow_dispatch`, it runs `plan`, then the repository's `toleo-build.yml`, `tag`,
-  `toleo-ship.yml` and `announce`, each only after the one before succeeds. `release-pr` is never
-  a required check, since the workflow does not start on an ordinary pull request. Never edit it by
-  hand; change `pipeline` in `.toleo.yaml` and run `toleo repo sync`.
+  `README.md` carries install and the quickstart, `docs/ci.md` the generated pipeline, its stages and the install
+  action, and `docs/agents.md` adopting the toleo agentic-toolkit stack.
+- `.github/actions/toleo/action.yml` is the install action `toleo repo sync` renders, managed like
+  the workflow. For every repository but `pedromvgomes/toleo` it installs a pinned minisign,
+  downloads the latest release's archive, `checksums.txt` and `checksums.txt.minisig`, and
+  installs the binary only after the signature verifies against the rendered key and the archive
+  matches its listed SHA-256; for `pedromvgomes/toleo` (ADR 0029) it builds toleo from the checked-out
+  commit with `CGO_ENABLED=0 GOWORK=off go -C source/toleo build`. `internal/distribution` holds
+  the tests that guard this repository's pipeline: the committed files equal the rendering, the
+  stages' triggers, permissions, pins and gating hold, and the key the download form trusts is the
+  one `internal/app/minisign.pub` embeds. `ci-test.yml` lints the workflows, and the action through
+  them, with actionlint.
+- `.github/workflows/toleo.yml` is the managed workflow `toleo repo sync` renders here: on a pull
+  request or push that changes `.toleo/release.yaml`, and on `workflow_dispatch`, a `plan` job
+  splits `publish --plan --json` per module, and each module the plan lists runs `build-<id>`
+  (the repository's `toleo-build.yml`), `tag-<id>` (`publish --assets --module`), `ship-<id>`
+  (`toleo-ship.yml`) and `announce-<id>` (`publish --finalize --verify --module`), each only after
+  the one before it and the same stage of every module it requires. Only `tag` and `announce` hold
+  `contents: write` unless a stage's config adds it, and the optional `TOLEO_TOKEN` is the token of
+  `plan`, `tag` and `announce`. `release-pr` runs `check --release` and is never a required check,
+  since the workflow does not start on an ordinary pull request. Never edit it by hand; change
+  `.toleo.yaml` and run `toleo repo sync`.
 - `.github/workflows/toleo-build.yml` and `toleo-ship.yml` are toleo releasing itself:
   `toleo-build.yml` builds the release binaries with goreleaser
   (`source/toleo/.goreleaser.yaml`) at the release commit, before any tag exists, and uploads
