@@ -33,7 +33,7 @@ flowchart LR
 | `validate` | `toleo-validate.yml`, once per release pull request, after `release-pr` | the repository | none | nothing |
 | `plan` | `toleo repo check`, `toleo publish --plan --json`, then a script that splits the plan per module | toleo | `TOLEO_TOKEN`, else `github.token` | nothing |
 | `build-<id>` | `toleo-build.yml` | the repository | none | nothing |
-| `tag-<id>` | `toleo repo check`, then `toleo publish --assets <dir> --module <path>` | toleo | `TOLEO_TOKEN`, else `github.token` | tags and draft Releases |
+| `tag-<id>` | `toleo repo check`, a check that the built files arrived, then `toleo publish --assets <dir> --module <path>` | toleo | `TOLEO_TOKEN`, else `github.token` | tags and draft Releases |
 | `ship-<id>` | `toleo-ship.yml` | the repository | `secrets: inherit` | what the repository does |
 | `announce-<id>` | `toleo repo check`, the module's toolchain setup, then `toleo publish --finalize --verify --module <path>` | toleo | `TOLEO_TOKEN`, else `github.token` | published Releases, floating tags |
 
@@ -156,6 +156,18 @@ fails `repo check` until its owner adds the line.
   laid out `<tag>/<files>`, such as `libs/a/v0.2.0/a_linux_amd64.tar.gz`. The module's `tag` job
   downloads it and attaches each tag's files to its draft Release. A module whose release is only
   its tag uploads none, and the tag gets a draft with nothing attached.
+- **The `assets` output.** It declares the workflow output `assets`, with the value
+  `${{ jobs.build.outputs.assets }}`, and its job declares the output of the same name: a JSON array
+  of the paths it uploaded, relative to the artifact root (`<tag>/<file>`), and `[]` when it uploads
+  nothing. The rendered stub outputs `[]`. `upload-artifact` skips hidden files by default, so a
+  dotfile listed in the output never arrives and fails the check below.
+
+The `tag` job downloads the artifact with `continue-on-error: true`, since a module that uploads
+nothing has none, and then runs a check that tells that case from a failed or partial download. It
+refuses to tag, and so creates no tag and no draft Release, unless the build's result is `success`,
+its `assets` output is a JSON array of strings, and the regular files under the download directory
+are exactly the files that array lists. A build that declares no `assets` output, or a build that
+was skipped, fails the check; `[]` passes only when nothing arrived.
 
 ### The ship scaffold
 
@@ -210,8 +222,8 @@ repeated. `toleo publish --plan --json` reports what is left:
 - `pending`: planned versions whose tag does not exist.
 - `unfinished`: planned versions whose tag exists and whose GitHub Release is a draft or missing.
 
-The `plan` job runs it and the chains of the modules it lists run. A failure in `build` leaves no
-tag for that module. A failure after `tag` leaves tags and draft Releases, which are `unfinished`.
+The `plan` job runs it and the chains of the modules it lists run. A failure in `build`, or a download of its
+files that fails or comes up short, leaves no tag for that module. A failure after `tag` leaves tags and draft Releases, which are `unfinished`.
 Re-run the failed run, or run `toleo` from the Actions tab with `workflow_dispatch` on the default
 branch: `plan` lists every pending and unfinished version, each build rebuilds its module at the
 release commit, `tag` reattaches the files (a file whose name the draft already has replaces that
