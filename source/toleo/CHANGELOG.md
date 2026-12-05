@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.2.0 - 2026-12-05
+
+### Features
+
+- **app:** add the completion command (#145) (0935467)
+- **install:** add an install script rendered from the update configuration (#144) (1d34f13)
+
 ## v0.1.0 - 2026-12-05
 
 ### Breaking changes
