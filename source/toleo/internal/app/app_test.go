@@ -19,6 +19,9 @@ import (
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/git/gittest"
 	"github.com/pedromvgomes/toleo/internal/language"
+	"github.com/pedromvgomes/toleo/internal/pipeline"
+	"github.com/pedromvgomes/toleo/internal/platform"
+	"github.com/pedromvgomes/toleo/internal/platform/githubactions"
 )
 
 // testVersion is the version the App under test runs as, and servedVersion the
@@ -146,19 +149,22 @@ func TestPublicKeyIsEmbedded(t *testing.T) {
 
 // The identity names the repository that releases are fetched from, so a wrong
 // owner makes the updater look at a namespace the project does not own. The
-// action installs releases from the same repository.
-func TestIdentityNamesTheRepositoryTheActionInstallsFrom(t *testing.T) {
+// install action of a pipeline downloads releases from the same repository.
+func TestIdentityNamesTheRepositoryTheInstallActionDownloadsFrom(t *testing.T) {
 	id := Identity()
-	if id.Owner != "pedromvgomes" || id.Repo != "toleo" {
-		t.Errorf("Identity owner/repo = %q/%q, want pedromvgomes/toleo", id.Owner, id.Repo)
+	repository := id.Owner + "/" + id.Repo
+	if id.Owner != "pedromvgomes" || id.Repo != "toleo" || repository != githubactions.SourceRepository {
+		t.Errorf("Identity owner/repo = %q, want %s", repository, githubactions.SourceRepository)
 	}
-	action, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "action.yml"))
+	files, err := githubactions.Renderer{}.Render(pipeline.Model{}, platform.RenderInput{SigningKey: SigningKey(), Repository: "o/r"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "TOLEO_REPO: " + id.Owner + "/" + id.Repo
-	if !strings.Contains(string(action), want) {
-		t.Errorf("action.yml does not contain %q", want)
+	want := "gh release download --repo " + repository + " "
+	for _, f := range files {
+		if f.Path == githubactions.ActionPath && !strings.Contains(string(f.Content), want) {
+			t.Errorf("the install action does not contain %q", want)
+		}
 	}
 }
 
