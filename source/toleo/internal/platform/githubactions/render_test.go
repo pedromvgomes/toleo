@@ -482,7 +482,7 @@ func TestOnlyTheAnnounceJobOfAModuleWithAToolchainSetsItUp(t *testing.T) {
 			publish = i
 		}
 	}
-	if !(read < setup && setup < publish) {
+	if read >= setup || setup >= publish {
 		t.Fatalf("steps are out of order: read %d, setup %d, publish %d", read, setup, publish)
 	}
 	if got := steps[read].Env["MODULE"]; got != "libs/a" {
