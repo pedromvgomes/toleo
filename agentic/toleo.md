@@ -30,7 +30,9 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
 - `internal/language` is the contract between toleo and a module's language: a `Loader` (`Name`,
   `Distributions`, `Load(fsys, config.Module)`) returns a `Loaded` with the module's name, manifest
   version and path, sibling requirements (`Require{Name, Version, Exact, Indirect}`), the pinned
-  major, the default distribution and the Go-only `GoVersion` and `Replaces`. `RegisterLoader`
+  major, the default distribution, the Go-only `GoVersion` and `Replaces` and the `Toolchain{Name,
+  Version}` its stages need (Go reports `go` at the go directive's version; TypeScript and generic
+  report none, and `languagetest.Run` checks a loader's `Fixture.Toolchain`). `RegisterLoader`
   replaces any loader of the same name. It imports only `config`. `internal/language/gomod` is the Go
   loader (a leaf: it imports `language` and `x/mod`, so in-package tests of the stage packages can
   register it), and `internal/language/languagetest` has the loader contract suite (`Run`), `Use`,
@@ -79,7 +81,7 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   the planned versions of `.toleo/release.yaml`) and emits it by appending to the file `GITHUB_ENV`
   names, or as `export` lines when it is unset. The `go.work` holds Go modules only.
 - `internal/graphcmd` is `toleo graph`: a read-only view of the workspace built with
-  `internal/workspace` — each module's path, `go` version, tag prefix, level and direct
+  `internal/workspace` — each module's path, `go` version, toolchain, tag prefix, level and direct
   requirements (with `bump_on`), plus the modules grouped by level — in human and `--json` form.
 - `internal/commits` is a pure parser for Conventional Commits 1.0 messages: `Parse(subject, body)`
   returns a `Message` (type, scope, breaking flag, description, `Footer`s). A header that does not
@@ -120,7 +122,9 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
 - `internal/checkcmd` is `toleo check`, the CI gate: it runs every registered `Check` and exits
   non-zero when a `Finding` has severity `Error`. The workspace checks always run; the
   release-branch checks run on the branch the configuration's `release.branch` names, or on any
-  branch with `--release`. Another package adds a check with `checkcmd.Register`. Each finding has
+  branch with `--release`. Another package adds a check with `checkcmd.Register`, which replaces a
+  check of the same id, so registering twice runs it once; the `Context` carries the working
+  `Dir` and `LookupEnv`, and `internal/app` registers `pipeline-drift` (a `Release` check). Each finding has
   a stable id, so ids are part of the `--json` interface. The built-in `release-guardrails` check
   runs each language's `Check` stage and keeps `go-directive-lower` out when the workspace check
   already reports it.
@@ -182,13 +186,20 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   temporary directory as `TempDir`. `internal/platform/platformtest` has the in-memory `Fake`
   (`NewFake(Scene)`) and `Run`, the contract suite every implementation passes. The package also
   holds `Renderer`, `Render(pipeline.Model, RenderInput{SigningKey, Repository}) ([]File, error)`,
-  with `File{Path, Mode, Content}` and `Mode` (`ModeManaged` or `ModeScaffold`) and `ManagedMarker`;
-  `githubactions.Renderer` is the GitHub one, rendering `toleo.yml`, the install action and the
-  build and ship scaffolds from embedded templates (delimiters `<%` and `%>`, since the scripts hold
-  `[[` and `${{`), and `platformtest.RunRender` is the contract suite of a renderer.
+  with `File{Path, Mode, Content}` and `Mode` (`ModeManaged` or `ModeScaffold`) and `ManagedMarker`.
+  `ScaffoldContract` is the version of the contract between the managed files and the scaffolds,
+  `ContractLine` the `# toleo-scaffold-contract: N` comment each scaffold carries and `ReadContract`
+  reads it back. `githubactions.Renderer` is the GitHub one, rendering `toleo.yml`, the install
+  action and the build, ship and validate scaffolds from embedded templates (delimiters `<%` and
+  `%>`, since the scripts hold `[[` and `${{`). Every job that installs toleo runs `toleo repo
+  check` next, a `validate` job calls `toleo-validate.yml` after `release-pr`, and the announce job
+  of a module with a toolchain sets it up (`toolchains` maps `go` to a pinned `actions/setup-go`,
+  its version read at run time from `toleo graph --json`; an unmapped name is a render error).
+  `platformtest.RunRender` is the contract suite of a renderer.
 - `internal/pipeline` is the neutral model of the release pipeline: `FromWorkspace(cfg, ws)` returns
   a `Model{DefaultBranch, Build, Ship, Modules}` whose modules, ordered by path, carry a `Path`, an
-  `ID` (the slug of the path, `root` for `.`, a collision between two paths an error) and `Requires`,
+  `ID` (the slug of the path, `root` for `.`, a collision between two paths an error), the
+  `Toolchain` name its language reports (empty for none) and `Requires`,
   the IDs of every module reached through any chain of requires (`workspace.Requirements`). It
   knows no platform.
 - `internal/gosum` computes go.sum hashes for a workspace version before its tag exists. `Archive`
@@ -260,13 +271,17 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   `githubactions.Renderer`), after gt's split between managed and scaffold files. The workflow
   `toleo.yml` and the install action `.github/actions/toleo/action.yml` are managed: any difference
   from the rendering is `drifted`, and sync rewrites it after a confirmation (`--yes`, else a
-  terminal). `toleo-build.yml` and `toleo-ship.yml` are scaffolds, created once and then never
-  compared, rewritten or deleted, so they are `ok` whatever they hold; their header comments state
-  the contract with `toleo.yml`. A manifest that cannot be loaded is a `workspace` error, not drift.
+  terminal). `toleo-build.yml`, `toleo-ship.yml` and `toleo-validate.yml` are scaffolds, created
+  once and then never rewritten or deleted, so they are `ok` whatever they hold, bar one line: the
+  `toleo-scaffold-contract` they carry must equal the one their rendering names, else they are
+  `outdated` (the status's `Problem` names the scaffold and the expected version) and their owner
+  updates them by hand; their header comments state the contract with `toleo.yml`. `Deps.Drift`
+  renders and compares for a workspace already loaded, and the app registers it as the
+  `pipeline-drift` release check of `internal/checkcmd`. A manifest that cannot be loaded is a `workspace` error, not drift.
   The repository the rendering is for comes from the platform's `Repository()`, else the origin
   remote through `github.ResolveRepo`; neither is the `repository` error. The signing key is a
   `Deps` field, `app.SigningKey()`, the key line of `internal/app/minisign.pub`. Statuses are `ok`,
-  `drifted` and `missing`; `repo check` exits non-zero on drift, `--dry-run` writes nothing. It works
+  `drifted`, `missing` and `outdated`; `repo check` exits non-zero on any file that is not `ok`, `--dry-run` writes nothing. It works
   on a `FS` seam over the repository root.
 - `internal/config` loads and validates `.toleo.yaml`: an unknown or repeated key is an error. Each
   module declares its `language` and may declare its `distribution`; `config.Distributions` lists the

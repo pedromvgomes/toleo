@@ -10,7 +10,7 @@ A successful command prints:
 
 ```json
 {
-  "schema": 8,
+  "schema": 9,
   "command": "graph",
   "data": {}
 }
@@ -18,7 +18,7 @@ A successful command prints:
 
 | Field | Type | Meaning |
 |---|---|---|
-| `schema` | integer | The version of the JSON interface. Currently `8`. |
+| `schema` | integer | The version of the JSON interface. Currently `9`. |
 | `command` | string | The command's name: `init`, `graph`, `status`, `check`, `verify`, `release`, `exec`, `publish`, `repo sync` or `repo check`. |
 | `data` | object | The command's result, described per command below. |
 
@@ -26,7 +26,7 @@ A failed command prints an error envelope in place of `data` and exits non-zero:
 
 ```json
 {
-  "schema": 8,
+  "schema": 9,
   "command": "publish",
   "error": {
     "message": "tag libs/foo/v1.2.3 already exists on another commit",
@@ -94,11 +94,16 @@ Each module:
 | `path` | string | The module's directory relative to the repository root. |
 | `module` | string | The module path from its `go.mod`. |
 | `go` | string | The `go` directive's value, absent when there is none. |
+| `toolchain` | toolchain | The tool the module's release stages need installed, absent when they need none. |
 | `tag_prefix` | string | What precedes the version in the module's tag names. |
 | `language` | string | The module's language. |
 | `distribution` | string | How the module's releases reach their consumers. |
 | `level` | integer | The dependency level. Level 0 depends on no other workspace module. |
 | `requires` | list of require | The direct workspace dependencies, ordered by directory. |
+
+Each toolchain has `name` (string, such as `go`) and `version` (string, the version the module asks
+for). A Go module with a `go` directive reports `go` at that version; a `typescript` or `generic`
+module reports none.
 
 Each require: `path` (string, the dependency's directory), `version` (string, the version the
 `require` names) and `bump_on` (boolean, true when a release of the dependency forces a patch
@@ -154,7 +159,10 @@ Each finding:
 | `message` | string | For a person to read. |
 
 Check ids: `unlisted-module`, `bump-on-edge`, `go-directive-lower`, `go-directive-divergent`,
-`release-guardrails`, `plan-invalid`, `changed-not-planned` and `tree-drift`. A finding of
+`release-guardrails`, `plan-invalid`, `changed-not-planned`, `tree-drift` and `pipeline-drift`. A
+`pipeline-drift` finding is an error naming a pipeline file that is drifted or missing, with
+`toleo repo sync` as the fix, or a scaffold that is outdated, with the contract version it must
+name; it is reported only on the release branch or with `--release`. A finding of
 `release-guardrails` is a release guardrail violation; the guardrail ids are `replace-directive`,
 `local-path`, `pseudo-version`, `unreleased-dependency`, `stale-dependency`, `go-directive-lower`
 and `major-path-mismatch`.
@@ -312,15 +320,17 @@ as missing, which is unfinished all the same.
 
 ## `repo check`
 
-Error codes: `config`, `workspace` (a manifest that cannot be loaded, or two modules whose paths give one job id), `repository` (neither the CI platform nor the `origin` remote names the repository), `drift` (a file is drifted or missing; `data` is printed first).
+Error codes: `config`, `workspace` (a manifest that cannot be loaded, or two modules whose paths give one job id), `repository` (neither the CI platform nor the `origin` remote names the repository), `drift` (a file is drifted, missing or outdated; `data` is printed first).
 
 | Field | Type | Meaning |
 |---|---|---|
 | `compliant` | boolean | True when every file is `ok`. |
 | `files` | list of file | Every pipeline file, sorted by path. |
 
-Each file has `path` (relative to the repository root), `status` (`ok`, `drifted` or `missing`)
-and `kind` (`managed` or `scaffold`). A scaffold is never `drifted`.
+Each file has `path` (relative to the repository root), `status` (`ok`, `drifted`, `missing` or
+`outdated`) and `kind` (`managed` or `scaffold`). A scaffold is never `drifted`: it is `outdated`
+when the `toleo-scaffold-contract` line it carries is missing or names another version than the one
+`toleo.yml` calls it by, and `repo sync` never rewrites it.
 
 ## `repo sync`
 
