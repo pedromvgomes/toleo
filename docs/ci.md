@@ -7,6 +7,11 @@ into the repository; it is built from toleo's reusable workflows
 and from the composite action [`action.yml`](../action.yml) at the repository root, which installs
 toleo and runs one command. Nothing in it needs a secret to start.
 
+The CI platform is an experimental seam: toleo reads the repository, the run URL, the runner's
+temporary directory and the file that carries environment variables to the next steps through one
+interface, and GitHub Actions is its only implementation. Nothing about it is configurable, and the
+interface may change as a second platform appears.
+
 ## The pipeline
 
 A release is built before it is tagged, and its GitHub Release is public only once everything that
