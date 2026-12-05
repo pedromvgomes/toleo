@@ -1,0 +1,29 @@
+# Changelog
+
+## v0.1.0 - 2026-12-05
+
+### Breaking changes
+
+- **repo:** check pipeline drift and scaffold contracts and set up module toolchains (#137) (3965004)
+- **repo:** render a job chain per module through the ci-platform seam (#136) (fad2871)
+- **publish:** verify typescript releases against the registry (#128) (e73b63a)
+- **config:** language and distribution replace fetchable (#123) (5a8ef7e)
+- rename toleomoja to toleo and record the rendered pipeline (#122) (309d5ab)
+
+### Features
+
+- **publish:** run the assets and finalize phases for one module with --module (#134) (dc69dae)
+- **language:** add a typescript language for npm, pnpm and yarn workspaces (#127) (12bf440)
+- **language:** add a generic language versioned only by its tags (#126) (03fe397)
+
+### Fixes
+
+- **check:** run the release checks on a detached head (#143) (97d6f41)
+- **repo:** refuse to tag a module whose built files did not arrive (#140) (58cb998)
+
+### Other changes
+
+- **platform:** read the ci environment through an experimental platform interface (#135) (045bc3c)
+- **forge:** put release and publish behind a flow-shaped forge interface (#133) (63cc905)
+- **release:** run go's prepare, resolve, verify and check as language stages (#125) (8a03588)
+- **workspace:** load modules through their language's loader (#124) (c1f818d)
