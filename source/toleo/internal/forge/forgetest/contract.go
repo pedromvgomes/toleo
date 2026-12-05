@@ -1,0 +1,189 @@
+package forgetest
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/pedromvgomes/toleo/internal/forge"
+)
+
+// Run holds a forge.Forge to the behaviour release and publish rely on. newForge returns
+// a forge for an empty repository, one for each check, so a check never sees what
+// another left behind. The forge may be the Fake in either mode or any other
+// implementation, which has to give the same answers to the same flow, and has to
+// report in Capabilities the draft behaviour it shows.
+//
+// Run takes a testing.TB, so a test of the suite itself can hand it a recorder and
+// watch it fail.
+func Run(t testing.TB, newForge func(testing.TB) forge.Forge) {
+	t.Helper()
+	for _, c := range []func(testing.TB, forge.Forge){
+		pullRequests,
+		unknownRelease,
+		stageAttachFinalize,
+		attachReplaces,
+		publishInOneStep,
+		existingRelease,
+		unknownReleaseSteps,
+	} {
+		c(t, newForge(t))
+	}
+}
+
+// expect reports a failure when ok is false.
+func expect(t testing.TB, ok bool, format string, args ...any) {
+	t.Helper()
+	if !ok {
+		t.Errorf(format, args...)
+	}
+}
+
+// need stops the check when err is not nil, since what follows has nothing to examine.
+func need(t testing.TB, err error, what string) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("%s: %v", what, err)
+	}
+}
+
+// names returns the sorted asset names of rel.
+func names(rel *forge.Release) []string {
+	var out []string
+	for _, a := range rel.Assets {
+		out = append(out, a.Name)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// pullRequests holds the pull request operations.
+func pullRequests(t testing.TB, f forge.Forge) {
+	t.Helper()
+	pr, err := f.FindOpenPR("release", "main")
+	expect(t, pr == nil && err == nil, "FindOpenPR on a repository with none = %+v, %v, want nil, nil", pr, err)
+
+	made, err := f.CreatePR("release", "main", "title", "body")
+	need(t, err, "CreatePR")
+	expect(t, made.Number > 0 && made.URL != "", "CreatePR = %+v, want a number and a URL", made)
+	expect(t, made.Head == "release" && made.Base == "main" && made.Title == "title" && made.Body == "body",
+		"CreatePR = %+v, want the head, base, title and body it was given", made)
+
+	found, err := f.FindOpenPR("release", "main")
+	need(t, err, "FindOpenPR")
+	expect(t, found != nil && found.Number == made.Number, "FindOpenPR = %+v, want pull request %d", found, made.Number)
+	other, err := f.FindOpenPR("release", "develop")
+	expect(t, other == nil && err == nil, "FindOpenPR into another base = %+v, %v, want nil, nil", other, err)
+
+	up, err := f.UpdatePR(made.Number, "new title", "new body")
+	need(t, err, "UpdatePR")
+	expect(t, up.Number == made.Number && up.Title == "new title" && up.Body == "new body" && up.Head == "release",
+		"UpdatePR = %+v, want the new title and body on the same pull request", up)
+	found, err = f.FindOpenPR("release", "main")
+	need(t, err, "FindOpenPR after UpdatePR")
+	expect(t, found != nil && found.Title == "new title", "FindOpenPR after UpdatePR = %+v, want the new title", found)
+
+	_, err = f.UpdatePR(made.Number+1000, "t", "b")
+	expect(t, errors.Is(err, forge.ErrNotFound), "UpdatePR of an unknown pull request = %v, want ErrNotFound", err)
+}
+
+// unknownRelease holds that a tag with no release is not found.
+func unknownRelease(t testing.TB, f forge.Forge) {
+	t.Helper()
+	rel, err := f.FindRelease("v9.9.9")
+	expect(t, rel == nil && errors.Is(err, forge.ErrNotFound), "FindRelease of an unknown tag = %+v, %v, want ErrNotFound", rel, err)
+}
+
+// stageAttachFinalize holds the staged flow: a staged release is not final, files attach
+// to it, and finalizing makes it final with its files.
+func stageAttachFinalize(t testing.TB, f forge.Forge) {
+	t.Helper()
+	staged, err := f.StageRelease("v1.0.0", "abc123", "Release 1.0.0", "notes")
+	need(t, err, "StageRelease")
+	expect(t, staged.ID != 0 && staged.Tag == "v1.0.0" && !staged.Final && staged.URL != "",
+		"StageRelease = %+v, want an ID, the tag, a URL and Final false", staged)
+	expect(t, staged.Name == "Release 1.0.0" && staged.Body == "notes", "StageRelease = %+v, want the name and body it was given", staged)
+
+	seen, err := f.FindRelease("v1.0.0")
+	switch {
+	case f.Capabilities().DraftReleases:
+		need(t, err, "FindRelease of a staged release on a forge with drafts")
+		expect(t, !seen.Final && seen.ID == staged.ID, "FindRelease of a staged release = %+v, want it, not final", seen)
+	case err == nil:
+		expect(t, !seen.Final, "FindRelease of a staged release = %+v, want it not final", seen)
+	default:
+		expect(t, errors.Is(err, forge.ErrNotFound), "FindRelease of a staged release = %v, want ErrNotFound or a release not final", err)
+	}
+
+	need(t, f.AttachAsset(*staged, "tool_linux.tar.gz", strings.NewReader("linux"), "application/gzip"), "AttachAsset")
+	need(t, f.AttachAsset(*staged, "my file.zip", strings.NewReader("zip"), "application/zip"), "AttachAsset of a name with a space")
+
+	final, err := f.FinalizeRelease(*staged)
+	need(t, err, "FinalizeRelease")
+	expect(t, final.Final && final.ID == staged.ID && final.Tag == "v1.0.0", "FinalizeRelease = %+v, want the same release, final", final)
+
+	found, err := f.FindRelease("v1.0.0")
+	need(t, err, "FindRelease after FinalizeRelease")
+	expect(t, found.Final && found.Name == "Release 1.0.0" && found.Body == "notes",
+		"FindRelease after FinalizeRelease = %+v, want it final with its name and body", found)
+	want := []string{forge.AssetName("my file.zip"), "tool_linux.tar.gz"}
+	slices.Sort(want)
+	expect(t, slices.Equal(names(found), want), "assets = %v, want %v, each under its stored name", names(found), want)
+}
+
+// attachReplaces holds that attaching a name the release already holds replaces the file.
+func attachReplaces(t testing.TB, f forge.Forge) {
+	t.Helper()
+	staged, err := f.StageRelease("v2.0.0", "abc123", "Release 2.0.0", "")
+	need(t, err, "StageRelease")
+	need(t, f.AttachAsset(*staged, "a.zip", strings.NewReader("first"), "application/zip"), "AttachAsset")
+
+	// The release as the forge now reports it, which knows the first file.
+	current := *staged
+	if seen, err := f.FindRelease("v2.0.0"); err == nil {
+		current = *seen
+	}
+	need(t, f.AttachAsset(current, "a.zip", strings.NewReader("second"), "application/zip"), "AttachAsset of a name already attached")
+	need(t, f.AttachAsset(current, "b.zip", strings.NewReader("other"), "application/zip"), "AttachAsset of another name")
+
+	_, err = f.FinalizeRelease(*staged)
+	need(t, err, "FinalizeRelease")
+	found, err := f.FindRelease("v2.0.0")
+	need(t, err, "FindRelease")
+	expect(t, slices.Equal(names(found), []string{"a.zip", "b.zip"}), "assets = %v, want a.zip once and b.zip", names(found))
+}
+
+// publishInOneStep holds that PublishRelease creates a final release.
+func publishInOneStep(t testing.TB, f forge.Forge) {
+	t.Helper()
+	pub, err := f.PublishRelease("v3.0.0", "abc123", "Release 3.0.0", "notes")
+	need(t, err, "PublishRelease")
+	expect(t, pub.Final && pub.ID != 0 && pub.Tag == "v3.0.0" && pub.URL != "", "PublishRelease = %+v, want a final release with an ID, the tag and a URL", pub)
+	found, err := f.FindRelease("v3.0.0")
+	need(t, err, "FindRelease after PublishRelease")
+	expect(t, found.Final && found.ID == pub.ID && found.Name == "Release 3.0.0" && found.Body == "notes",
+		"FindRelease after PublishRelease = %+v, want the final release", found)
+}
+
+// existingRelease holds that a tag with a final release takes no other release.
+func existingRelease(t testing.TB, f forge.Forge) {
+	t.Helper()
+	_, err := f.PublishRelease("v4.0.0", "abc123", "Release 4.0.0", "")
+	need(t, err, "PublishRelease")
+	_, err = f.PublishRelease("v4.0.0", "abc123", "again", "")
+	expect(t, err != nil, "PublishRelease of a tag with a final release succeeded")
+	_, err = f.StageRelease("v4.0.0", "abc123", "again", "")
+	expect(t, err != nil, "StageRelease of a tag with a final release succeeded")
+}
+
+// unknownReleaseSteps holds that attaching to or finalizing a release that does not
+// exist fails.
+func unknownReleaseSteps(t testing.TB, f forge.Forge) {
+	t.Helper()
+	ghost := forge.Release{ID: 987654, Tag: "v5.0.0"}
+	err := f.AttachAsset(ghost, "a.zip", strings.NewReader("x"), "application/zip")
+	expect(t, err != nil, "AttachAsset to a release that does not exist succeeded")
+	_, err = f.FinalizeRelease(ghost)
+	expect(t, errors.Is(err, forge.ErrNotFound), "FinalizeRelease of a release that does not exist = %v, want ErrNotFound", err)
+}
