@@ -18,3 +18,9 @@ components:
 # scanned by nothing, so none of it belongs to a component.
 excludes:
   - docs/spikes/**
+
+# install.sh is generated: go.vipengele.org/update/installscript renders it from toleo's update
+# configuration, and internal/distribution fails when the committed file differs from that
+# rendering by a byte. Its source is the renderer's template, which is scanned where it lives, and no
+# component builds a script, so it is excluded here rather than edited by hand.
+  - install.sh
