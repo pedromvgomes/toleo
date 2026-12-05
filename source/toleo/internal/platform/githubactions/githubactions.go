@@ -41,8 +41,8 @@ func New(lookup Lookup) Platform { return Platform{lookup: lookup} }
 
 // get returns the value of key, and false when it is unset or empty.
 func (p Platform) get(key string) (string, bool) {
-	v, _ := p.lookup(key)
-	return v, v != ""
+	v, ok := p.lookup(key)
+	return v, ok && v != ""
 }
 
 // Repository returns GITHUB_REPOSITORY.

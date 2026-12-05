@@ -3,6 +3,7 @@ package platformtest
 import (
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -78,15 +79,15 @@ type broken struct {
 }
 
 func (b *broken) RunURL() (string, bool) {
-	if b.runURL {
-		return "https://example.com/other", true
+	if got, ok := b.Fake.RunURL(); b.runURL && ok {
+		return got + "/other", true
 	}
 	return b.Fake.RunURL()
 }
 
 func (b *broken) TempDir() (string, bool) {
-	if b.tempDir {
-		return "/other", true
+	if got, ok := b.Fake.TempDir(); b.tempDir && ok {
+		return got + "/other", true
 	}
 	return b.Fake.TempDir()
 }
@@ -125,19 +126,19 @@ func TestTheContractFailsAPlatformThatBreaksIt(t *testing.T) {
 	}{
 		"wrong repository":    {func(s Scene) *broken { return &broken{Fake: NewFake(s)} }, "Repository"},
 		"no repository":       {func(s Scene) *broken { return &broken{Fake: NewFake(s), silent: true} }, "Repository"},
-		"line break accepted": {func(s Scene) *broken { return &broken{Fake: NewFake(s), acceptsNL: true} }, "accepted"},
+		"line break accepted": {func(s Scene) *broken { return &broken{Fake: NewFake(s), acceptsNL: true} }, "ExportEnv accepted"},
 		"wrong run url":       {func(s Scene) *broken { return &broken{Fake: NewFake(s), runURL: true} }, "RunURL"},
 		"wrong temp dir":      {func(s Scene) *broken { return &broken{Fake: NewFake(s), tempDir: true} }, "TempDir"},
-		"no target":           {func(s Scene) *broken { return &broken{Fake: NewFake(s), noTarget: true} }, "want a target"},
+		"no target":           {func(s Scene) *broken { return &broken{Fake: NewFake(s), noTarget: true} }, "ExportEnv = "},
 		"dry run is silent":   {func(s Scene) *broken { return &broken{Fake: NewFake(s), noReport: true} }, "a dry run reported"},
-		"dry run exports":     {func(s Scene) *broken { return &broken{Fake: NewFake(s), dryExports: true} }, "exported"},
+		"dry run exports":     {func(s Scene) *broken { return &broken{Fake: NewFake(s), dryExports: true} }, "a dry run exported"},
 	} {
 		got := failing(func(_ testing.TB, s Scene) (platform.Platform, func() string) {
 			b := tc.make(s)
 			return b, b.Exported
 		})
-		if len(got) == 0 || !strings.Contains(strings.Join(got, "\n"), tc.want) {
-			t.Errorf("%s: failures = %q, want one naming %q", name, got, tc.want)
+		if !slices.ContainsFunc(got, func(f string) bool { return strings.HasPrefix(f, tc.want) }) {
+			t.Errorf("%s: failures = %q, want one starting %q", name, got, tc.want)
 		}
 	}
 }
