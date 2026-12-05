@@ -248,6 +248,29 @@ func (w *Workspace) Dependents(m *Module) []*Module {
 	return out
 }
 
+// Requirements returns every workspace module m reaches through any chain of
+// requires, ordered by directory: the mirror of [Workspace.Dependents]. m
+// itself is not included, even when the graph has a cycle through it.
+func (w *Workspace) Requirements(m *Module) []*Module {
+	seen := map[*Module]bool{m: true}
+	var out []*Module
+	queue := []*Module{m}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, d := range w.dependency[cur] {
+			if seen[d] {
+				continue
+			}
+			seen[d] = true
+			out = append(out, d)
+			queue = append(queue, d)
+		}
+	}
+	sortByDir(out)
+	return out
+}
+
 func sortByDir(ms []*Module) {
 	slices.SortFunc(ms, func(a, b *Module) int { return strings.Compare(a.Dir, b.Dir) })
 }
