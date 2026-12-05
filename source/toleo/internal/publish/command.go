@@ -132,7 +132,7 @@ type ReportFloat struct {
 type CommandDeps struct {
 	// Run runs git. Nil means the git binary.
 	Run git.Runner
-	// GitHub returns the client of the repository at dir, which run runs git
+	// Forge returns the forge client of the repository at dir, which run runs git
 	// in and getenv reads the environment of. Nil means [release.NewGitHub].
 	Forge func(dir string, run git.Runner, getenv func(string) string) (forge.Forge, error)
 	// Go runs the go command when verifying. Nil means [RunGo].
