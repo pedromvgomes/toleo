@@ -1,6 +1,6 @@
 # 0026. The release pipeline is rendered into each repository
 
-Status: accepted. Supersedes [0023](0023-actions-repository-contract-and-first-releases.md) in part,
+Status: accepted, superseded in part by [0028](0028-the-release-pipeline-is-a-job-chain-per-module-over-two-seams.md) (the inline install, one job per phase, the drift check over one file). Supersedes [0023](0023-actions-repository-contract-and-first-releases.md) in part,
 [0022](0022-a-polyglot-release-pipeline-for-any-forge-and-ci.md) in part and
 [0017](0017-self-release-by-dogfooding.md) in part.
 

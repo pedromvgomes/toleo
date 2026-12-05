@@ -1,6 +1,6 @@
 # 0022. A polyglot release pipeline for any forge and CI platform
 
-Status: accepted, superseded in part by [0026](0026-the-release-pipeline-is-rendered-into-each-repository.md) (the actions repository) and [0027](0027-the-tool-is-named-toleo-and-lives-under-a-personal-account.md) (the name).
+Status: accepted, superseded in part by [0026](0026-the-release-pipeline-is-rendered-into-each-repository.md) (the actions repository), [0028](0028-the-release-pipeline-is-a-job-chain-per-module-over-two-seams.md) (the order of the seams) and [0027](0027-the-tool-is-named-toleo-and-lives-under-a-personal-account.md) (the name).
 
 Date: 2026-12-03
 
