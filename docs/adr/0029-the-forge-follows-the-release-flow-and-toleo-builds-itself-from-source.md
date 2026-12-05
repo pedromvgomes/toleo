@@ -1,7 +1,9 @@
 # 0029. The forge follows the release flow, and toleo builds itself from source
 
-Status: accepted. Supersedes [0026](0026-the-release-pipeline-is-rendered-into-each-repository.md) in
-part and [0028](0028-the-release-pipeline-is-a-job-chain-per-module-over-two-seams.md) in part.
+Status: accepted. Supersedes [0023](0023-actions-repository-contract-and-first-releases.md) in part,
+[0026](0026-the-release-pipeline-is-rendered-into-each-repository.md) in part and
+[0028](0028-the-release-pipeline-is-a-job-chain-per-module-over-two-seams.md) in part. Restores the
+build from source at the commit of [0017](0017-self-release-by-dogfooding.md), which 0026 overrode.
 
 Date: 2026-12-05
 
@@ -46,9 +48,12 @@ release, which is the one its pipeline would install.
 
 ## What this supersedes
 
-- From 0026: the pipeline always runs a released tool, this repository's included; a template change
+- From 0026: the pipeline always runs a released tool, this repository's included, which overrode the
+  build from source of 0017 that this repository runs again; a template change
   does not update the committed `toleo.yml` in the same pull request; no test compares the committed
   `toleo.yml` to the rendering of HEAD.
+- From 0023: the hand release as a committed workflow and the tool's 0.1.0 made by hand; the first
+  release runs through the generated pipeline, with no hand release.
 - From 0028: the reading that a capability changes what `publish` does.
 
 ## Consequences
