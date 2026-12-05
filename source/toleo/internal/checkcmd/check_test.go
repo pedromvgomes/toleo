@@ -283,6 +283,24 @@ func TestReleaseChecksRunOnTheReleaseBranchOrWithReleaseFlag(t *testing.T) {
 	}
 }
 
+func TestReleaseFlagRunsTheReleaseChecksOnADetachedHead(t *testing.T) {
+	withRegistry(t)
+	runs := 0
+	branch := "unset"
+	Register(Check{ID: "on-release", Release: true, Run: func(c *Context) ([]Finding, error) {
+		runs++
+		branch = c.Branch
+		return []Finding{{Severity: Error, Message: "bad"}}, nil
+	}})
+	g := gittest.NewFake()
+	g.FailNext("CurrentBranch", errors.New("ref HEAD is not a symbolic ref"))
+	d := Deps{Git: func(string) git.Git { return g }}
+	r := execute(t, d, &spec.Env{WorkDir: newRepo(t, clean)}, "--release")
+	if r.code != 1 || runs != 1 || branch != "" || !strings.Contains(r.stdout, "[on-release] bad") {
+		t.Errorf("exit %d, runs %d, branch %q, stdout %q, stderr %q", r.code, runs, branch, r.stdout, r.stderr)
+	}
+}
+
 func TestErrorsExitNonZeroWithTheirCodes(t *testing.T) {
 	failing := Check{ID: "broken", Run: func(*Context) ([]Finding, error) { return nil, errors.New("boom") }}
 	g := gittest.NewFake()
@@ -297,7 +315,6 @@ func TestErrorsExitNonZeroWithTheirCodes(t *testing.T) {
 		{"missing configuration", map[string]string{"README.md": "x"}, nil, nil, CodeConfig, ".toleo.yaml"},
 		{"missing go.mod", map[string]string{".toleo.yaml": "version: 1\nmodules:\n  - path: a\n    language: go\n"}, nil, nil, CodeWorkspace, "a/go.mod"},
 		{"check that cannot run", clean, &failing, nil, CodeCheck, "broken: boom"},
-		{"branch that cannot be read", clean, nil, []string{"--release"}, CodeGit, "detached"},
 		{"findings", with(clean, map[string]string{"extra/go.mod": "module e\n"}), nil, nil, CodeFailed, "check found errors"},
 	}
 	for _, tt := range tests {

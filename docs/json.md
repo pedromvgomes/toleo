@@ -142,7 +142,7 @@ conventional) and `breaking` (boolean).
 
 ## `check`
 
-Error codes: `config`, `workspace`, `git`, `check`, `failed`.
+Error codes: `config`, `workspace`, `check`, `failed`.
 
 | Field | Type | Meaning |
 |---|---|---|

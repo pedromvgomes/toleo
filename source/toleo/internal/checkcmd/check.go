@@ -32,8 +32,6 @@ const (
 	CodeConfig = "config"
 	// CodeWorkspace is the error code of a workspace that cannot be loaded.
 	CodeWorkspace = "workspace"
-	// CodeGit is the error code of a repository state git cannot report.
-	CodeGit = "git"
 	// CodeCheck is the error code of a check that could not run.
 	CodeCheck = "check"
 	// CodeFailed is the error code of a run that found errors.
@@ -202,12 +200,10 @@ func run(dir string, lookupEnv func(string) (string, bool), fsys fs.FS, g git.Gi
 	if err != nil {
 		return Result{}, &output.Error{Code: CodeWorkspace, Message: err.Error()}
 	}
-	// Without --release a branch git cannot report is simply not the release
-	// branch, so a detached HEAD in CI still runs the workspace checks.
+	// A branch git cannot report is simply not the release branch: CI checks a
+	// pull request out detached, so --release still runs the release checks
+	// there, with no branch name.
 	branch, err := g.CurrentBranch()
-	if err != nil && release {
-		return Result{}, &output.Error{Code: CodeGit, Message: err.Error()}
-	}
 	onBranch := err == nil && branch == cfg.Release.Branch
 	c := &Context{Dir: dir, LookupEnv: lookupEnv, FS: fsys, Config: cfg, Workspace: ws, Git: g, Branch: branch, Release: release || onBranch, Strict: strict}
 	res := Result{Checks: []Finding{}, OK: true}
