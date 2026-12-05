@@ -29,7 +29,7 @@ import (
 var update = flag.Bool("update", false, "rewrite the golden files")
 
 const (
-	signingKey = "RWSuder7AXeLxaLFBGGYsDp3yk7CvbXLGB0LjYNMIbXHPHfMp1c0q/J9"
+	signingKey = "RWTESTKEY"
 
 	workflowPath = githubactions.WorkflowPath
 	actionPath   = githubactions.ActionPath

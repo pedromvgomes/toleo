@@ -278,7 +278,7 @@ func load(d Deps, inv *spec.Invocation, fsys fs.FS) ([]Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	files, err := d.renderer().Render(model, platform.RenderInput{SigningKey: d.SigningKey, Repository: repository})
+	files, err := d.renderer().Render(model, platform.RenderInput{SigningKey: d.SigningKey, Repository: repository.String()})
 	if err != nil {
 		return nil, err
 	}
@@ -287,7 +287,7 @@ func load(d Deps, inv *spec.Invocation, fsys fs.FS) ([]Result, error) {
 
 // repository returns the repository the pipeline belongs to, as owner/name: the one the CI
 // platform reports, else the one the URL of the origin remote points to.
-func (d Deps) repository(inv *spec.Invocation) (string, error) {
+func (d Deps) repository(inv *spec.Invocation) (github.Repo, error) {
 	hint, _ := d.platform(inv).Repository()
 	repo, err := github.ResolveRepo(hint, func() (string, error) {
 		out, err := d.run()(workDir(inv), "remote", "get-url", Remote)
@@ -295,14 +295,14 @@ func (d Deps) repository(inv *spec.Invocation) (string, error) {
 	})
 	switch {
 	case err != nil && hint != "":
-		return "", &output.Error{Code: CodeRepository, Message: fmt.Sprintf(
+		return github.Repo{}, &output.Error{Code: CodeRepository, Message: fmt.Sprintf(
 			"the CI platform reports %q as the repository, which is not owner/name (%s)", hint, githubactions.RepositoryVar)}
 	case err != nil:
-		return "", &output.Error{Code: CodeRepository, Message: fmt.Sprintf(
+		return github.Repo{}, &output.Error{Code: CodeRepository, Message: fmt.Sprintf(
 			"cannot tell which repository the pipeline belongs to: the CI platform reports none (%s) and the %s remote names none: %v",
 			githubactions.RepositoryVar, Remote, err)}
 	}
-	return repo.String(), nil
+	return repo, nil
 }
 
 // runSync writes, through the effects of inv, every file that needs writing, once an overwrite of a

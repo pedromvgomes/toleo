@@ -133,7 +133,7 @@ func TestTheRenderSuiteReportsWhatARendererGetsWrong(t *testing.T) {
 		"bad mode":      {renderer{badMode: true}, `has mode "other"`},
 		"empty file":    {renderer{empty: true}, "is empty"},
 		"no marker":     {renderer{noMarker: true}, "does not carry"},
-		"no managed":    {renderer{noManaged: true}, "no managed file"},
+		"no managed":    {renderer{noManaged: true}, "Render returns no managed file"},
 		"no chain":      {renderer{noChains: true}, "names the chain of module"},
 		"no path":       {renderer{noPaths: true}, "gates module path"},
 		"ghost module":  {renderer{ghostModule: true}, "names a module the model does not hold"},

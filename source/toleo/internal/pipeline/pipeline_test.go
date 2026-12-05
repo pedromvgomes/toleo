@@ -134,6 +134,8 @@ func TestSlug(t *testing.T) {
 		"services/api2": "services-api2",
 		"é":             "root",
 		"-a--b-":        "a-b",
+		"a z/0 9":       "a-z-0-9",
+		"az09":          "az09",
 	} {
 		if got := Slug(path); got != want {
 			t.Errorf("Slug(%q) = %q, want %q", path, got, want)

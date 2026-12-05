@@ -30,7 +30,7 @@ func RunRender(t testing.TB, r platform.Renderer) {
 }
 
 var renderInput = platform.RenderInput{
-	SigningKey: "RWSuder7AXeLxaLFBGGYsDp3yk7CvbXLGB0LjYNMIbXHPHfMp1c0q/J9",
+	SigningKey: "RWTESTKEY",
 	Repository: "o/r",
 }
 

@@ -19,8 +19,6 @@ import (
 	"github.com/pedromvgomes/toleo/internal/platform/platformtest"
 )
 
-const signingKey = "RWSuder7AXeLxaLFBGGYsDp3yk7CvbXLGB0LjYNMIbXHPHfMp1c0q/J9"
-
 func modules(ms ...pipeline.Module) pipeline.Model {
 	return pipeline.Model{
 		DefaultBranch: "main",
@@ -49,7 +47,7 @@ func diamond() pipeline.Model {
 
 func renderAll(t *testing.T, model pipeline.Model, repository string) map[string][]byte {
 	t.Helper()
-	files, err := Renderer{}.Render(model, platform.RenderInput{SigningKey: signingKey, Repository: repository})
+	files, err := Renderer{}.Render(model, platform.RenderInput{SigningKey: embeddedKey(t), Repository: repository})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +123,7 @@ func TestRenderIsTheSameForTheSameModel(t *testing.T) {
 }
 
 func TestRenderProducesTheWorkflowTheActionAndTheScaffolds(t *testing.T) {
-	files, err := Renderer{}.Render(diamond(), platform.RenderInput{SigningKey: signingKey, Repository: "o/r"})
+	files, err := Renderer{}.Render(diamond(), platform.RenderInput{SigningKey: embeddedKey(t), Repository: "o/r"})
 	if err != nil {
 		t.Fatal(err)
 	}
