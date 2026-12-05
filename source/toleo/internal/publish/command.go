@@ -41,6 +41,8 @@ var (
 	TimeoutFlag = spec.StringFlag("timeout", "how long verifying waits for the versions to resolve; no single download, registry request or --build build runs longer", spec.Default(DefaultTimeout.String()))
 	// BuildFlag builds the released dependents when verifying.
 	BuildFlag = spec.BoolFlag("build", "when verifying, also build every released dependent with a clean module cache; needs HEAD checked out at the release commit of every tag")
+	// ModuleFlag narrows --assets and --finalize to one module.
+	ModuleFlag = spec.StringFlag("module", "with --assets or --finalize, publish only the planned release of the module in this directory, once the planned releases it requires are tagged")
 	// PlanFlag reports what publishing has left to do and changes nothing.
 	PlanFlag = spec.BoolFlag("plan", "change nothing and list the planned tags that are pending, and those tagged whose release is a draft or missing")
 	// AssetsFlag names the directory of the files to attach to draft releases.
@@ -212,8 +214,12 @@ func Command(d CommandDeps) *spec.Command {
 			"<dir>/<tag>/, replacing an asset of the same name; it publishes nothing. A\n" +
 			"directory for any other tag is refused. --finalize publishes the release of every\n" +
 			"unfinished tag, or of the tags --tags names, then moves their floating tags and,\n" +
-			"with --verify, verifies them. Running it again does nothing.",
-		Flags: []spec.Flag{BranchFlag, PlanFlag, AssetsFlag, FinalizeFlag, VerifyFlag, VerifyOnlyFlag, TagsFlag, TimeoutFlag, BuildFlag, output.DryRunFlag, output.JSONFlag},
+			"with --verify, verifies them. Running it again does nothing.\n" +
+			"--module <dir> narrows --assets or --finalize to the planned release of the module\n" +
+			"in that directory, so a pipeline can publish one module at a time; a module the\n" +
+			"plan does not release has nothing to do, and one with a planned requirement that\n" +
+			"has no tag yet is refused, with --dry-run too.",
+		Flags: []spec.Flag{BranchFlag, PlanFlag, AssetsFlag, FinalizeFlag, ModuleFlag, VerifyFlag, VerifyOnlyFlag, TagsFlag, TimeoutFlag, BuildFlag, output.DryRunFlag, output.JSONFlag},
 		Run: func(ctx context.Context, inv *spec.Invocation) error {
 			p := output.PrinterFor(inv)
 			o, err := optionsOf(inv)
@@ -257,6 +263,8 @@ type options struct {
 	plan, finalize bool
 	// assets is the directory --assets names, "" without it.
 	assets string
+	// module is the directory --module names, "" without it.
+	module string
 	tags   []string
 	opts   VerifyOptions
 }
@@ -264,12 +272,12 @@ type options struct {
 // optionsOf reads the flags of inv. More than one of --plan, --assets,
 // --finalize and --verify-only, --verify with --verify-only, --plan or
 // --assets, --tags without --verify-only or --finalize, --verify-only without
-// --tags, --build without verifying and a --timeout that is not a positive
+// --tags, --module without --assets or --finalize or with --tags, --build without verifying and a --timeout that is not a positive
 // duration are usage errors.
 func optionsOf(inv *spec.Invocation) (options, error) {
 	o := options{
 		verify: VerifyFlag.Get(inv), only: VerifyOnlyFlag.Get(inv),
-		plan: PlanFlag.Get(inv), finalize: FinalizeFlag.Get(inv), assets: AssetsFlag.Get(inv),
+		plan: PlanFlag.Get(inv), finalize: FinalizeFlag.Get(inv), assets: AssetsFlag.Get(inv), module: ModuleFlag.Get(inv),
 	}
 	for _, t := range strings.Split(TagsFlag.Get(inv), ",") {
 		if t = strings.TrimSpace(t); t != "" {
@@ -294,6 +302,10 @@ func optionsOf(inv *spec.Invocation) (options, error) {
 		problem = "--verify and " + modes[0] + " exclude each other"
 	case len(o.tags) > 0 && !o.only && !o.finalize:
 		problem = "--tags needs --verify-only or --finalize"
+	case o.module != "" && !o.finalize && o.assets == "":
+		problem = "--module needs --assets or --finalize"
+	case o.module != "" && len(o.tags) > 0:
+		problem = "--module and --tags exclude each other"
 	case o.only && len(o.tags) == 0:
 		problem = "--verify-only needs --tags"
 	case BuildFlag.Get(inv) && !o.verify && !o.only:
@@ -435,6 +447,11 @@ func run(ctx context.Context, d CommandDeps, inv *spec.Invocation, o options) (R
 		return RequireHead(s.git, pre)
 	}
 
+	if o.module != "" {
+		if s.res, err = s.res.forModule(o.module); err != nil {
+			return Report{}, err
+		}
+	}
 	var out Outcome
 	var verified []Published
 	switch {

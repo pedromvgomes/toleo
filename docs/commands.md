@@ -262,6 +262,15 @@ tagged. A missing directory is a usage error while anything is pending or unfini
 that is published already is never changed. `--plan`, `--assets`, `--finalize` and `--verify-only`
 exclude each other, and `--verify` goes with a bare run or `--finalize`.
 
+`--module <dir>` narrows `--assets` or `--finalize` to the planned release of the module in that
+directory, so a pipeline publishes one module at a time. It tags and pushes only that module's tag,
+and finalizes and verifies only that module. It refuses with the code `requirement-untagged`, in a
+`--dry-run` too, while a module the plan releases and the module requires, directly or through
+others, has no tag; the message names each such tag. A module the plan does not release is a
+successful run with nothing to do, and a directory that is no module of the workspace is a usage
+error. `--module` goes with `--assets` or `--finalize` only, and excludes `--tags`. Without it, a
+run is unchanged.
+
 ```sh
 toleo publish
 toleo publish --dry-run --json
@@ -270,6 +279,7 @@ toleo publish --verify-only --tags libs/foo/v1.2.3,libs/bar/v0.4.0
 toleo publish --plan --json
 toleo publish --assets dist
 toleo publish --finalize --verify
+toleo publish --assets dist --module services/b
 ```
 
 | Flag | Meaning |
@@ -278,6 +288,7 @@ toleo publish --finalize --verify
 | `--plan` | Change nothing and list the pending versions and the tagged ones whose Release is a draft or missing. |
 | `--assets` | Tag the pending versions and attach the files of `<dir>/<tag>/` to each pending or unfinished tag's draft Release, publishing none. |
 | `--finalize` | Publish the Release of every tag whose Release is a draft or missing, or of `--tags`, then move the floating tags. |
+| `--module` | With `--assets` or `--finalize`, publish only the planned release of the module in this directory, once the planned releases it requires are tagged. |
 | `--verify` | Verify that every version this run released is on its registry and matches its release: the `go.sum` lines of a Go module, the commit of a TypeScript package. |
 | `--build` | When verifying, also build every released dependent with a clean module cache. Needs HEAD checked out at the release commit of every tag. |
 | `--verify-only` | Publish nothing and verify the versions of `--tags`. |
