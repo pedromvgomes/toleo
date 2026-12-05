@@ -1,6 +1,6 @@
 # 0017. Self-release by dogfooding
 
-Status: accepted. Superseded in part by [ADR 0021](0021-build-before-tag-draft-releases-one-shot-module-versions.md): toleo releases itself through the generated pipeline, which builds before the tag. Superseded in part by [ADR 0026](0026-the-release-pipeline-is-rendered-into-each-repository.md): the pipeline runs a released tool, not one built from source at the merge commit.
+Status: accepted. Superseded in part by [ADR 0021](0021-build-before-tag-draft-releases-one-shot-module-versions.md): toleo releases itself through the generated pipeline, which builds before the tag. Superseded in part by [ADR 0029](0029-the-forge-follows-the-release-flow-and-toleo-builds-itself-from-source.md), which reverses the rule of [ADR 0026](0026-the-release-pipeline-is-rendered-into-each-repository.md) that the pipeline runs a released tool: this repository builds toleo from the checked-out commit.
 
 Date: 2026-12-01
 

@@ -22,13 +22,13 @@ another is recorded as a new ADR that supersedes it.
 | [0014](0014-libraries.md) | Libraries | accepted |
 | [0015](0015-agentic-integration-through-agentic-toolkit.md) | Agentic integration through agentic-toolkit | accepted |
 | [0016](0016-machine-interfaces.md) | Machine interfaces | accepted |
-| [0017](0017-self-release-by-dogfooding.md) | Self-release by dogfooding | accepted, superseded in part by [0021](0021-build-before-tag-draft-releases-one-shot-module-versions.md) and [0026](0026-the-release-pipeline-is-rendered-into-each-repository.md) |
+| [0017](0017-self-release-by-dogfooding.md) | Self-release by dogfooding | accepted, superseded in part by [0021](0021-build-before-tag-draft-releases-one-shot-module-versions.md) and [0029](0029-the-forge-follows-the-release-flow-and-toleo-builds-itself-from-source.md) |
 | [0018](0018-architecture.md) | Architecture | accepted |
 | [0019](0019-go-sum-before-tag.md) | go.sum before the tag | accepted |
 | [0020](0020-no-github-app-an-optional-token.md) | No GitHub App; an optional token | accepted |
 | [0021](0021-build-before-tag-draft-releases-one-shot-module-versions.md) | Build before tag, draft releases, one-shot module versions | accepted, superseded in part by [0022](0022-a-polyglot-release-pipeline-for-any-forge-and-ci.md) and [0028](0028-the-release-pipeline-is-a-job-chain-per-module-over-two-seams.md) |
 | [0022](0022-a-polyglot-release-pipeline-for-any-forge-and-ci.md) | A polyglot release pipeline for any forge and CI platform | accepted, superseded in part by [0026](0026-the-release-pipeline-is-rendered-into-each-repository.md), [0028](0028-the-release-pipeline-is-a-job-chain-per-module-over-two-seams.md) and [0027](0027-the-tool-is-named-toleo-and-lives-under-a-personal-account.md) |
-| [0023](0023-actions-repository-contract-and-first-releases.md) | The actions repository's contract with the tool, and the first releases | accepted, superseded in part by [0026](0026-the-release-pipeline-is-rendered-into-each-repository.md) |
+| [0023](0023-actions-repository-contract-and-first-releases.md) | The actions repository's contract with the tool, and the first releases | accepted, superseded in part by [0026](0026-the-release-pipeline-is-rendered-into-each-repository.md) and [0029](0029-the-forge-follows-the-release-flow-and-toleo-builds-itself-from-source.md) |
 | [0024](0024-typescript-lockfiles-are-edited-not-regenerated.md) | TypeScript lockfiles are edited, not regenerated | accepted |
 | [0025](0025-a-go-module-distributed-as-assets-is-not-resolved-by-the-go-command.md) | A Go module distributed as assets is not resolved by the go command | accepted |
 | [0026](0026-the-release-pipeline-is-rendered-into-each-repository.md) | The release pipeline is rendered into each repository | accepted, superseded in part by [0028](0028-the-release-pipeline-is-a-job-chain-per-module-over-two-seams.md) and [0029](0029-the-forge-follows-the-release-flow-and-toleo-builds-itself-from-source.md) |

@@ -49,6 +49,10 @@ release, which is the one its pipeline would install.
 - From 0026: the pipeline always runs a released tool, this repository's included; a template change
   does not update the committed `toleo.yml` in the same pull request; no test compares the committed
   `toleo.yml` to the rendering of HEAD.
+- From 0017: that the pipeline runs a released tool; this repository builds toleo from the checked-out
+  commit.
+- From 0023: the hand release as a committed workflow and the tool's 0.1.0 made by hand; the first
+  release runs through the generated pipeline, with no hand release.
 - From 0028: the reading that a capability changes what `publish` does.
 
 ## Consequences

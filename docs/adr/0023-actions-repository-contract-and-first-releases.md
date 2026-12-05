@@ -1,6 +1,6 @@
 # 0023. The actions repository's contract with the tool, and the first releases
 
-Status: accepted, superseded in part by [0026](0026-the-release-pipeline-is-rendered-into-each-repository.md): the pipeline is rendered into each repository and there is no actions repository.
+Status: accepted, superseded in part by [0026](0026-the-release-pipeline-is-rendered-into-each-repository.md): the pipeline is rendered into each repository and there is no actions repository. Superseded in part by [0029](0029-the-forge-follows-the-release-flow-and-toleo-builds-itself-from-source.md): the first release runs through the generated pipeline (`toleo release`, merge the release pull request; plan, build, tag, ship, announce), with no hand release.
 
 Date: 2026-12-03
 
