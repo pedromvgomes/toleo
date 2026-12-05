@@ -30,21 +30,9 @@ const (
 	// unless the file says otherwise.
 	DefaultReleaseBranch = "toleo/release"
 
-	// DefaultPipelineSource is where the generated workflow takes toleo and
-	// its reusable workflows from, unless the file says otherwise.
-	DefaultPipelineSource = PipelineSourceRelease
-
 	// DefaultPipelineBranch is the branch the generated workflow publishes
 	// from, unless the file says otherwise.
 	DefaultPipelineBranch = "main"
-
-	// DefaultBuildCommand builds every package of a module, unless the file
-	// says otherwise.
-	DefaultBuildCommand = "go build ./..."
-
-	// DefaultTestCommand tests every package of a module, unless the file says
-	// otherwise.
-	DefaultTestCommand = "go test ./..."
 )
 
 // The languages a module may declare.
@@ -95,16 +83,6 @@ var Distributions = map[string]DistributionSet{
 	},
 }
 
-// The values of pipeline.source.
-const (
-	// PipelineSourceRelease runs a released toleo and calls the reusable
-	// workflows of its repository at a released ref.
-	PipelineSourceRelease = "release"
-	// PipelineSourceLocal builds toleo from source and calls the reusable
-	// workflows of this repository.
-	PipelineSourceLocal = "local"
-)
-
 // The values of a pipeline permission.
 const (
 	PermissionRead  = "read"
@@ -136,18 +114,10 @@ type Release struct {
 // Pipeline configures the CI workflow generated for the repository, with every
 // default applied.
 type Pipeline struct {
-	// Source is [PipelineSourceRelease] or [PipelineSourceLocal].
-	Source string
 	// DefaultBranch is the branch whose pushes publish releases.
 	DefaultBranch string
-	// GoVersion is the Go version the workflow sets up. It is empty when the
-	// highest go directive among the workspace modules applies.
-	GoVersion string
-	// BuildCommand and TestCommand run in each module's directory.
-	BuildCommand string
-	TestCommand  string
-	Build        Stage
-	Ship         Stage
+	Build         Stage
+	Ship          Stage
 }
 
 // Stage is one stage of the pipeline.

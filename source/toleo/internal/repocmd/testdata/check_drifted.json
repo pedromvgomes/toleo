@@ -5,6 +5,11 @@
     "compliant": false,
     "files": [
       {
+        "path": ".github/actions/toleo/action.yml",
+        "status": "ok",
+        "kind": "managed"
+      },
+      {
         "path": ".github/workflows/toleo-build.yml",
         "status": "ok",
         "kind": "scaffold"

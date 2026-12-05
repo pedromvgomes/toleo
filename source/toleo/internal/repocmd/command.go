@@ -12,8 +12,14 @@ import (
 	"go.vipengele.org/cli/spec"
 
 	"github.com/pedromvgomes/toleo/internal/config"
+	"github.com/pedromvgomes/toleo/internal/git"
+	"github.com/pedromvgomes/toleo/internal/github"
 	"github.com/pedromvgomes/toleo/internal/output"
+	"github.com/pedromvgomes/toleo/internal/pipeline"
+	"github.com/pedromvgomes/toleo/internal/platform"
+	"github.com/pedromvgomes/toleo/internal/platform/githubactions"
 	"github.com/pedromvgomes/toleo/internal/prompt"
+	"github.com/pedromvgomes/toleo/internal/workspace"
 )
 
 const (
@@ -27,6 +33,12 @@ const (
 	CodeConfig = "config"
 	// CodeDrift is the error code of a check that finds a file to write.
 	CodeDrift = "drift"
+	// CodeWorkspace is the error code of a workspace whose manifests cannot be loaded or whose
+	// modules the pipeline cannot name. It is never drift: the rendering needs the workspace.
+	CodeWorkspace = "workspace"
+	// CodeRepository is the error code of a repository that neither the CI platform nor the
+	// origin remote names.
+	CodeRepository = "repository"
 	// CodeConfirm is the error code of a sync whose overwrite of a drifted managed file nobody
 	// confirmed: no terminal to ask on and no --yes.
 	CodeConfirm = "confirm"
@@ -40,8 +52,11 @@ const (
 	ChangeUpdate = "update"
 )
 
+// Remote is the remote whose URL names the repository when the CI platform does not.
+const Remote = "origin"
+
 // YesFlag confirms overwriting a drifted managed file.
-var YesFlag = spec.BoolFlag("yes", "overwrite a drifted "+OrchestratorPath+" without asking")
+var YesFlag = spec.BoolFlag("yes", "overwrite drifted managed files without asking")
 
 // FS is the repository the commands work on, rooted at its root: read as an [fs.FS] and written
 // through WriteFile.
@@ -73,26 +88,59 @@ func (d dirFS) WriteFile(name string, data []byte) error {
 	return os.WriteFile(path, data, 0o644)
 }
 
-// Deps are the seams of the commands. A zero field takes the production default.
+// Deps are the seams of the commands. A zero field takes the production default, bar SigningKey.
 type Deps struct {
-	// Version is the version of the running toleo, which decides the ref the generated workflow
-	// pins toleo's reusable workflows at.
-	Version string
+	// SigningKey is the minisign public key, as its base64 key line, the install action verifies
+	// release archives against: the key every toleo binary trusts.
+	SigningKey string
+	// Renderer renders the pipeline. Nil means [githubactions.Renderer].
+	Renderer platform.Renderer
+	// Platform is the CI platform the command runs in. Nil means GitHub Actions, read through
+	// the environment of the invocation.
+	Platform platform.Platform
+	// Run runs git, which names the repository by its origin remote. Nil means the git binary.
+	Run git.Runner
 	// FS opens the repository at dir. Nil means [DirFS].
 	FS func(dir string) FS
 	// Prompter returns the Prompter that confirms an overwrite. Nil means [prompt.New].
 	Prompter func(isTTY bool, answers prompt.ScriptedAnswers) prompt.Prompter
 }
 
-func (d Deps) fs(inv *spec.Invocation) FS {
-	dir := inv.Env.WorkDir
-	if dir == "" {
-		dir = "."
+// workDir returns the directory the invocation runs in.
+func workDir(inv *spec.Invocation) string {
+	if inv.Env.WorkDir == "" {
+		return "."
 	}
+	return inv.Env.WorkDir
+}
+
+func (d Deps) fs(inv *spec.Invocation) FS {
+	dir := workDir(inv)
 	if d.FS == nil {
 		return DirFS(dir)
 	}
 	return d.FS(dir)
+}
+
+func (d Deps) renderer() platform.Renderer {
+	if d.Renderer == nil {
+		return githubactions.Renderer{}
+	}
+	return d.Renderer
+}
+
+func (d Deps) platform(inv *spec.Invocation) platform.Platform {
+	if d.Platform == nil {
+		return githubactions.New(inv.Env.LookupEnv)
+	}
+	return d.Platform
+}
+
+func (d Deps) run() git.Runner {
+	if d.Run == nil {
+		return git.RunGit
+	}
+	return d.Run
 }
 
 func (d Deps) prompter(inv *spec.Invocation) prompt.Prompter {
@@ -109,8 +157,8 @@ type FileReport struct {
 	Path string `json:"path"`
 	// Status is the file's state before any write.
 	Status Status `json:"status"`
-	// Kind is [ModeManaged] or [ModeScaffold].
-	Kind Mode `json:"kind"`
+	// Kind is [platform.ModeManaged] or [platform.ModeScaffold].
+	Kind platform.Mode `json:"kind"`
 }
 
 // CheckReport is the data of "toleo repo check" in its JSON envelope.
@@ -147,11 +195,12 @@ type Change struct {
 func Command(d Deps) *spec.Command {
 	return &spec.Command{
 		Name:    Name,
-		Summary: "Generate the release pipeline's workflows from .toleo.yaml",
-		Description: "Render the workflows of the release pipeline from the pipeline settings of\n" +
-			".toleo.yaml. " + OrchestratorPath + " is managed: toleo owns its content and\n" +
-			"rewrites it when it drifts. " + BuildPath + " and " + ShipPath + " are\n" +
-			"the repository's own stages: toleo creates each once and never changes it again.",
+		Summary: "Generate the release pipeline's workflows from .toleo.yaml and its modules",
+		Description: "Render the workflows of the release pipeline, a chain of build, tag, ship and\n" +
+			"announce jobs for each module, from .toleo.yaml and the dependencies between the\n" +
+			"modules. The workflow and the action that installs toleo are managed: toleo owns\n" +
+			"their content and rewrites it when it drifts. The build and ship workflows are the\n" +
+			"repository's own stages: toleo creates each once and never changes it again.",
 		Commands: []*spec.Command{syncCommand(d), checkCommand(d)},
 	}
 }
@@ -166,7 +215,7 @@ func checkCommand(d Deps) *spec.Command {
 		Flags: []spec.Flag{output.JSONFlag},
 		Run: func(_ context.Context, inv *spec.Invocation) error {
 			p := output.PrinterFor(inv)
-			results, err := load(d.fs(inv), d.Version)
+			results, err := load(d, inv, d.fs(inv))
 			if err != nil {
 				return p.PrintError(CheckName, err)
 			}
@@ -194,7 +243,7 @@ func syncCommand(d Deps) *spec.Command {
 	return &spec.Command{
 		Name:    "sync",
 		Summary: "Write the pipeline workflows .toleo.yaml renders",
-		Description: "Create every missing pipeline workflow and rewrite a drifted " + OrchestratorPath + ".\n" +
+		Description: "Create every missing pipeline file and rewrite a drifted managed file.\n" +
 			"A scaffold is created once and never overwritten. Overwriting a drifted managed file\n" +
 			"is confirmed on the terminal, or with --yes when standard input is not one.\n" +
 			"With --dry-run, print what would be written instead of writing it.",
@@ -210,24 +259,53 @@ func syncCommand(d Deps) *spec.Command {
 	}
 }
 
-// load renders the pipeline of the configuration in fsys and compares it with fsys.
-func load(fsys fs.FS, version string) ([]Result, error) {
+// load renders the pipeline of the configuration and the workspace in fsys and compares it with
+// fsys.
+func load(d Deps, inv *spec.Invocation, fsys fs.FS) ([]Result, error) {
 	cfg, err := config.Load(fsys)
 	if err != nil {
 		return nil, &output.Error{Code: CodeConfig, Message: err.Error()}
 	}
-	files, err := Render(Input{Config: cfg, Version: version})
+	ws, err := workspace.Load(fsys, cfg)
+	if err != nil {
+		return nil, &output.Error{Code: CodeWorkspace, Message: err.Error()}
+	}
+	model, err := pipeline.FromWorkspace(cfg, ws)
+	if err != nil {
+		return nil, &output.Error{Code: CodeWorkspace, Message: err.Error()}
+	}
+	repository, err := d.repository(inv)
+	if err != nil {
+		return nil, err
+	}
+	files, err := d.renderer().Render(model, platform.RenderInput{SigningKey: d.SigningKey, Repository: repository})
 	if err != nil {
 		return nil, err
 	}
 	return Diff(fsys, files)
 }
 
+// repository returns the repository the pipeline belongs to, as owner/name: the one the CI
+// platform reports, else the one the URL of the origin remote points to.
+func (d Deps) repository(inv *spec.Invocation) (string, error) {
+	hint, _ := d.platform(inv).Repository()
+	repo, err := github.ResolveRepo(hint, func() (string, error) {
+		out, err := d.run()(workDir(inv), "remote", "get-url", Remote)
+		return strings.TrimSpace(string(out)), err
+	})
+	if err != nil {
+		return "", &output.Error{Code: CodeRepository, Message: fmt.Sprintf(
+			"cannot tell which repository the pipeline belongs to: the CI platform reports none (%s) and the %s remote names none: %v",
+			githubactions.RepositoryVar, Remote, err)}
+	}
+	return repo.String(), nil
+}
+
 // runSync writes, through the effects of inv, every file that needs writing, once an overwrite of a
 // drifted managed file is confirmed. A dry run asks nothing.
 func runSync(d Deps, inv *spec.Invocation) (SyncReport, error) {
 	fsys := d.fs(inv)
-	results, err := load(fsys, d.Version)
+	results, err := load(d, inv, fsys)
 	if err != nil {
 		return SyncReport{}, err
 	}

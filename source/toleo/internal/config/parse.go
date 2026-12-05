@@ -98,10 +98,7 @@ func (p *parser) document(data []byte) Config {
 		Defaults: Defaults{InitialVersion: DefaultInitialVersion},
 		Release:  Release{Branch: DefaultReleaseBranch},
 		Pipeline: Pipeline{
-			Source:        DefaultPipelineSource,
 			DefaultBranch: DefaultPipelineBranch,
-			BuildCommand:  DefaultBuildCommand,
-			TestCommand:   DefaultTestCommand,
 		},
 	}
 	p.version(root, top["version"])
@@ -279,41 +276,18 @@ var permissionNames = []string{
 }
 
 func (p *parser) pipeline(n *yaml.Node, cfg *Config) {
-	m, ok := p.mapping(n, "pipeline", "source", "default_branch", "go_version", "build_command", "test_command", "stages")
+	m, ok := p.mapping(n, "pipeline", "default_branch", "stages")
 	if !ok {
 		return
 	}
 	pl := &cfg.Pipeline
-	if v, ok := m["source"]; ok {
-		if s, ok := p.text(v, "pipeline.source"); ok {
-			if s == PipelineSourceRelease || s == PipelineSourceLocal {
-				pl.Source = s
+	if v, ok := m["default_branch"]; ok {
+		if s, ok := p.text(v, "pipeline.default_branch"); ok {
+			if strings.TrimSpace(s) == "" {
+				p.fail(v, "pipeline.default_branch", "must not be empty")
 			} else {
-				p.fail(v, "pipeline.source", "must be %q or %q, not %q", PipelineSourceRelease, PipelineSourceLocal, s)
+				pl.DefaultBranch = s
 			}
-		}
-	}
-	for _, f := range []struct {
-		key string
-		dst *string
-	}{
-		{"default_branch", &pl.DefaultBranch},
-		{"build_command", &pl.BuildCommand},
-		{"test_command", &pl.TestCommand},
-	} {
-		if v, ok := m[f.key]; ok {
-			if s, ok := p.text(v, "pipeline."+f.key); ok {
-				if strings.TrimSpace(s) == "" {
-					p.fail(v, "pipeline."+f.key, "must not be empty")
-				} else {
-					*f.dst = s
-				}
-			}
-		}
-	}
-	if v, ok := m["go_version"]; ok {
-		if s, ok := p.text(v, "pipeline.go_version"); ok {
-			pl.GoVersion = s
 		}
 	}
 	if v, ok := m["stages"]; ok {

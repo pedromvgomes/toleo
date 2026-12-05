@@ -7,6 +7,7 @@ import (
 	"flag"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -16,12 +17,44 @@ import (
 	cli "go.vipengele.org/cli/core"
 	"go.vipengele.org/cli/spec"
 
+	"github.com/pedromvgomes/toleo/internal/language/gomod"
+	"github.com/pedromvgomes/toleo/internal/language/languagetest"
+	"github.com/pedromvgomes/toleo/internal/pipeline"
+	"github.com/pedromvgomes/toleo/internal/platform"
+	"github.com/pedromvgomes/toleo/internal/platform/githubactions"
+	"github.com/pedromvgomes/toleo/internal/platform/platformtest"
 	"github.com/pedromvgomes/toleo/internal/prompt"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files")
 
-const testVersion = "v0.1.0"
+const (
+	signingKey = "RWSuder7AXeLxaLFBGGYsDp3yk7CvbXLGB0LjYNMIbXHPHfMp1c0q/J9"
+
+	workflowPath = githubactions.WorkflowPath
+	actionPath   = githubactions.ActionPath
+	buildPath    = githubactions.BuildPath
+	shipPath     = githubactions.ShipPath
+
+	// minimalConfig releases one Go module.
+	minimalConfig = "version: 1\nmodules:\n  - path: libs/a\n    language: go\n"
+)
+
+// minimalRepo is a repository of one Go module.
+func minimalRepo() map[string]string {
+	return map[string]string{
+		".toleo.yaml":   minimalConfig,
+		"libs/a/go.mod": "module example.com/a\n\ngo 1.24\n",
+	}
+}
+
+// deps are the seams of a run on GitHub Actions in o/r.
+func deps() Deps {
+	return Deps{
+		SigningKey: signingKey,
+		Platform:   platformtest.NewFake(platformtest.Scene{Repository: "o/r"}),
+	}
+}
 
 type result struct {
 	code           int
@@ -45,6 +78,7 @@ func newRepo(t *testing.T, files map[string]string) string {
 
 func execute(t *testing.T, d Deps, env *spec.Env, args ...string) result {
 	t.Helper()
+	languagetest.Use(t, gomod.Loader{})
 	var stdout, stderr bytes.Buffer
 	if env.Stdout == nil {
 		env.Stdout = &stdout
@@ -61,7 +95,26 @@ func execute(t *testing.T, d Deps, env *spec.Env, args ...string) result {
 
 func runIn(t *testing.T, dir string, args ...string) result {
 	t.Helper()
-	return execute(t, Deps{Version: testVersion}, &spec.Env{WorkDir: dir}, args...)
+	return execute(t, deps(), &spec.Env{WorkDir: dir}, args...)
+}
+
+// rendered is what the pipeline of minimalRepo renders to in o/r.
+func rendered(t *testing.T) map[string]platform.File {
+	t.Helper()
+	files, err := githubactions.Renderer{}.Render(pipeline.Model{
+		DefaultBranch: "main",
+		Build:         map[string]string{"contents": "read"},
+		Ship:          map[string]string{"contents": "read"},
+		Modules:       []pipeline.Module{{Path: "libs/a", ID: "libs-a", Requires: []string{}}},
+	}, platform.RenderInput{SigningKey: signingKey, Repository: "o/r"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]platform.File{}
+	for _, f := range files {
+		out[f.Path] = f
+	}
+	return out
 }
 
 func readFile(t *testing.T, dir, name string) string {
@@ -76,6 +129,13 @@ func readFile(t *testing.T, dir, name string) string {
 func exists(dir, name string) bool {
 	_, err := os.Stat(filepath.Join(dir, filepath.FromSlash(name)))
 	return err == nil
+}
+
+func write(t *testing.T, dir, name, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(name)), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func golden(t *testing.T, name, got string) {
@@ -111,10 +171,10 @@ func errorCode(t *testing.T, stdout string) string {
 	return env.Error.Code
 }
 
-// synced returns a repository whose pipeline workflows are what minimalConfig renders.
+// synced returns a repository whose pipeline files are what minimalRepo renders.
 func synced(t *testing.T) string {
 	t.Helper()
-	dir := newRepo(t, map[string]string{".toleo.yaml": minimalConfig})
+	dir := newRepo(t, minimalRepo())
 	if r := runIn(t, dir, "sync"); r.code != 0 {
 		t.Fatalf("sync: exit %d, stderr %q", r.code, r.stderr)
 	}
@@ -122,22 +182,21 @@ func synced(t *testing.T) string {
 }
 
 func TestSyncCreatesEveryFile(t *testing.T) {
-	dir := newRepo(t, map[string]string{".toleo.yaml": minimalConfig})
+	dir := newRepo(t, minimalRepo())
 	r := runIn(t, dir, "sync")
 	if r.code != 0 {
 		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
 	}
-	files := render(t, minimalConfig, testVersion)
-	for p, f := range files {
+	for p, f := range rendered(t) {
 		if got := readFile(t, dir, p); got != string(f.Content) {
 			t.Errorf("%s differs from its rendering", p)
 		}
 	}
-	want := "created " + BuildPath + "\ncreated " + ShipPath + "\ncreated " + OrchestratorPath + "\n"
+	want := "created " + actionPath + "\ncreated " + buildPath + "\ncreated " + shipPath + "\ncreated " + workflowPath + "\n"
 	if r.stdout != want {
 		t.Errorf("stdout = %q, want %q", r.stdout, want)
 	}
-	info, err := os.Stat(filepath.Join(dir, OrchestratorPath))
+	info, err := os.Stat(filepath.Join(dir, workflowPath))
 	if err != nil || info.Mode().Perm() != 0o644 {
 		t.Errorf("mode = %v, %v, want 0644", info, err)
 	}
@@ -146,18 +205,35 @@ func TestSyncCreatesEveryFile(t *testing.T) {
 func TestSyncOfAMatchingRepositoryWritesNothing(t *testing.T) {
 	dir := synced(t)
 	r := runIn(t, dir, "sync")
-	if r.code != 0 || r.stdout != "All 3 file(s) match.\n" {
+	if r.code != 0 || r.stdout != "All 4 file(s) match.\n" {
 		t.Errorf("exit %d, stdout %q", r.code, r.stdout)
+	}
+}
+
+func TestANewRequirementBetweenModulesIsDriftUntilSync(t *testing.T) {
+	dir := synced(t)
+	write(t, dir, ".toleo.yaml", minimalConfig+"  - path: libs/b\n    language: go\n")
+	if err := os.MkdirAll(filepath.Join(dir, "libs/b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "libs/b/go.mod", "module example.com/b\n\ngo 1.24\n\nrequire example.com/a v1.0.0\n")
+	r := runIn(t, dir, "check", "--json")
+	if r.code == 0 || !strings.Contains(r.stdout, `"status": "drifted"`) || !strings.Contains(r.stderr, "need changing") {
+		t.Fatalf("exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
+	}
+	if r := runIn(t, dir, "sync", "--yes"); r.code != 0 {
+		t.Fatalf("sync: exit %d, stderr %q", r.code, r.stderr)
+	}
+	if got := readFile(t, dir, workflowPath); !strings.Contains(got, "tag-libs-b:\n    needs: [plan, build-libs-b, tag-libs-a]") {
+		t.Errorf("the workflow does not chain libs/b behind libs/a:\n%s", got)
 	}
 }
 
 func TestSyncNeverOverwritesAScaffold(t *testing.T) {
 	dir := synced(t)
 	own := "name: mine\n"
-	for _, p := range []string{BuildPath, ShipPath} {
-		if err := os.WriteFile(filepath.Join(dir, p), []byte(own), 0o644); err != nil {
-			t.Fatal(err)
-		}
+	for _, p := range []string{buildPath, shipPath} {
+		write(t, dir, p, own)
 	}
 	if r := runIn(t, dir, "check"); r.code != 0 {
 		t.Errorf("check of edited scaffolds: exit %d, stdout %q", r.code, r.stdout)
@@ -165,7 +241,7 @@ func TestSyncNeverOverwritesAScaffold(t *testing.T) {
 	if r := runIn(t, dir, "sync", "--yes"); r.code != 0 {
 		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
 	}
-	for _, p := range []string{BuildPath, ShipPath} {
+	for _, p := range []string{buildPath, shipPath} {
 		if got := readFile(t, dir, p); got != own {
 			t.Errorf("%s was overwritten: %q", p, got)
 		}
@@ -174,11 +250,11 @@ func TestSyncNeverOverwritesAScaffold(t *testing.T) {
 
 func TestSyncRecreatesAMissingScaffold(t *testing.T) {
 	dir := synced(t)
-	if err := os.Remove(filepath.Join(dir, ShipPath)); err != nil {
+	if err := os.Remove(filepath.Join(dir, shipPath)); err != nil {
 		t.Fatal(err)
 	}
 	r := runIn(t, dir, "sync")
-	if r.code != 0 || r.stdout != "created "+ShipPath+"\n" || !exists(dir, ShipPath) {
+	if r.code != 0 || r.stdout != "created "+shipPath+"\n" || !exists(dir, shipPath) {
 		t.Errorf("exit %d, stdout %q", r.code, r.stdout)
 	}
 }
@@ -186,20 +262,18 @@ func TestSyncRecreatesAMissingScaffold(t *testing.T) {
 func TestSyncRefusesToOverwriteADriftedFileWithoutYes(t *testing.T) {
 	dir := synced(t)
 	drifted := "# edited by hand\n"
-	if err := os.WriteFile(filepath.Join(dir, OrchestratorPath), []byte(drifted), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(dir, ShipPath)); err != nil {
+	write(t, dir, workflowPath, drifted)
+	if err := os.Remove(filepath.Join(dir, shipPath)); err != nil {
 		t.Fatal(err)
 	}
 	r := runIn(t, dir, "sync", "--json")
 	if r.code == 0 || errorCode(t, r.stdout) != CodeConfirm || !strings.Contains(r.stdout, "--yes") {
 		t.Errorf("exit %d, stdout %q", r.code, r.stdout)
 	}
-	if got := readFile(t, dir, OrchestratorPath); got != drifted {
+	if got := readFile(t, dir, workflowPath); got != drifted {
 		t.Error("the drifted file was overwritten")
 	}
-	if exists(dir, ShipPath) {
+	if exists(dir, shipPath) {
 		t.Error("an unconfirmed sync wrote the missing scaffold")
 	}
 
@@ -207,10 +281,10 @@ func TestSyncRefusesToOverwriteADriftedFileWithoutYes(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
 	}
-	if want := "created " + ShipPath + "\nupdated " + OrchestratorPath + "\n"; r.stdout != want {
+	if want := "created " + shipPath + "\nupdated " + workflowPath + "\n"; r.stdout != want {
 		t.Errorf("stdout = %q, want %q", r.stdout, want)
 	}
-	if got := readFile(t, dir, OrchestratorPath); got != string(render(t, minimalConfig, testVersion)[OrchestratorPath].Content) {
+	if got := readFile(t, dir, workflowPath); got != string(rendered(t)[workflowPath].Content) {
 		t.Error("the drifted file was not rewritten")
 	}
 }
@@ -230,21 +304,20 @@ func (f *fakePrompter) Confirm(q string) (bool, error) {
 func TestSyncAsksOnATerminal(t *testing.T) {
 	for _, answer := range []bool{true, false} {
 		dir := synced(t)
-		if err := os.WriteFile(filepath.Join(dir, OrchestratorPath), []byte("x\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		write(t, dir, workflowPath, "x\n")
 		fp := &fakePrompter{answer: answer}
 		var gotTTY bool
-		d := Deps{Version: testVersion, Prompter: func(isTTY bool, a prompt.ScriptedAnswers) prompt.Prompter {
+		d := deps()
+		d.Prompter = func(isTTY bool, a prompt.ScriptedAnswers) prompt.Prompter {
 			gotTTY = isTTY && !a.Yes
 			return fp
-		}}
+		}
 		env := &spec.Env{WorkDir: dir, Terminal: func(s spec.Stream) bool { return s == spec.Stdin }}
 		r := execute(t, d, env, "sync")
-		if r.code != 0 || !gotTTY || !strings.Contains(fp.question, OrchestratorPath) {
+		if r.code != 0 || !gotTTY || !strings.Contains(fp.question, workflowPath) {
 			t.Fatalf("answer %v: exit %d, tty %v, question %q, stderr %q", answer, r.code, gotTTY, fp.question, r.stderr)
 		}
-		rewritten := readFile(t, dir, OrchestratorPath) != "x\n"
+		rewritten := readFile(t, dir, workflowPath) != "x\n"
 		if rewritten != answer {
 			t.Errorf("answer %v: rewritten = %v", answer, rewritten)
 		}
@@ -254,20 +327,34 @@ func TestSyncAsksOnATerminal(t *testing.T) {
 	}
 }
 
+func TestSyncFailsWhenNobodyCanConfirm(t *testing.T) {
+	dir := synced(t)
+	write(t, dir, workflowPath, "x\n")
+	d := deps()
+	d.Prompter = func(bool, prompt.ScriptedAnswers) prompt.Prompter { return failingPrompter{} }
+	r := execute(t, d, &spec.Env{WorkDir: dir}, "sync", "--json")
+	if r.code == 0 || errorCode(t, r.stdout) != CodeConfirm {
+		t.Errorf("exit %d, stdout %q", r.code, r.stdout)
+	}
+}
+
+type failingPrompter struct{ prompt.Prompter }
+
+func (failingPrompter) Confirm(string) (bool, error) { return false, errors.New("no terminal") }
+
 func TestSyncDryRunWritesNothingAndReportsEveryWrite(t *testing.T) {
-	dir := newRepo(t, map[string]string{
-		".toleo.yaml":    minimalConfig,
-		OrchestratorPath: "# drifted\n",
-	})
+	files := minimalRepo()
+	files[workflowPath] = "# drifted\n"
+	dir := newRepo(t, files)
 	r := runIn(t, dir, "sync", "--dry-run")
 	if r.code != 0 {
 		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
 	}
-	want := "would create " + BuildPath + "\nwould create " + ShipPath + "\nwould update " + OrchestratorPath + "\n"
+	want := "would create " + actionPath + "\nwould create " + buildPath + "\nwould create " + shipPath + "\nwould update " + workflowPath + "\n"
 	if r.stdout != want {
 		t.Errorf("stdout = %q, want %q", r.stdout, want)
 	}
-	if exists(dir, BuildPath) || readFile(t, dir, OrchestratorPath) != "# drifted\n" {
+	if exists(dir, buildPath) || readFile(t, dir, workflowPath) != "# drifted\n" {
 		t.Error("a dry run wrote a file")
 	}
 
@@ -285,11 +372,12 @@ func TestSyncDryRunWritesNothingAndReportsEveryWrite(t *testing.T) {
 	wantData := SyncReport{
 		DryRun: true,
 		Files: []FileReport{
-			{BuildPath, StatusMissing, ModeScaffold},
-			{ShipPath, StatusMissing, ModeScaffold},
-			{OrchestratorPath, StatusDrifted, ModeManaged},
+			{actionPath, StatusMissing, platform.ModeManaged},
+			{buildPath, StatusMissing, platform.ModeScaffold},
+			{shipPath, StatusMissing, platform.ModeScaffold},
+			{workflowPath, StatusDrifted, platform.ModeManaged},
 		},
-		Changes: []Change{{BuildPath, ChangeCreate}, {ShipPath, ChangeCreate}, {OrchestratorPath, ChangeUpdate}},
+		Changes: []Change{{actionPath, ChangeCreate}, {buildPath, ChangeCreate}, {shipPath, ChangeCreate}, {workflowPath, ChangeUpdate}},
 	}
 	if env.Command != SyncName || !reflect.DeepEqual(env.Data, wantData) {
 		t.Errorf("envelope = %+v, want %+v", env, wantData)
@@ -305,31 +393,28 @@ func TestSyncJSONOfAMatchingRepositoryHasEmptyChanges(t *testing.T) {
 
 func TestCheckReportsEveryStatus(t *testing.T) {
 	dir := synced(t)
-	if r := runIn(t, dir, "check"); r.code != 0 || !strings.HasPrefix(r.stdout, "All 3 file(s) match.\n") {
+	if r := runIn(t, dir, "check"); r.code != 0 || !strings.HasPrefix(r.stdout, "All 4 file(s) match.\n") {
 		t.Errorf("clean: exit %d, stdout %q", r.code, r.stdout)
 	}
-	if err := os.WriteFile(filepath.Join(dir, OrchestratorPath), []byte("x\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(dir, BuildPath)); err != nil {
+	write(t, dir, workflowPath, "x\n")
+	if err := os.Remove(filepath.Join(dir, buildPath)); err != nil {
 		t.Fatal(err)
 	}
 	r := runIn(t, dir, "check")
-	want := "2 of 3 file(s) need changing:\n" +
-		"  missing  " + BuildPath + " (scaffold)\n" +
-		"  ok       " + ShipPath + " (scaffold)\n" +
-		"  drifted  " + OrchestratorPath + " (managed)\n"
-	if r.code == 0 || r.stdout != want || !strings.Contains(r.stderr, "2 of 3 file(s) need changing: run `toleo repo sync`") {
+	want := "2 of 4 file(s) need changing:\n" +
+		"  ok       " + actionPath + " (managed)\n" +
+		"  missing  " + buildPath + " (scaffold)\n" +
+		"  ok       " + shipPath + " (scaffold)\n" +
+		"  drifted  " + workflowPath + " (managed)\n"
+	if r.code == 0 || r.stdout != want || !strings.Contains(r.stderr, "2 of 4 file(s) need changing: run `toleo repo sync`") {
 		t.Errorf("exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
 	}
 }
 
 func TestCheckJSONMatchesTheSchema(t *testing.T) {
 	dir := synced(t)
-	if err := os.WriteFile(filepath.Join(dir, OrchestratorPath), []byte("x\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(dir, ShipPath)); err != nil {
+	write(t, dir, workflowPath, "x\n")
+	if err := os.Remove(filepath.Join(dir, shipPath)); err != nil {
 		t.Fatal(err)
 	}
 	r := runIn(t, dir, "check", "--json")
@@ -343,6 +428,7 @@ func TestCheckAndSyncRequireAValidConfiguration(t *testing.T) {
 	for name, files := range map[string]map[string]string{
 		"missing": {},
 		"invalid": {".toleo.yaml": "version: 2\n"},
+		"removed": {".toleo.yaml": minimalConfig + "pipeline:\n  source: local\n"},
 	} {
 		for _, cmd := range []string{"check", "sync"} {
 			r := runIn(t, newRepo(t, files), cmd, "--json")
@@ -353,17 +439,131 @@ func TestCheckAndSyncRequireAValidConfiguration(t *testing.T) {
 	}
 }
 
-func TestCheckAndSyncRefuseADevelopmentBuildOfAReleaseSource(t *testing.T) {
-	dir := newRepo(t, map[string]string{".toleo.yaml": minimalConfig})
+func TestCheckAndSyncReportAWorkspaceThatCannotBeLoadedAsAWorkspaceError(t *testing.T) {
+	for name, files := range map[string]map[string]string{
+		"no manifest": {".toleo.yaml": minimalConfig},
+		"two modules, one job id": {
+			".toleo.yaml":   minimalConfig + "  - path: libs-a\n    language: go\n",
+			"libs/a/go.mod": "module example.com/a\n\ngo 1.24\n",
+			"libs-a/go.mod": "module example.com/b\n\ngo 1.24\n",
+		},
+	} {
+		dir := newRepo(t, files)
+		for _, cmd := range []string{"check", "sync"} {
+			r := runIn(t, dir, cmd, "--json")
+			if r.code == 0 || errorCode(t, r.stdout) != CodeWorkspace {
+				t.Errorf("%s %s: exit %d, stdout %q", name, cmd, r.code, r.stdout)
+			}
+		}
+		if exists(dir, workflowPath) {
+			t.Errorf("%s: sync wrote the workflow", name)
+		}
+	}
+}
+
+// failRun is a git that fails.
+func failRun(string, ...string) ([]byte, error) { return nil, errors.New("no such remote") }
+
+func TestTheRepositoryComesFromThePlatformElseTheOriginRemote(t *testing.T) {
+	dir := newRepo(t, minimalRepo())
+	// The platform reports nothing, so the remote names the repository: pedromvgomes/toleo builds
+	// from source.
+	d := deps()
+	d.Platform = platformtest.NewFake(platformtest.Scene{})
+	var ran []string
+	d.Run = func(dir string, args ...string) ([]byte, error) {
+		ran = append(ran, dir+": "+strings.Join(args, " "))
+		return []byte("git@github.com:pedromvgomes/toleo.git\n"), nil
+	}
+	r := execute(t, d, &spec.Env{WorkDir: dir}, "sync")
+	if r.code != 0 {
+		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
+	}
+	if want := []string{dir + ": remote get-url origin"}; !reflect.DeepEqual(ran, want) {
+		t.Errorf("git ran %v, want %v", ran, want)
+	}
+	if got := readFile(t, dir, actionPath); !strings.Contains(got, "go -C source/toleo build") {
+		t.Errorf("the action of pedromvgomes/toleo does not build from source:\n%s", got)
+	}
+
+	// The platform wins over the remote.
+	dir = newRepo(t, minimalRepo())
+	d = deps()
+	d.Run = func(string, ...string) ([]byte, error) {
+		t.Error("git ran although the platform names the repository")
+		return nil, nil
+	}
+	if r := execute(t, d, &spec.Env{WorkDir: dir}, "sync"); r.code != 0 {
+		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
+	}
+	if got := readFile(t, dir, actionPath); !strings.Contains(got, "gh release download") {
+		t.Errorf("the action of o/r does not download a release:\n%s", got)
+	}
+}
+
+func TestAnUnresolvedRepositoryFailsNamingWhereItLooked(t *testing.T) {
+	dir := newRepo(t, minimalRepo())
+	d := deps()
+	d.Platform = platformtest.NewFake(platformtest.Scene{})
+	d.Run = failRun
 	for _, cmd := range []string{"check", "sync"} {
-		r := execute(t, Deps{Version: "(devel)"}, &spec.Env{WorkDir: dir}, cmd, "--json")
-		if r.code == 0 || errorCode(t, r.stdout) != CodeDevBuild {
+		r := execute(t, d, &spec.Env{WorkDir: dir}, cmd, "--json")
+		if r.code == 0 || errorCode(t, r.stdout) != CodeRepository ||
+			!strings.Contains(r.stdout, "GITHUB_REPOSITORY") || !strings.Contains(r.stdout, "origin") {
 			t.Errorf("%s: exit %d, stdout %q", cmd, r.code, r.stdout)
 		}
 	}
-	local := newRepo(t, map[string]string{".toleo.yaml": minimalConfig + "pipeline:\n  source: local\n"})
-	if r := execute(t, Deps{Version: "(devel)"}, &spec.Env{WorkDir: local}, "sync"); r.code != 0 {
-		t.Errorf("local source: exit %d, stderr %q", r.code, r.stderr)
+	if exists(dir, workflowPath) {
+		t.Error("sync wrote the workflow without a repository")
+	}
+}
+
+func TestTheDefaultsReadTheEnvironmentAndRunGit(t *testing.T) {
+	// The platform is GitHub Actions, read through the invocation's environment.
+	dir := newRepo(t, minimalRepo())
+	env := &spec.Env{WorkDir: dir, LookupEnv: func(k string) (string, bool) {
+		return "o/r", k == githubactions.RepositoryVar
+	}}
+	if r := execute(t, Deps{SigningKey: signingKey}, env, "sync"); r.code != 0 {
+		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
+	}
+	if got := readFile(t, dir, workflowPath); got != string(rendered(t)[workflowPath].Content) {
+		t.Error("the default renderer did not render GitHub Actions' workflow")
+	}
+
+	// Git is the git binary, run in the working directory.
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	dir = newRepo(t, minimalRepo())
+	for _, args := range [][]string{{"init", "-q"}, {"remote", "add", "origin", "https://github.com/o/r.git"}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	if r := execute(t, Deps{SigningKey: signingKey}, &spec.Env{WorkDir: dir}, "sync"); r.code != 0 {
+		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
+	}
+	if got := readFile(t, dir, actionPath); !strings.Contains(got, signingKey) {
+		t.Error("the action does not carry the signing key")
+	}
+}
+
+// failRenderer is a renderer that fails.
+type failRenderer struct{}
+
+func (failRenderer) Render(pipeline.Model, platform.RenderInput) ([]platform.File, error) {
+	return nil, errors.New("cannot render")
+}
+
+func TestARenderingFailureFailsTheCommand(t *testing.T) {
+	d := deps()
+	d.Renderer = failRenderer{}
+	for _, cmd := range []string{"check", "sync"} {
+		r := execute(t, d, &spec.Env{WorkDir: newRepo(t, minimalRepo())}, cmd)
+		if r.code == 0 || !strings.Contains(r.stderr, "cannot render") {
+			t.Errorf("%s: exit %d, stderr %q", cmd, r.code, r.stderr)
+		}
 	}
 }
 
@@ -372,14 +572,23 @@ type failFS struct{ fs.FS }
 
 func (failFS) WriteFile(string, []byte) error { return errors.New("disk full") }
 
+func memRepo() fstest.MapFS {
+	files := fstest.MapFS{}
+	for name, content := range minimalRepo() {
+		files[name] = &fstest.MapFile{Data: []byte(content)}
+	}
+	return files
+}
+
 func TestSyncReportsAFailedWrite(t *testing.T) {
 	var opened string
-	d := Deps{Version: testVersion, FS: func(dir string) FS {
+	d := deps()
+	d.FS = func(dir string) FS {
 		opened = dir
-		return failFS{fstest.MapFS{".toleo.yaml": {Data: []byte(minimalConfig)}}}
-	}}
+		return failFS{memRepo()}
+	}
 	r := execute(t, d, &spec.Env{}, "sync")
-	if r.code == 0 || !strings.Contains(r.stderr, "write "+BuildPath) || !strings.Contains(r.stderr, "disk full") {
+	if r.code == 0 || !strings.Contains(r.stderr, "write "+actionPath) || !strings.Contains(r.stderr, "disk full") {
 		t.Errorf("exit %d, stderr %q", r.code, r.stderr)
 	}
 	if opened != "." {
@@ -388,14 +597,12 @@ func TestSyncReportsAFailedWrite(t *testing.T) {
 }
 
 func TestCheckReportsAnUnreadableFile(t *testing.T) {
-	d := Deps{Version: testVersion, FS: func(string) FS {
-		return failFS{fstest.MapFS{
-			".toleo.yaml":                {Data: []byte(minimalConfig)},
-			OrchestratorPath + "/inside": {Data: []byte("a directory where the workflow belongs")},
-		}}
-	}}
+	files := memRepo()
+	files[workflowPath+"/inside"] = &fstest.MapFile{Data: []byte("a directory where the workflow belongs")}
+	d := deps()
+	d.FS = func(string) FS { return failFS{files} }
 	for _, cmd := range []string{"check", "sync"} {
-		if r := execute(t, d, &spec.Env{}, cmd); r.code == 0 || !strings.Contains(r.stderr, "read "+OrchestratorPath) {
+		if r := execute(t, d, &spec.Env{}, cmd); r.code == 0 || !strings.Contains(r.stderr, "read "+workflowPath) {
 			t.Errorf("%s: exit %d, stderr %q", cmd, r.code, r.stderr)
 		}
 	}
@@ -408,11 +615,11 @@ func (failWriter) Write([]byte) (int, error) { return 0, errors.New("closed") }
 
 func TestCheckReportsAFailureToPrint(t *testing.T) {
 	dir := synced(t)
-	r := execute(t, Deps{Version: testVersion}, &spec.Env{WorkDir: dir, Stdout: failWriter{}}, "check")
+	r := execute(t, deps(), &spec.Env{WorkDir: dir, Stdout: failWriter{}}, "check")
 	if r.code == 0 || !strings.Contains(r.stderr, "closed") {
 		t.Errorf("exit %d, stderr %q", r.code, r.stderr)
 	}
-	r = execute(t, Deps{Version: testVersion}, &spec.Env{WorkDir: dir, Stdout: failWriter{}}, "sync")
+	r = execute(t, deps(), &spec.Env{WorkDir: dir, Stdout: failWriter{}}, "sync")
 	if r.code == 0 {
 		t.Errorf("sync: exit %d, stderr %q", r.code, r.stderr)
 	}
@@ -420,18 +627,18 @@ func TestCheckReportsAFailureToPrint(t *testing.T) {
 
 func TestDirFSReportsWhatItCannotWrite(t *testing.T) {
 	dir := newRepo(t, map[string]string{".github": "a file where the directory belongs"})
-	if err := DirFS(dir).WriteFile(OrchestratorPath, []byte("x")); err == nil {
+	if err := DirFS(dir).WriteFile(workflowPath, []byte("x")); err == nil {
 		t.Error("WriteFile under a file succeeded")
 	}
-	dir = newRepo(t, map[string]string{OrchestratorPath + "/inside": "x"})
-	if err := DirFS(dir).WriteFile(OrchestratorPath, []byte("x")); err == nil {
+	dir = newRepo(t, map[string]string{workflowPath + "/inside": "x"})
+	if err := DirFS(dir).WriteFile(workflowPath, []byte("x")); err == nil {
 		t.Error("WriteFile over a directory succeeded")
 	}
 }
 
 func TestHelpDescribesTheGroupAndItsCommands(t *testing.T) {
 	r := execute(t, Deps{}, &spec.Env{}, "--help")
-	for _, s := range []string{"sync", "check", OrchestratorPath, BuildPath, ShipPath} {
+	for _, s := range []string{"sync", "check", "managed", "build and ship"} {
 		if !strings.Contains(r.stdout, s) {
 			t.Errorf("repo --help does not mention %q:\n%s", s, r.stdout)
 		}

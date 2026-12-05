@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+
+	"github.com/pedromvgomes/toleo/internal/platform"
 )
 
 // Status is the state of one rendered file on disk.
@@ -23,7 +25,7 @@ const (
 type Result struct {
 	Path   string
 	Status Status
-	Mode   Mode
+	Mode   platform.Mode
 	// Want is the rendered content.
 	Want []byte
 }
@@ -33,7 +35,7 @@ func (r Result) NeedsWrite() bool { return r.Status != StatusOK }
 
 // Diff compares files with what fsys holds. A scaffold that exists is [StatusOK] whatever its
 // content: it holds the repository's own stage, which no rendering describes.
-func Diff(fsys fs.FS, files []File) ([]Result, error) {
+func Diff(fsys fs.FS, files []platform.File) ([]Result, error) {
 	results := make([]Result, 0, len(files))
 	for _, f := range files {
 		r := Result{Path: f.Path, Mode: f.Mode, Want: f.Content, Status: StatusOK}
@@ -43,7 +45,7 @@ func Diff(fsys fs.FS, files []File) ([]Result, error) {
 			r.Status = StatusMissing
 		case err != nil:
 			return nil, fmt.Errorf("read %s: %w", f.Path, err)
-		case f.Mode == ModeManaged && !bytes.Equal(got, f.Content):
+		case f.Mode == platform.ModeManaged && !bytes.Equal(got, f.Content):
 			r.Status = StatusDrifted
 		}
 		results = append(results, r)

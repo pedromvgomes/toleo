@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -398,21 +399,46 @@ func TestPublishWithoutAPlanHasNothingToRelease(t *testing.T) {
 	}
 }
 
-func TestRepoSyncPinsTheWorkflowsAtTheRunningRelease(t *testing.T) {
+func TestSigningKeyIsTheKeyLineOfTheEmbeddedPublicKey(t *testing.T) {
+	lines := strings.Split(strings.TrimSpace(publicKey), "\n")
+	if got := SigningKey(); got != lines[1] || !strings.HasPrefix(got, "RW") || strings.ContainsAny(got, " \n") {
+		t.Errorf("SigningKey = %q, want the key line %q", got, lines[1])
+	}
+}
+
+func TestRepoSyncRendersTheModulesPipelineWithTheEmbeddedKey(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, ".toleo.yaml"), []byte("version: 1\nmodules:\n  - path: .\n    language: go\n"), 0o644); err != nil {
-		t.Fatal(err)
+	files := map[string]string{
+		".toleo.yaml": "version: 1\nmodules:\n  - path: .\n    language: go\n",
+		"go.mod":      "module example.com/m\n\ngo 1.26\n",
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"remote", "add", "origin", "https://github.com/o/r.git"}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
 	}
 	d := testDeps(t, newServer(t))
 	if got := runIn(t, d, dir, "repo", "sync"); got.code != 0 {
 		t.Fatalf("sync exit code = %d, stderr %q", got.code, got.stderr)
 	}
-	data, err := os.ReadFile(filepath.Join(dir, ".github", "workflows", "toleo.yml"))
+	workflow, err := os.ReadFile(filepath.Join(dir, ".github", "workflows", "toleo.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "uses: pedromvgomes/toleo/.github/workflows/plan.yml@v1\n"; !strings.Contains(string(data), want) {
-		t.Errorf("toleo.yml of %s lacks %q:\n%s", testVersion, want, data)
+	if want := "build-root:\n"; !strings.Contains(string(workflow), want) {
+		t.Errorf("toleo.yml lacks the chain of the root module %q:\n%s", want, workflow)
+	}
+	action, err := os.ReadFile(filepath.Join(dir, ".github", "actions", "toleo", "action.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "TOLEO_PUBLIC_KEY: " + SigningKey() + "\n"; !strings.Contains(string(action), want) {
+		t.Errorf("the install action lacks %q:\n%s", want, action)
 	}
 	if got := runIn(t, d, dir, "repo", "check"); got.code != 0 {
 		t.Errorf("check exit code = %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
