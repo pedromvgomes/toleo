@@ -1,6 +1,6 @@
 # 0028. The release pipeline is a job chain per module over two seams
 
-Status: accepted. Supersedes [0026](0026-the-release-pipeline-is-rendered-into-each-repository.md) in
+Status: accepted, superseded in part by [0029](0029-the-forge-follows-the-release-flow-and-toleo-builds-itself-from-source.md). Supersedes [0026](0026-the-release-pipeline-is-rendered-into-each-repository.md) in
 part, [0022](0022-a-polyglot-release-pipeline-for-any-forge-and-ci.md) in part and
 [0021](0021-build-before-tag-draft-releases-one-shot-module-versions.md) in part.
 
