@@ -1,5 +1,5 @@
 {
-  "schema": 8,
+  "schema": 9,
   "command": "publish",
   "data": {
     "released": [],

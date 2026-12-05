@@ -29,7 +29,7 @@ func TestPrint(t *testing.T) {
 			json:  true,
 			data:  map[string]string{"name": "a"},
 			human: func(io.Writer) error { return errors.New("must not run") },
-			want:  "{\n  \"schema\": 8,\n  \"command\": \"list\",\n  \"data\": {\n    \"name\": \"a\"\n  }\n}\n",
+			want:  "{\n  \"schema\": 9,\n  \"command\": \"list\",\n  \"data\": {\n    \"name\": \"a\"\n  }\n}\n",
 		},
 		{
 			name:  "human output",
@@ -83,19 +83,19 @@ func TestPrintError(t *testing.T) {
 			name: "coded error",
 			json: true,
 			err:  coded,
-			want: "{\n  \"schema\": 8,\n  \"command\": \"show\",\n  \"error\": {\n    \"message\": \"no such module\",\n    \"code\": \"not-found\"\n  }\n}\n",
+			want: "{\n  \"schema\": 9,\n  \"command\": \"show\",\n  \"error\": {\n    \"message\": \"no such module\",\n    \"code\": \"not-found\"\n  }\n}\n",
 		},
 		{
 			name: "wrapped coded error",
 			json: true,
 			err:  fmt.Errorf("wrap: %w", coded),
-			want: "{\n  \"schema\": 8,\n  \"command\": \"show\",\n  \"error\": {\n    \"message\": \"wrap: no such module\",\n    \"code\": \"not-found\"\n  }\n}\n",
+			want: "{\n  \"schema\": 9,\n  \"command\": \"show\",\n  \"error\": {\n    \"message\": \"wrap: no such module\",\n    \"code\": \"not-found\"\n  }\n}\n",
 		},
 		{
 			name: "plain error",
 			json: true,
 			err:  plain,
-			want: "{\n  \"schema\": 8,\n  \"command\": \"show\",\n  \"error\": {\n    \"message\": \"boom\",\n    \"code\": \"internal\"\n  }\n}\n",
+			want: "{\n  \"schema\": 9,\n  \"command\": \"show\",\n  \"error\": {\n    \"message\": \"boom\",\n    \"code\": \"internal\"\n  }\n}\n",
 		},
 		{name: "human mode writes nothing", err: plain},
 	}

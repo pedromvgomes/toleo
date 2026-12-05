@@ -26,10 +26,11 @@ replace example.com/ind v0.1.0 => example.com/fork v0.2.0
 
 func TestLoaderHonoursTheLanguageContract(t *testing.T) {
 	languagetest.Run(t, languagetest.Fixture{
-		Loader:   Loader{},
-		FS:       fstest.MapFS{"libs/a/go.mod": {Data: []byte(sample)}},
-		Module:   config.Module{Path: "libs/a"},
-		Requires: []string{"example.com/other", "example.com/ind"},
+		Loader:    Loader{},
+		FS:        fstest.MapFS{"libs/a/go.mod": {Data: []byte(sample)}},
+		Module:    config.Module{Path: "libs/a"},
+		Requires:  []string{"example.com/other", "example.com/ind"},
+		Toolchain: &language.Toolchain{Name: "go", Version: "1.27.4"},
 	})
 }
 
@@ -59,7 +60,7 @@ func TestLoadReadsTheManifest(t *testing.T) {
 func TestLoadWithoutGoDirectiveLeavesGoVersionEmpty(t *testing.T) {
 	fsys := fstest.MapFS{"go.mod": {Data: []byte("module example.com/r\n")}}
 	got, err := Loader{}.Load(fsys, config.Module{Path: "."})
-	if err != nil || got.GoVersion != "" {
+	if err != nil || got.GoVersion != "" || got.Toolchain != nil {
 		t.Errorf("got %+v, %v", got, err)
 	}
 }

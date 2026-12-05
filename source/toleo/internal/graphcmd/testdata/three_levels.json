@@ -1,5 +1,5 @@
 {
-  "schema": 8,
+  "schema": 9,
   "command": "graph",
   "data": {
     "modules": [
@@ -7,6 +7,10 @@
         "path": "libs/a",
         "module": "example.com/a",
         "go": "1.22",
+        "toolchain": {
+          "name": "go",
+          "version": "1.22"
+        },
         "tag_prefix": "libs/a/",
         "language": "go",
         "distribution": "registry",
@@ -17,6 +21,10 @@
         "path": "libs/b",
         "module": "example.com/b",
         "go": "1.24.1",
+        "toolchain": {
+          "name": "go",
+          "version": "1.24.1"
+        },
         "tag_prefix": "libs/b/",
         "language": "go",
         "distribution": "registry",

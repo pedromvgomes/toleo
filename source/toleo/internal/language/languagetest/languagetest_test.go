@@ -77,6 +77,12 @@ func TestRunPassesAConformingLoader(t *testing.T) {
 	if got := failures(Fixture{Loader: l, Requires: []string{"x"}}); len(got) != 0 {
 		t.Errorf("failures = %v", got)
 	}
+	withTool := newScripted(func(int) (language.Loaded, error) {
+		return language.Loaded{Toolchain: &language.Toolchain{Name: "go", Version: "1.22"}}, nil
+	})
+	if got := failures(Fixture{Loader: withTool, Toolchain: &language.Toolchain{Name: "go", Version: "1.22"}}); len(got) != 0 {
+		t.Errorf("failures = %v", got)
+	}
 	none := newScripted(func(int) (language.Loaded, error) { return language.Loaded{}, nil })
 	if got := failures(Fixture{Loader: none}); len(got) != 0 {
 		t.Errorf("failures = %v", got)
@@ -102,6 +108,12 @@ func TestRunReportsEachBreachOfTheContract(t *testing.T) {
 			return language.Loaded{Name: fmt.Sprint(call)}, nil
 		}), Fixture{}, "Load is not deterministic"},
 		{"requirements differ", newScripted(func(int) (language.Loaded, error) { return language.Loaded{}, nil }), Fixture{Requires: []string{"x"}}, "Load names requirements"},
+		{"toolchain differs", newScripted(func(int) (language.Loaded, error) {
+			return language.Loaded{Toolchain: &language.Toolchain{Name: "go", Version: "1.22"}}, nil
+		}), Fixture{}, "Load reports toolchain"},
+		{"toolchain has no name", newScripted(func(int) (language.Loaded, error) {
+			return language.Loaded{Toolchain: &language.Toolchain{Version: "1.22"}}, nil
+		}), Fixture{Toolchain: &language.Toolchain{Version: "1.22"}}, "Load reports a toolchain without a name"},
 		{"distributions differ", func() scripted {
 			l := newScripted(func(int) (language.Loaded, error) { return language.Loaded{}, nil })
 			l.dist = config.DistributionSet{Default: config.DistributionTag}
