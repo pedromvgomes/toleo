@@ -21,7 +21,13 @@
 #   `level` and `commit`, the release commit to build at.
 # - It uploads one artifact, named by the input `artifact`, laid out `<tag>/<files>`, such as
 #   `libs/a/v0.2.0/a_linux_amd64.tar.gz`. The tag stage of the module attaches each tag's files to
-#   its draft Release. A run that uploads nothing attaches nothing.
+#   its draft Release.
+# - It reports the files it uploaded in the workflow output `assets`: a JSON array of their paths
+#   relative to the artifact root (`<tag>/<file>`), `[]` when it uploads nothing. The tag stage
+#   tags nothing unless exactly those files arrived, so a download that failed or came up short
+#   stops the release before any tag exists. A build that declares no output, or whose output is
+#   not a JSON array, is refused the same way. `upload-artifact` skips hidden files by default,
+#   so a dotfile listed here never arrives.
 #
 # The steps of a build, for one release commit:
 #
@@ -34,6 +40,8 @@
 #     with:
 #       name: ${{ inputs.artifact }}
 #       path: dist/
+#   - the job output `assets` set from the files copied into dist/, and the workflow output of
+#     the same name set to `${{ jobs.build.outputs.assets }}`.
 name: toleo-build
 
 on:
@@ -55,12 +63,21 @@ on:
         description: The name of the artifact that holds the built files, laid out as <tag>/<files>.
         type: string
         required: true
+    outputs:
+      assets:
+        description: The files the build uploaded, as a JSON array of <tag>/<file> paths; [] for none.
+        value: ${{ jobs.build.outputs.assets }}
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      assets: ${{ steps.nothing.outputs.assets }}
     steps:
-      - name: Nothing to build
+      - id: nothing
+        name: Nothing to build
         env:
           MODULE: ${{ inputs.module }}
-        run: echo "toleo-build.yml builds nothing for ${MODULE}; its release is its tag."
+        run: |
+          echo "toleo-build.yml builds nothing for ${MODULE}; its release is its tag."
+          echo 'assets=[]' >> "$GITHUB_OUTPUT"

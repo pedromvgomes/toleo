@@ -24,6 +24,9 @@
 # - It uploads one artifact, named by the input `artifact`, laid out `<tag>/<files>`, such as
 #   `v0.1.0/toleo_linux_amd64.tar.gz`. The tag stage of the module attaches each tag's files to
 #   its draft Release.
+# - It reports the files it uploaded in the workflow output `assets`, a JSON array of their paths
+#   relative to the artifact root (`<tag>/<file>`). The tag stage tags nothing unless exactly
+#   those files arrived. `upload-artifact` skips hidden files, so none is listed here.
 #
 # toleo is the workspace's one module and requires no other workspace module, so a release is
 # at most one entry and the build resolves nothing through the seeded module proxy that
@@ -52,10 +55,16 @@ on:
         description: The name of the artifact that holds the built files, laid out as <tag>/<files>.
         type: string
         required: true
+    outputs:
+      assets:
+        description: The files the build uploaded, as a JSON array of <tag>/<file> paths; [] for none.
+        value: ${{ jobs.build.outputs.assets }}
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      assets: ${{ steps.stage.outputs.assets }}
     steps:
       - id: entry
         name: Read the release to build
@@ -139,6 +148,7 @@ jobs:
           dist=source/toleo/dist
           cp "${dist}"/toleo_*.tar.gz "${dist}/checksums.txt" "${root}/${TAG}/"
           echo "dir=${root}" >> "$GITHUB_OUTPUT"
+          echo "assets=$(cd "$root" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
 
       - id: upload
         name: Upload the release assets

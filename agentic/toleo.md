@@ -191,7 +191,9 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   `ContractLine` the `# toleo-scaffold-contract: N` comment each scaffold carries and `ReadContract`
   reads it back. `githubactions.Renderer` is the GitHub one, rendering `toleo.yml`, the install
   action and the build, ship and validate scaffolds from embedded templates (delimiters `<%` and
-  `%>`, since the scripts hold `[[` and `${{`). Every job that installs toleo runs `toleo repo
+  `%>`, since the scripts hold `[[` and `${{`). The build scaffold reports the files it uploaded in
+  its `assets` output (a JSON array of `<tag>/<file>`, `[]` for none), and the tag job of a module
+  refuses to tag unless the build succeeded and exactly those files arrived. Every job that installs toleo runs `toleo repo
   check` next, a `validate` job calls `toleo-validate.yml` after `release-pr`, and the announce job
   of a module with a toolchain sets it up (`toolchains` maps `go` to a pinned `actions/setup-go`,
   its version read at run time from `toleo graph --json`; an unmapped name is a render error).
@@ -307,7 +309,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
 - `.github/workflows/toleo.yml` is the managed workflow `toleo repo sync` renders here: on a pull
   request or push that changes `.toleo/release.yaml`, and on `workflow_dispatch`, a `plan` job
   splits `publish --plan --json` per module, and each module the plan lists runs `build-<id>`
-  (the repository's `toleo-build.yml`), `tag-<id>` (`publish --assets --module`), `ship-<id>`
+  (the repository's `toleo-build.yml`, which reports the files it uploaded in its `assets` output),
+  `tag-<id>` (a check that exactly those files arrived, then `publish --assets --module`), `ship-<id>`
   (`toleo-ship.yml`) and `announce-<id>` (`publish --finalize --verify --module`), each only after
   the one before it and the same stage of every module it requires. Only `tag` and `announce` hold
   `contents: write` unless a stage's config adds it, and the optional `TOLEO_TOKEN` is the token of

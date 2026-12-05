@@ -356,6 +356,139 @@ func TestTheScaffoldsDeclareEveryInputTheWorkflowPasses(t *testing.T) {
 	}
 }
 
+func TestTheBuildScaffoldDeclaresTheAssetsOutputAtBothLevels(t *testing.T) {
+	files := renderAll(t, diamond(), "o/r")
+	build := parseWorkflow(t, files[BuildPath])
+	call := build.On["workflow_call"].(map[string]any)
+	outputs, ok := call["outputs"].(map[string]any)
+	if !ok {
+		t.Fatalf("%s declares no workflow outputs", BuildPath)
+	}
+	assets, ok := outputs["assets"].(map[string]any)
+	if !ok || assets["value"] != "${{ jobs.build.outputs.assets }}" {
+		t.Errorf("workflow output assets = %v, want the value of the output of the build job", outputs["assets"])
+	}
+	j := build.Jobs["build"]
+	if j.Outputs["assets"] == "" {
+		t.Errorf("the build job declares no assets output: %v", j.Outputs)
+	}
+	var sets bool
+	for _, s := range j.Steps {
+		if strings.Contains(s.Run, "assets=[]") && strings.Contains(s.Run, "$GITHUB_OUTPUT") && j.Outputs["assets"] == "${{ steps."+s.ID+".outputs.assets }}" {
+			sets = true
+		}
+	}
+	if !sets {
+		t.Error("the default build job does not output assets=[] from a step it names")
+	}
+}
+
+func tagStep(t *testing.T, w workflow, name string) (job, step) {
+	t.Helper()
+	j := w.Jobs[name]
+	for _, s := range j.Steps {
+		if s.Name == "Check the built files arrived" {
+			return j, s
+		}
+	}
+	t.Fatalf("%s has no check of the built files", name)
+	return j, step{}
+}
+
+func TestTheTagJobChecksTheBuiltFilesThroughEnvBeforePublishing(t *testing.T) {
+	j, check := tagStep(t, workflowOf(t, diamond()), "tag-libs-b")
+	want := map[string]string{
+		"ASSETS_DIR":   "${{ steps.assets.outputs.dir }}",
+		"BUILD_RESULT": "${{ needs.build-libs-b.result }}",
+		"BUILT_ASSETS": "${{ needs.build-libs-b.outputs.assets }}",
+		"MODULE":       "libs/b",
+	}
+	if !reflect.DeepEqual(check.Env, want) {
+		t.Errorf("env = %v, want %v", check.Env, want)
+	}
+	if strings.Contains(check.Run, "${{") {
+		t.Errorf("the check expands an expression in its script:\n%s", check.Run)
+	}
+	index := func(match func(step) bool) int {
+		for i, s := range j.Steps {
+			if match(s) {
+				return i
+			}
+		}
+		return -1
+	}
+	download := index(func(s step) bool { return strings.HasPrefix(s.Uses, "actions/download-artifact@") })
+	checked := index(func(s step) bool { return s.Name == check.Name })
+	publish := index(func(s step) bool { return strings.Contains(s.Run, "toleo publish --assets") })
+	if download < 0 || publish < 0 || download >= checked || checked >= publish {
+		t.Errorf("download %d, check %d, publish %d: the check belongs between the download and publish", download, checked, publish)
+	}
+}
+
+// runTagCheck runs the check script of the tag job of libs/b with the build result, the build's
+// assets output and the files that arrived, and returns its combined output and its error.
+func runTagCheck(t *testing.T, result, assets string, arrived ...string) (string, error) {
+	t.Helper()
+	_, check := tagStep(t, workflowOf(t, diamond()), "tag-libs-b")
+	dir := t.TempDir()
+	for _, f := range arrived {
+		p := filepath.Join(dir, filepath.FromSlash(f))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("bash", "-e", "-c", check.Run)
+	cmd.Env = append(os.Environ(), "ASSETS_DIR="+dir, "BUILD_RESULT="+result, "BUILT_ASSETS="+assets, "MODULE=libs/b")
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func TestTheTagCheckPassesOnlyWhenExactlyTheBuiltFilesArrived(t *testing.T) {
+	if _, err := exec.LookPath("jq"); err != nil {
+		return
+	}
+	tests := []struct {
+		name    string
+		result  string
+		assets  string
+		arrived []string
+		fail    string
+	}{
+		{"match", "success", `["libs/b/v1.0.0/b.tar.gz","libs/b/v1.0.0/checksums.txt"]`, []string{"libs/b/v1.0.0/checksums.txt", "libs/b/v1.0.0/b.tar.gz"}, ""},
+		{"nothing built, nothing arrived", "success", `[]`, nil, ""},
+		{"a file is missing", "success", `["libs/b/v1.0.0/a","libs/b/v1.0.0/b"]`, []string{"libs/b/v1.0.0/a"}, "differ"},
+		{"a file is extra", "success", `["libs/b/v1.0.0/a"]`, []string{"libs/b/v1.0.0/a", "libs/b/v1.0.0/b"}, "differ"},
+		{"nothing arrived", "success", `["libs/b/v1.0.0/a"]`, nil, "differ"},
+		{"files arrived for an empty list", "success", `[]`, []string{"libs/b/v1.0.0/a"}, "differ"},
+		{"an empty output", "success", ``, nil, "assets output"},
+		{"malformed output", "success", `[not json`, nil, "assets output"},
+		{"output that is not a list of strings", "success", `[1,2]`, nil, "assets output"},
+		{"an object output", "success", `{"a":"b"}`, nil, "assets output"},
+		{"a skipped build", "skipped", `[]`, nil, "did not succeed"},
+		{"a missing build result", "", `[]`, nil, "result: none"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := runTagCheck(t, tt.result, tt.assets, tt.arrived...)
+			if tt.fail == "" {
+				if err != nil {
+					t.Fatalf("%v\n%s", err, out)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("the check passed:\n%s", out)
+			}
+			if !strings.Contains(out, tt.fail) {
+				t.Errorf("output = %q, want it to contain %q", out, tt.fail)
+			}
+		})
+	}
+}
+
 func TestTheTriggersAndTheConcurrencyGroups(t *testing.T) {
 	w := workflowOf(t, diamond())
 	for _, trigger := range []string{"pull_request", "push", "workflow_dispatch"} {

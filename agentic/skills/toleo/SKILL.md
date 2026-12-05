@@ -80,7 +80,8 @@ errors, and `--release` adds the checks that run on the release branch.
 A release is `toleo release`, then merging the pull request it opens. Nothing else:
 
 - **Never create a tag or a GitHub Release by hand**, and never run `toleo publish` outside
-  CI. The merge starts the pipeline `toleo repo sync` generates: it builds the release, then
+  CI. The merge starts the pipeline `toleo repo sync` generates: it builds the release, the build
+  reports the files it uploaded, the tag job refuses to tag unless exactly those files arrived, then
   `toleo publish` tags the merged plan in dependency order, pushes the tags in one atomic push
   and attaches the built files to a draft GitHub Release made from the module's `CHANGELOG.md`
   section, and the Release is published once the repository's ship stage has succeeded.
