@@ -24,6 +24,15 @@ The **Language** of a **Module** that is versioned only by its tags: it has no m
 How consumers obtain a **Module**: `registry`, `assets` or `tag`. It selects which verification applies.
 _Avoid_: Fetchable, artifact kind
 
+**Pipeline**:
+The generated release workflow of a repository: a chain of jobs (build, tag, ship, announce) for each **Module**, gated by the release plan, in which a **Module** waits for the **Modules** it requires.
+
+**Extension point**:
+A stage of the **Pipeline** that toleo calls but the repository owner writes: build, ship and validate. toleo creates each once and never rewrites it; it never builds or tests a **Module** itself.
+
+**Toolchain**:
+What a **Language** needs installed to run its stages, reported by the **Language adapter** and set up by the **CI platform**.
+
 **Forge**:
 Where pull requests, Releases and their assets live.
 
