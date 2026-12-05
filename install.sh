@@ -275,16 +275,23 @@ say "installed $install_dir/$name"
 
 on_path=
 want_dir=$(trim_slash "$install_dir")
-path_ifs=$IFS
-IFS=:
-set -f
-for entry in ${PATH:-}; do
+path_rest=${PATH:-}
+path_more=1
+while [ -n "$path_more" ]; do
+	case $path_rest in
+	*:*)
+		entry=${path_rest%%:*}
+		path_rest=${path_rest#*:}
+		;;
+	*)
+		entry=$path_rest
+		path_more=
+		;;
+	esac
 	if [ "$(trim_slash "$entry")" = "$want_dir" ]; then
 		on_path=1
 	fi
 done
-set +f
-IFS=$path_ifs
 if [ -z "$on_path" ]; then
 	warn "$install_dir is not on PATH; add it to run $name by name"
 fi
@@ -302,11 +309,19 @@ _ci_clean() {
 	case $_ci_in in /*) _ci_root=/ ;; esac
 	_ci_out=
 	_ci_pop=0
-	_ci_ifs=$IFS
-	case $- in *f*) _ci_noglob=1 ;; *) _ci_noglob= ;; esac
-	set -f
-	IFS=/
-	for _ci_el in $_ci_in; do
+	_ci_rest=$_ci_in
+	_ci_more=1
+	while [ -n "$_ci_more" ]; do
+		case $_ci_rest in
+		*/*)
+			_ci_el=${_ci_rest%%/*}
+			_ci_rest=${_ci_rest#*/}
+			;;
+		*)
+			_ci_el=$_ci_rest
+			_ci_more=
+			;;
+		esac
 		case $_ci_el in
 		'' | .) ;;
 		..)
@@ -326,8 +341,6 @@ _ci_clean() {
 			;;
 		esac
 	done
-	IFS=$_ci_ifs
-	[ -n "$_ci_noglob" ] || set +f
 	_ci_out=$_ci_root$_ci_out
 	_ci_clean_out=${_ci_out:-.}
 }
