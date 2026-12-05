@@ -2,6 +2,7 @@ package publish
 
 import (
 	"errors"
+	"github.com/pedromvgomes/toleo/internal/forge"
 	"reflect"
 	"strings"
 	"testing"
@@ -10,9 +11,8 @@ import (
 	"golang.org/x/mod/semver"
 
 	"github.com/pedromvgomes/toleo/internal/config"
+	"github.com/pedromvgomes/toleo/internal/forge/forgetest"
 	"github.com/pedromvgomes/toleo/internal/git/gittest"
-	"github.com/pedromvgomes/toleo/internal/github"
-	"github.com/pedromvgomes/toleo/internal/github/githubtest"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/planfile"
 	"github.com/pedromvgomes/toleo/internal/workspace"
@@ -89,7 +89,7 @@ func newFloatFixture(t *testing.T, mods ...floatModule) (f fixture, start string
 	remote := r.AddBareRemote("origin")
 	r.Run("push", "-q", "origin", "main")
 	r.Run("push", "-q", "origin", "--tags")
-	return fixture{repo: r, remote: remote, gh: githubtest.NewFake(), merged: merged}, start
+	return fixture{repo: r, remote: remote, gh: forgetest.NewFake(), merged: merged}, start
 }
 
 func TestPublishMovesTheFloatingMajorTagOfAReleasedModule(t *testing.T) {
@@ -212,7 +212,7 @@ func floatFake(t *testing.T) (r repo, res Result) {
 }
 
 func (r repo) floatDeps(fx output.Effects) PublishDeps {
-	return PublishDeps{Git: r.git, GitHub: func() (github.Client, error) { return githubtest.NewFake(), nil }, Effects: fx}
+	return PublishDeps{Git: r.git, Forge: func() (forge.Forge, error) { return forgetest.NewFake(), nil }, Effects: fx}
 }
 
 func TestPublishFloatsAfterThePushWithTheReleaseNameAndRunURL(t *testing.T) {

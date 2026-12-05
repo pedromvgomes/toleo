@@ -23,8 +23,9 @@ type Option func(*Fake)
 
 // WithoutDrafts makes the Fake a forge without draft releases: a staged release is held
 // back from FindRelease, which reports it as not found until FinalizeRelease makes it
-// final, and Capabilities reports no DraftReleases. StageRelease of a tag that already
-// has a staged release returns that release, since the forge cannot show it exists.
+// final, and Capabilities reports no DraftReleases. Since the forge cannot show that a
+// staged release exists, StageRelease of a tag that already has one returns it, and
+// PublishRelease of such a tag finalizes it.
 func WithoutDrafts() Option { return func(f *Fake) { f.drafts = false } }
 
 // Fake is an in-memory forge.Forge for one repository. Every call is recorded, and Fail
@@ -253,16 +254,23 @@ func (f *Fake) StageRelease(tag, target, name, body string) (*forge.Release, err
 	return &r, nil
 }
 
-// PublishRelease creates the final release for tag, and errors when tag already has a
-// release, staged or final.
+// PublishRelease creates the final release for tag. It errors when tag already has a
+// release, except in a Fake without drafts, where a release staged under the tag is
+// made final, with its files and the name and body given here.
 func (f *Fake) PublishRelease(tag, target, name, body string) (*forge.Release, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.begin("PublishRelease", tag, target, name, body); err != nil {
 		return nil, err
 	}
-	if _, ok := f.releases[tag]; ok {
-		return nil, fmt.Errorf("forgetest: release for tag %q already exists", tag)
+	if old, ok := f.releases[tag]; ok {
+		if f.drafts || old.Final {
+			return nil, fmt.Errorf("forgetest: release for tag %q already exists", tag)
+		}
+		old.Name, old.Body, old.Final = name, body, true
+		f.releases[tag] = old
+		old = cloneRelease(old)
+		return &old, nil
 	}
 	r := f.create(tag, name, body, true)
 	return &r, nil

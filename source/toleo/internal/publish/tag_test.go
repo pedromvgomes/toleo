@@ -3,13 +3,13 @@ package publish
 import (
 	"bytes"
 	"errors"
+	"github.com/pedromvgomes/toleo/internal/forge"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/pedromvgomes/toleo/internal/forge/forgetest"
 	"github.com/pedromvgomes/toleo/internal/git/gittest"
-	"github.com/pedromvgomes/toleo/internal/github"
-	"github.com/pedromvgomes/toleo/internal/github/githubtest"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/planfile"
 )
@@ -29,18 +29,18 @@ func withChangelogs() repo {
 }
 
 // publishOf determines r's release and publishes it against gh through fx.
-func (r repo) publishOf(t *testing.T, gh github.Client, fx output.Effects, o PublishOptions) (Outcome, error) {
+func (r repo) publishOf(t *testing.T, gh forge.Forge, fx output.Effects, o PublishOptions) (Outcome, error) {
 	t.Helper()
 	res, err := r.determine(t, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Publish(PublishDeps{Git: r.git, GitHub: func() (github.Client, error) { return gh, nil }, Effects: fx}, res, o)
+	return Publish(PublishDeps{Git: r.git, Forge: func() (forge.Forge, error) { return gh, nil }, Effects: fx}, res, o)
 }
 
 func TestPublishTagsInLevelOrderOnTheReleaseCommitAndPushesOnce(t *testing.T) {
 	r := withChangelogs()
-	gh := githubtest.NewFake()
+	gh := forgetest.NewFake()
 	out, err := r.publishOf(t, gh, output.Real{}, PublishOptions{RunURL: "https://github.com/o/r/actions/runs/7"})
 	if err != nil {
 		t.Fatal(err)
@@ -56,9 +56,9 @@ func TestPublishTagsInLevelOrderOnTheReleaseCommitAndPushesOnce(t *testing.T) {
 	if !reflect.DeepEqual(r.git.PushedTags, wantPush) {
 		t.Errorf("pushes = %+v, want one atomic push %+v", r.git.PushedTags, wantPush)
 	}
-	wantCalls := []githubtest.Call{
-		{Method: "CreateRelease", Args: []any{"libs/a/v0.2.0", r.merged, "libs/a v0.2.0", "### Features\n\n- add a", false}},
-		{Method: "CreateRelease", Args: []any{"libs/b/v0.2.0", r.merged, "libs/b v0.2.0", "### Dependencies\n\n- example.com/a v0.2.0", false}},
+	wantCalls := []forgetest.Call{
+		{Method: "PublishRelease", Args: []any{"libs/a/v0.2.0", r.merged, "libs/a v0.2.0", "### Features\n\n- add a"}},
+		{Method: "PublishRelease", Args: []any{"libs/b/v0.2.0", r.merged, "libs/b v0.2.0", "### Dependencies\n\n- example.com/a v0.2.0"}},
 	}
 	if got := gh.Calls(); !reflect.DeepEqual(got, wantCalls) {
 		t.Errorf("GitHub calls = %+v, want %+v", got, wantCalls)
@@ -72,7 +72,7 @@ func TestPublishTagsInLevelOrderOnTheReleaseCommitAndPushesOnce(t *testing.T) {
 
 func TestPublishWithoutARunURLTagsWithTheNameAlone(t *testing.T) {
 	r := withChangelogs()
-	if _, err := r.publishOf(t, githubtest.NewFake(), output.Real{}, PublishOptions{}); err != nil {
+	if _, err := r.publishOf(t, forgetest.NewFake(), output.Real{}, PublishOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if m := r.git.CreatedTags[0].Message; m != "libs/a v0.2.0" {
@@ -83,7 +83,7 @@ func TestPublishWithoutARunURLTagsWithTheNameAlone(t *testing.T) {
 func TestPublishSweepsAnExistingTagWithoutARelease(t *testing.T) {
 	r := withChangelogs()
 	r.git.AddTag("libs/a/v0.2.0", r.merged)
-	gh := githubtest.NewFake()
+	gh := forgetest.NewFake()
 	out, err := r.publishOf(t, gh, output.Real{}, PublishOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -95,9 +95,9 @@ func TestPublishSweepsAnExistingTagWithoutARelease(t *testing.T) {
 		len(out.Released) != 1 || out.Released[0].Tag != "libs/b/v0.2.0" {
 		t.Errorf("outcome = %+v, want libs/a swept and libs/b released", out)
 	}
-	created := gh.CallsTo("CreateRelease")
+	created := gh.CallsTo("PublishRelease")
 	if len(created) != 2 || created[0].Args[0] != "libs/a/v0.2.0" || created[0].Args[1] != r.merged || created[0].Args[3] != "### Features\n\n- add a" {
-		t.Errorf("CreateRelease calls = %+v, want libs/a's first with its changelog section", created)
+		t.Errorf("PublishRelease calls = %+v, want libs/a's first with its changelog section", created)
 	}
 }
 
@@ -105,9 +105,9 @@ func TestPublishLeavesTagsWithReleasesAlone(t *testing.T) {
 	r := withChangelogs()
 	r.git.AddTag("libs/a/v0.2.0", r.merged)
 	r.git.AddTag("libs/b/v0.2.0", r.merged)
-	gh := githubtest.NewFake()
+	gh := forgetest.NewFake()
 	for _, tag := range []string{"libs/a/v0.2.0", "libs/b/v0.2.0"} {
-		if _, err := gh.CreateRelease(tag, r.merged, tag, "", false); err != nil {
+		if _, err := gh.PublishRelease(tag, r.merged, tag, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -118,15 +118,15 @@ func TestPublishLeavesTagsWithReleasesAlone(t *testing.T) {
 	if len(out.Released) != 0 || len(out.Swept) != 0 || out.Released == nil || out.Swept == nil {
 		t.Errorf("outcome = %+v, want empty lists", out)
 	}
-	if len(r.git.CreatedTags) != 0 || len(r.git.PushedTags) != 0 || len(gh.CallsTo("CreateRelease")) != 2 {
-		t.Errorf("tags %+v, pushes %+v, releases %+v: want nothing more created", r.git.CreatedTags, r.git.PushedTags, gh.CallsTo("CreateRelease"))
+	if len(r.git.CreatedTags) != 0 || len(r.git.PushedTags) != 0 || len(gh.CallsTo("PublishRelease")) != 2 {
+		t.Errorf("tags %+v, pushes %+v, releases %+v: want nothing more created", r.git.CreatedTags, r.git.PushedTags, gh.CallsTo("PublishRelease"))
 	}
 }
 
 func TestPublishWithNothingPlannedNeverReachesGitHub(t *testing.T) {
 	out, err := Publish(PublishDeps{
 		Git:     gittest.NewFake(),
-		GitHub:  func() (github.Client, error) { return nil, errors.New("must not be called") },
+		Forge:   func() (forge.Forge, error) { return nil, errors.New("must not be called") },
 		Effects: output.Real{},
 	}, Result{Releases: []Release{}}, PublishOptions{})
 	if err != nil || out.Released == nil || out.Swept == nil || len(out.Released)+len(out.Swept) != 0 {
@@ -137,7 +137,7 @@ func TestPublishWithNothingPlannedNeverReachesGitHub(t *testing.T) {
 func TestPublishDryRunChangesNothing(t *testing.T) {
 	r := withChangelogs()
 	r.git.AddTag("libs/a/v0.2.0", r.merged)
-	gh := githubtest.NewFake()
+	gh := forgetest.NewFake()
 	var printed bytes.Buffer
 	out, err := r.publishOf(t, gh, output.NewDryRun(&printed), PublishOptions{})
 	if err != nil {
@@ -167,22 +167,22 @@ func TestPublishDryRunChangesNothing(t *testing.T) {
 // libs/b pending, so every lookup precedes a change that must not happen.
 func TestPublishChangesNothingWhenALookupFails(t *testing.T) {
 	tests := map[string]struct {
-		setup func(r repo, gh *githubtest.Fake)
+		setup func(r repo, gh *forgetest.Fake)
 		code  string
 		parts []string
 	}{
 		"release lookup": {
-			setup: func(_ repo, gh *githubtest.Fake) { gh.Fail("FindRelease", errors.New("rate limited")) },
+			setup: func(_ repo, gh *forgetest.Fake) { gh.Fail("FindRelease", errors.New("rate limited")) },
 			code:  CodeGitHub,
 			parts: []string{"libs/a/v0.2.0", "rate limited"},
 		},
 		"missing changelog": {
-			setup: func(r repo, _ *githubtest.Fake) { r.git.FailNext("ShowFile", errors.New("no such path")) },
+			setup: func(r repo, _ *forgetest.Fake) { r.git.FailNext("ShowFile", errors.New("no such path")) },
 			code:  CodeNotes,
 			parts: []string{"libs/a/CHANGELOG.md", "no such path"},
 		},
 		"missing section": {
-			setup: func(r repo, _ *githubtest.Fake) {
+			setup: func(r repo, _ *forgetest.Fake) {
 				r.git.SetFile(r.merged, "libs/b/CHANGELOG.md", []byte("# Changelog\n\n## v0.1.0\n"))
 			},
 			code:  CodeNotes,
@@ -193,16 +193,16 @@ func TestPublishChangesNothingWhenALookupFails(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := withChangelogs()
 			r.git.AddTag("libs/a/v0.2.0", r.merged)
-			gh := githubtest.NewFake()
+			gh := forgetest.NewFake()
 			res, err := r.determine(t, Options{})
 			if err != nil {
 				t.Fatal(err)
 			}
 			tt.setup(r, gh)
-			_, err = Publish(PublishDeps{Git: r.git, GitHub: func() (github.Client, error) { return gh, nil }, Effects: output.Real{}}, res, PublishOptions{})
+			_, err = Publish(PublishDeps{Git: r.git, Forge: func() (forge.Forge, error) { return gh, nil }, Effects: output.Real{}}, res, PublishOptions{})
 			wantCode(t, err, tt.code, tt.parts...)
-			if len(r.git.CreatedTags) != 0 || len(gh.CallsTo("CreateRelease")) != 0 {
-				t.Errorf("tags %+v, releases %+v: want nothing changed", r.git.CreatedTags, gh.CallsTo("CreateRelease"))
+			if len(r.git.CreatedTags) != 0 || len(gh.CallsTo("PublishRelease")) != 0 {
+				t.Errorf("tags %+v, releases %+v: want nothing changed", r.git.CreatedTags, gh.CallsTo("PublishRelease"))
 			}
 		})
 	}
@@ -214,7 +214,7 @@ func TestPublishReportsAGitHubClientThatCannotBeBuilt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = Publish(PublishDeps{Git: r.git, GitHub: func() (github.Client, error) { return nil, errors.New("no token") }, Effects: output.Real{}}, res, PublishOptions{})
+	_, err = Publish(PublishDeps{Git: r.git, Forge: func() (forge.Forge, error) { return nil, errors.New("no token") }, Effects: output.Real{}}, res, PublishOptions{})
 	wantCode(t, err, CodeGitHub, "no token")
 	if len(r.git.CreatedTags) != 0 {
 		t.Errorf("created tags = %+v, want none", r.git.CreatedTags)
@@ -223,18 +223,18 @@ func TestPublishReportsAGitHubClientThatCannotBeBuilt(t *testing.T) {
 
 func TestPublishReportsAFailingChange(t *testing.T) {
 	tests := map[string]struct {
-		fail  func(r repo, gh *githubtest.Fake)
+		fail  func(r repo, gh *forgetest.Fake)
 		code  string
 		parts []string
 	}{
-		"tag":     {func(r repo, _ *githubtest.Fake) { r.git.FailNext("CreateAnnotatedTag", errors.New("tag refused")) }, CodeGit, []string{"tag refused"}},
-		"push":    {func(r repo, _ *githubtest.Fake) { r.git.FailNext("PushTags", errors.New("push rejected")) }, CodeGit, []string{"push rejected"}},
-		"release": {func(_ repo, gh *githubtest.Fake) { gh.Fail("CreateRelease", errors.New("forbidden")) }, CodeGitHub, []string{"libs/a/v0.2.0", "forbidden", "next run"}},
+		"tag":     {func(r repo, _ *forgetest.Fake) { r.git.FailNext("CreateAnnotatedTag", errors.New("tag refused")) }, CodeGit, []string{"tag refused"}},
+		"push":    {func(r repo, _ *forgetest.Fake) { r.git.FailNext("PushTags", errors.New("push rejected")) }, CodeGit, []string{"push rejected"}},
+		"release": {func(_ repo, gh *forgetest.Fake) { gh.Fail("PublishRelease", errors.New("forbidden")) }, CodeGitHub, []string{"libs/a/v0.2.0", "forbidden", "next run"}},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			r := withChangelogs()
-			gh := githubtest.NewFake()
+			gh := forgetest.NewFake()
 			tt.fail(r, gh)
 			_, err := r.publishOf(t, gh, output.Real{}, PublishOptions{})
 			wantCode(t, err, tt.code, tt.parts...)
@@ -270,7 +270,7 @@ func TestPublishDeletesTheTagsItCreatedWhenTaggingOrPushingFails(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			r := withChangelogs()
-			gh := githubtest.NewFake()
+			gh := forgetest.NewFake()
 			res, err := r.determine(t, Options{})
 			if err != nil {
 				t.Fatal(err)
@@ -279,7 +279,7 @@ func TestPublishDeletesTheTagsItCreatedWhenTaggingOrPushingFails(t *testing.T) {
 				r.git.FailNext("PushTags", errors.New("push rejected"))
 			}
 			g := failingTag{Fake: r.git, name: tt.failTag}
-			_, err = Publish(PublishDeps{Git: g, GitHub: func() (github.Client, error) { return gh, nil }, Effects: output.Real{}}, res, PublishOptions{})
+			_, err = Publish(PublishDeps{Git: g, Forge: func() (forge.Forge, error) { return gh, nil }, Effects: output.Real{}}, res, PublishOptions{})
 			wantCode(t, err, CodeGit, tt.part)
 			if !reflect.DeepEqual(r.git.DeletedTags, tt.deleted) {
 				t.Errorf("deleted tags = %v, want %v", r.git.DeletedTags, tt.deleted)
@@ -288,8 +288,8 @@ func TestPublishDeletesTheTagsItCreatedWhenTaggingOrPushingFails(t *testing.T) {
 			if err != nil || len(again.Pending()) != 2 {
 				t.Errorf("next run finds %+v, %v; want both releases pending", again.Releases, err)
 			}
-			if n := len(gh.CallsTo("CreateRelease")); n != 0 {
-				t.Errorf("CreateRelease calls = %d, want none", n)
+			if n := len(gh.CallsTo("PublishRelease")); n != 0 {
+				t.Errorf("PublishRelease calls = %d, want none", n)
 			}
 		})
 	}
@@ -299,7 +299,7 @@ func TestPublishNamesTheTagsItCannotDeleteAfterAFailedPush(t *testing.T) {
 	r := withChangelogs()
 	r.git.FailNext("PushTags", errors.New("push rejected"))
 	r.git.FailNext("DeleteTag", errors.New("locked"))
-	_, err := r.publishOf(t, githubtest.NewFake(), output.Real{}, PublishOptions{})
+	_, err := r.publishOf(t, forgetest.NewFake(), output.Real{}, PublishOptions{})
 	wantCode(t, err, CodeGit, "push rejected", "libs/a/v0.2.0 (locked)", "delete them before the next run")
 	var oe *output.Error
 	if errors.As(err, &oe) && strings.Contains(oe.Message, "libs/b/v0.2.0") {
@@ -312,13 +312,13 @@ func TestPublishNamesTheTagsItCannotDeleteAfterAFailedPush(t *testing.T) {
 
 func TestPublishReportsAFailingDryRunWriter(t *testing.T) {
 	r := withChangelogs()
-	_, err := r.publishOf(t, githubtest.NewFake(), output.NewDryRun(failWriter{}), PublishOptions{})
+	_, err := r.publishOf(t, forgetest.NewFake(), output.NewDryRun(failWriter{}), PublishOptions{})
 	wantCode(t, err, CodeGit, "disk full")
 
 	r = withChangelogs()
 	r.git.AddTag("libs/a/v0.2.0", r.merged)
 	r.git.AddTag("libs/b/v0.2.0", r.merged)
-	_, err = r.publishOf(t, githubtest.NewFake(), output.NewDryRun(failWriter{}), PublishOptions{})
+	_, err = r.publishOf(t, forgetest.NewFake(), output.NewDryRun(failWriter{}), PublishOptions{})
 	if err == nil || !strings.Contains(err.Error(), "disk full") {
 		t.Errorf("err = %v, want the writer's failure", err)
 	}
@@ -369,15 +369,15 @@ func TestPublishTagsAGenericModuleAndCreatesItsRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gh := githubtest.NewFake()
-	out, err := Publish(PublishDeps{Git: g, GitHub: func() (github.Client, error) { return gh, nil }, Effects: output.Real{}}, res, PublishOptions{})
+	gh := forgetest.NewFake()
+	out, err := Publish(PublishDeps{Git: g, Forge: func() (forge.Forge, error) { return gh, nil }, Effects: output.Real{}}, res, PublishOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := []gittest.CreatedTag{{Name: "docs/v2.1.0", Commit: merged, Message: "docs v2.1.0"}}; !reflect.DeepEqual(g.CreatedTags, want) {
 		t.Errorf("created tags = %+v, want %+v", g.CreatedTags, want)
 	}
-	wantCalls := []githubtest.Call{{Method: "CreateRelease", Args: []any{"docs/v2.1.0", merged, "docs v2.1.0", "### Features\n\n- more docs", false}}}
+	wantCalls := []forgetest.Call{{Method: "PublishRelease", Args: []any{"docs/v2.1.0", merged, "docs v2.1.0", "### Features\n\n- more docs"}}}
 	if got := gh.Calls(); !reflect.DeepEqual(got, wantCalls) {
 		t.Errorf("GitHub calls = %+v, want %+v", got, wantCalls)
 	}

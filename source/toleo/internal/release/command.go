@@ -13,6 +13,7 @@ import (
 
 	"go.vipengele.org/cli/spec"
 
+	"github.com/pedromvgomes/toleo/internal/forge"
 	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/github"
 	"github.com/pedromvgomes/toleo/internal/output"
@@ -121,16 +122,16 @@ type CommandDeps struct {
 	Run git.Runner
 	// Now is the time the release notes are dated with. Nil means [time.Now].
 	Now func() time.Time
-	// GitHub returns the client of the repository at dir, which run runs git in and getenv
+	// Forge returns the forge client of the repository at dir, which run runs git in and getenv
 	// reads the environment of. Nil means [NewGitHub].
-	GitHub func(dir string, run git.Runner, getenv func(string) string) (github.Client, error)
+	Forge func(dir string, run git.Runner, getenv func(string) string) (forge.Forge, error)
 }
 
-// NewGitHub returns a client of the GitHub REST API for the repository GITHUB_REPOSITORY
+// NewGitHub returns a [forge.Forge] over the GitHub REST API for the repository GITHUB_REPOSITORY
 // names, else the one the URL of the origin remote of the repository at dir points to. It
 // authenticates as the person running toleo: with GH_TOKEN, else GITHUB_TOKEN, else the
 // token `gh auth token` prints.
-func NewGitHub(dir string, run git.Runner, getenv func(string) string) (github.Client, error) {
+func NewGitHub(dir string, run git.Runner, getenv func(string) string) (forge.Forge, error) {
 	repo, err := github.ResolveRepo(getenv, func() (string, error) {
 		out, err := gitIn(run, dir, "remote", "get-url", Remote)
 		return strings.TrimSpace(string(out)), err
@@ -212,16 +213,16 @@ func run(d CommandDeps, inv *spec.Invocation) (Report, error) {
 		return reportOf(res, w.Changes(), dry), nil
 	}
 
-	newGitHub := d.GitHub
-	if newGitHub == nil {
-		newGitHub = NewGitHub
+	newForge := d.Forge
+	if newForge == nil {
+		newForge = NewGitHub
 	}
 	getenv := func(key string) string {
 		v, _ := inv.Env.LookupEnv(key)
 		return v
 	}
-	gh := func() (github.Client, error) { return newGitHub(dir, runner, getenv) }
-	op, err := Open(OpenDeps{Deps: deps, Changes: w.Changes, GitHub: gh, Effects: fx}, OpenOptions{Base: BaseFlag.Get(inv)})
+	gh := func() (forge.Forge, error) { return newForge(dir, runner, getenv) }
+	op, err := Open(OpenDeps{Deps: deps, Changes: w.Changes, Forge: gh, Effects: fx}, OpenOptions{Base: BaseFlag.Get(inv)})
 	if err != nil {
 		return Report{}, classify(err)
 	}

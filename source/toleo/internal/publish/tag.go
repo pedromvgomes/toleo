@@ -5,8 +5,8 @@ import (
 	"path"
 	"strings"
 
+	"github.com/pedromvgomes/toleo/internal/forge"
 	"github.com/pedromvgomes/toleo/internal/git"
-	"github.com/pedromvgomes/toleo/internal/github"
 	"github.com/pedromvgomes/toleo/internal/notes"
 	"github.com/pedromvgomes/toleo/internal/output"
 )
@@ -28,9 +28,9 @@ const Remote = "origin"
 type PublishDeps struct {
 	// Git is the repository's git. Tags are created in it and pushed from it.
 	Git git.Git
-	// GitHub returns the client the GitHub Releases are read and created
-	// through. It is called only when the plan releases something.
-	GitHub func() (github.Client, error)
+	// Forge returns the client the Releases are read and created through. It
+	// is called only when the plan releases something.
+	Forge func() (forge.Forge, error)
 	// Effects runs every change: the tags, the push, the GitHub Releases and
 	// the floating tags.
 	// Under [output.DryRun] none of them happens.
@@ -100,11 +100,11 @@ func Publish(d PublishDeps, res Result, o PublishOptions) (Outcome, error) {
 	if len(res.Releases) == 0 {
 		return out, nil
 	}
-	gh, err := d.GitHub()
+	gh, err := d.Forge()
 	if err != nil {
 		return Outcome{}, githubError(err)
 	}
-	st, err := Plan(func() (github.Client, error) { return gh, nil }, res)
+	st, err := Plan(func() (forge.Forge, error) { return gh, nil }, res)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -147,7 +147,7 @@ func githubError(err error) error {
 
 // notesOf returns, per tag, the release notes of every release of rels whose
 // GitHub Release is to be created: those found holds no Release for.
-func notesOf(g git.Git, commit string, rels []Release, found map[string]*github.Release) (map[string]string, error) {
+func notesOf(g git.Git, commit string, rels []Release, found map[string]*forge.Release) (map[string]string, error) {
 	bodies := map[string]string{}
 	for _, r := range rels {
 		if found[r.Tag] != nil {
@@ -166,19 +166,19 @@ func notesOf(g git.Git, commit string, rels []Release, found map[string]*github.
 // draft, or creates r's Release published with body as its notes when rel is
 // nil. The tags are pushed by then, so a failure says that the next run
 // finishes the job.
-func finish(d PublishDeps, gh github.Client, res Result, r Release, rel *github.Release, body string) (Published, error) {
+func finish(d PublishDeps, gh forge.Forge, res Result, r Release, rel *forge.Release, body string) (Published, error) {
 	p := Published{Release: r}
 	verb, desc := "create", fmt.Sprintf("create release %q for %s", releaseName(r, res), r.Tag)
 	if rel != nil {
 		verb, desc = "publish", "publish the draft release of "+r.Tag
 	}
 	err := d.Effects.Do(desc, func() error {
-		var made *github.Release
+		var made *forge.Release
 		var err error
 		if rel != nil {
-			made, err = gh.PublishRelease(rel.ID)
+			made, err = gh.FinalizeRelease(*rel)
 		} else {
-			made, err = gh.CreateRelease(r.Tag, res.Commit, releaseName(r, res), body, false)
+			made, err = gh.PublishRelease(r.Tag, res.Commit, releaseName(r, res), body)
 		}
 		if err != nil {
 			return err

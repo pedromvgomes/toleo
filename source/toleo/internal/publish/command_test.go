@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"github.com/pedromvgomes/toleo/internal/forge"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,10 +15,9 @@ import (
 	cli "go.vipengele.org/cli/core"
 	"go.vipengele.org/cli/spec"
 
+	"github.com/pedromvgomes/toleo/internal/forge/forgetest"
 	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/git/gittest"
-	"github.com/pedromvgomes/toleo/internal/github"
-	"github.com/pedromvgomes/toleo/internal/github/githubtest"
 	"github.com/pedromvgomes/toleo/internal/planfile"
 )
 
@@ -74,15 +74,15 @@ func executeTo(t *testing.T, stdout io.Writer, d CommandDeps, dir string, env ma
 type fixture struct {
 	repo   *gittest.Repo
 	remote string
-	gh     *githubtest.Fake
+	gh     *forgetest.Fake
 	// merged is the commit that merged the plan.
 	merged string
 }
 
 func (f fixture) deps() CommandDeps {
 	return CommandDeps{
-		Run:    f.repo.Runner(),
-		GitHub: func(string, git.Runner, func(string) string) (github.Client, error) { return f.gh, nil },
+		Run:   f.repo.Runner(),
+		Forge: func(string, git.Runner, func(string) string) (forge.Forge, error) { return f.gh, nil },
 	}
 }
 
@@ -138,7 +138,7 @@ func newFixture(t *testing.T, edit func(*planfile.File)) fixture {
 
 	remote := r.AddBareRemote("origin")
 	r.Run("push", "-q", "origin", "main")
-	return fixture{repo: r, remote: remote, gh: githubtest.NewFake(), merged: merged}
+	return fixture{repo: r, remote: remote, gh: forgetest.NewFake(), merged: merged}
 }
 
 func writePlan(t *testing.T, r *gittest.Repo, f planfile.File) {
@@ -185,10 +185,10 @@ func TestPublishTagsThePlanCommitAndPushesToOrigin(t *testing.T) {
 	if msg := f.repo.Run("tag", "-l", "--format=%(contents)", "services/b/v0.1.1"); msg != "services/b v0.1.1" {
 		t.Errorf("tag message = %q", msg)
 	}
-	created := f.gh.CallsTo("CreateRelease")
+	created := f.gh.CallsTo("PublishRelease")
 	if len(created) != 2 || created[0].Args[0] != "libs/a/v0.2.0" || created[0].Args[1] != f.merged ||
 		created[0].Args[3] != "### Features\n\n- add a" || created[1].Args[2] != "services/b v0.1.1" {
-		t.Errorf("CreateRelease calls = %+v", created)
+		t.Errorf("PublishRelease calls = %+v", created)
 	}
 }
 
@@ -201,8 +201,8 @@ func TestPublishSecondRunCreatesNothing(t *testing.T) {
 	if got.code != 0 || got.stdout != "nothing to release\n" {
 		t.Errorf("second run = %+v, want exit 0 and nothing to release", got)
 	}
-	if n := len(f.gh.CallsTo("CreateRelease")); n != 2 {
-		t.Errorf("CreateRelease calls = %d, want the first run's 2 alone", n)
+	if n := len(f.gh.CallsTo("PublishRelease")); n != 2 {
+		t.Errorf("PublishRelease calls = %d, want the first run's 2 alone", n)
 	}
 }
 
@@ -218,7 +218,7 @@ func TestPublishPrintsTheReleasesItCreates(t *testing.T) {
 
 func TestPublishSweepsTheReleasesAFailedRunLeftMissing(t *testing.T) {
 	f := newFixture(t, nil)
-	f.gh.Fail("CreateRelease", errors.New("service unavailable"))
+	f.gh.Fail("PublishRelease", errors.New("service unavailable"))
 	got := f.run(t)
 	if got.code == 0 || !strings.Contains(got.stderr, "service unavailable") || !strings.Contains(got.stderr, "next run") {
 		t.Fatalf("failing run = %+v, want a non-zero exit naming the GitHub failure", got)
@@ -227,14 +227,14 @@ func TestPublishSweepsTheReleasesAFailedRunLeftMissing(t *testing.T) {
 		t.Fatal("the tags are not on origin after the push")
 	}
 
-	f.gh.Fail("CreateRelease", nil)
+	f.gh.Fail("PublishRelease", nil)
 	got = f.run(t)
 	want := "created the missing release of libs/a/v0.2.0: https://github.com/fake/repo/releases/tag/libs/a/v0.2.0\n" +
 		"created the missing release of services/b/v0.1.1: https://github.com/fake/repo/releases/tag/services/b/v0.1.1\n"
 	if got.code != 0 || got.stdout != want {
 		t.Errorf("sweeping run = %+v, want %q", got, want)
 	}
-	created := f.gh.CallsTo("CreateRelease")
+	created := f.gh.CallsTo("PublishRelease")
 	if last := created[len(created)-1]; last.Args[3] != "### Dependencies\n\n- example.com/a v0.2.0" {
 		t.Errorf("swept release body = %q, want the changelog section", last.Args[3])
 	}
@@ -255,8 +255,8 @@ func TestPublishPushIsAtomic(t *testing.T) {
 	if at := f.remoteTag("libs/a/v0.2.0"); at != "" {
 		t.Errorf("libs/a/v0.2.0 reached origin at %s although the push of services/b/v0.1.1 was rejected", at)
 	}
-	if n := len(f.gh.CallsTo("CreateRelease")); n != 0 {
-		t.Errorf("CreateRelease calls = %d, want none after a failed push", n)
+	if n := len(f.gh.CallsTo("PublishRelease")); n != 0 {
+		t.Errorf("PublishRelease calls = %d, want none after a failed push", n)
 	}
 }
 
@@ -283,9 +283,9 @@ func TestPublishRerunAfterAFailedPushTagsThePlanCommit(t *testing.T) {
 			t.Errorf("%s on origin is at %q, want the plan commit %s", tag, at, f.merged)
 		}
 	}
-	created := f.gh.CallsTo("CreateRelease")
+	created := f.gh.CallsTo("PublishRelease")
 	if len(created) != 2 || created[0].Args[1] != f.merged || created[1].Args[1] != f.merged {
-		t.Errorf("CreateRelease calls = %+v, want both targeting the plan commit", created)
+		t.Errorf("PublishRelease calls = %+v, want both targeting the plan commit", created)
 	}
 }
 
@@ -378,7 +378,7 @@ func TestPublishEmptyTagPrefixTagsBareVersions(t *testing.T) {
 	}})
 	merged := r.Commit("chore(release): a@v0.1.0", planfile.FileName)
 	remote := r.AddBareRemote("origin")
-	f := fixture{repo: r, remote: remote, gh: githubtest.NewFake(), merged: merged}
+	f := fixture{repo: r, remote: remote, gh: forgetest.NewFake(), merged: merged}
 
 	if got := f.run(t); got.code != 0 {
 		t.Fatalf("run = %+v", got)
@@ -386,9 +386,9 @@ func TestPublishEmptyTagPrefixTagsBareVersions(t *testing.T) {
 	if at := f.remoteTag("v0.1.0"); at != merged {
 		t.Errorf("v0.1.0 on origin is at %q, want %s", at, merged)
 	}
-	created := f.gh.CallsTo("CreateRelease")
+	created := f.gh.CallsTo("PublishRelease")
 	if len(created) != 1 || created[0].Args[0] != "v0.1.0" || created[0].Args[1] != merged || created[0].Args[2] != "v0.1.0" || created[0].Args[3] != "- start" {
-		t.Errorf("CreateRelease calls = %+v, want release v0.1.0 named v0.1.0", created)
+		t.Errorf("PublishRelease calls = %+v, want release v0.1.0 named v0.1.0", created)
 	}
 }
 
@@ -627,8 +627,8 @@ func TestPublishVerifyOnlyVerifiesTheTagsAndPublishesNothing(t *testing.T) {
 			t.Errorf("%q ran go %d times, want a download per tag", args, len(run.calls))
 		}
 	}
-	if n := len(f.gh.CallsTo("CreateRelease")); n != 2 {
-		t.Errorf("CreateRelease calls = %d, want the publish's 2 alone", n)
+	if n := len(f.gh.CallsTo("PublishRelease")); n != 2 {
+		t.Errorf("PublishRelease calls = %d, want the publish's 2 alone", n)
 	}
 
 	got := execute(t, f.verifyDeps(t, &fakeGo{respond: releasedServed}, newClock()), f.repo.Path(), nil, "--verify-only", "--tags", "libs/a/v0.2.0")

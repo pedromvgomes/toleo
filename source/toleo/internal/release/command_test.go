@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"github.com/pedromvgomes/toleo/internal/forge"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -17,10 +18,10 @@ import (
 	cli "go.vipengele.org/cli/core"
 	"go.vipengele.org/cli/spec"
 
+	"github.com/pedromvgomes/toleo/internal/forge/forgetest"
 	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/git/gittest"
 	"github.com/pedromvgomes/toleo/internal/github"
-	"github.com/pedromvgomes/toleo/internal/github/githubtest"
 	"github.com/pedromvgomes/toleo/internal/output"
 )
 
@@ -481,20 +482,20 @@ func TestDiffOpsMatchesTheFullTableEditScript(t *testing.T) {
 
 // prRepo returns the command repository with a bare origin that holds main and names it
 // the default branch, and the GitHub fake the command reaches.
-func prRepo(t *testing.T) (*gittest.Repo, string, *githubtest.Fake) {
+func prRepo(t *testing.T) (*gittest.Repo, string, *forgetest.Fake) {
 	t.Helper()
 	r := commandRepo(t)
 	remote := r.AddBareRemote("origin")
 	r.Run("push", "-q", "origin", "main")
 	r.Run("remote", "set-head", "origin", "main")
-	return r, remote, githubtest.NewFake()
+	return r, remote, forgetest.NewFake()
 }
 
-func prDeps(r *gittest.Repo, gh *githubtest.Fake) CommandDeps {
+func prDeps(r *gittest.Repo, gh *forgetest.Fake) CommandDeps {
 	return CommandDeps{
 		Run: r.Runner(),
 		Now: func() time.Time { return commandNow },
-		GitHub: func(string, git.Runner, func(string) string) (github.Client, error) {
+		Forge: func(string, git.Runner, func(string) string) (forge.Forge, error) {
 			return gh, nil
 		},
 	}
@@ -661,7 +662,7 @@ func TestReleaseWithNothingToReleaseOpensNoPullRequest(t *testing.T) {
 func TestReleaseReportsAGitHubClientThatCannotBeMadeBeforePushingAnything(t *testing.T) {
 	r, remote, _ := prRepo(t)
 	d := prDeps(r, nil)
-	d.GitHub = func(string, git.Runner, func(string) string) (github.Client, error) {
+	d.Forge = func(string, git.Runner, func(string) string) (forge.Forge, error) {
 		return nil, github.ErrNoToken
 	}
 	got := executeWith(t, d, r.Path(), "--yes", "--json")
@@ -681,7 +682,7 @@ func TestReleaseWithoutATokenReportsADirtyTreeFirst(t *testing.T) {
 	r, _, _ := prRepo(t)
 	r.Write("stray.txt", "x\n")
 	d := prDeps(r, nil)
-	d.GitHub = func(string, git.Runner, func(string) string) (github.Client, error) {
+	d.Forge = func(string, git.Runner, func(string) string) (forge.Forge, error) {
 		return nil, github.ErrNoToken
 	}
 	got := executeWith(t, d, r.Path(), "--yes", "--json")
@@ -694,7 +695,7 @@ func TestReleaseReachesGitHubWithTheEnvironmentOfTheInvocation(t *testing.T) {
 	r, _, gh := prRepo(t)
 	d := prDeps(r, gh)
 	var token string
-	d.GitHub = func(_ string, _ git.Runner, getenv func(string) string) (github.Client, error) {
+	d.Forge = func(_ string, _ git.Runner, getenv func(string) string) (forge.Forge, error) {
 		token = getenv("GH_TOKEN")
 		return gh, nil
 	}

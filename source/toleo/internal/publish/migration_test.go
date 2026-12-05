@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pedromvgomes/toleo/internal/forge/forgetest"
 	"github.com/pedromvgomes/toleo/internal/git/gittest"
-	"github.com/pedromvgomes/toleo/internal/github/githubtest"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/prompt"
 	"github.com/pedromvgomes/toleo/internal/release"
@@ -43,7 +43,7 @@ func migratedFixture(t *testing.T) fixture {
 	merged := r.Commit("chore(release): libs/a@v2.0.0, services/b@v1.0.1", ".")
 	remote := r.AddBareRemote("origin")
 	r.Run("push", "-q", "origin", "main")
-	return fixture{repo: r, remote: remote, gh: githubtest.NewFake(), merged: merged}
+	return fixture{repo: r, remote: remote, gh: forgetest.NewFake(), merged: merged}
 }
 
 func TestPublishTagsTheNewMajorOfAMigratedModule(t *testing.T) {

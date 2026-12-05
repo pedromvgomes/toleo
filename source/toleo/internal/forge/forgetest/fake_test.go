@@ -98,6 +98,24 @@ func TestWithoutDraftsAStagedReleaseIsHiddenUntilFinalized(t *testing.T) {
 	}
 }
 
+func TestWithoutDraftsPublishFinalizesTheStagedRelease(t *testing.T) {
+	f := NewFake(WithoutDrafts())
+	rel, _ := f.StageRelease("v1", "c", "n", "")
+	if err := f.AttachAsset(*rel, "a", strings.NewReader("x"), "text/plain"); err != nil {
+		t.Fatal(err)
+	}
+	pub, err := f.PublishRelease("v1", "c", "name", "notes")
+	if err != nil || !pub.Final || pub.ID != rel.ID || pub.Name != "name" || pub.Body != "notes" || len(pub.Assets) != 1 {
+		t.Fatalf("PublishRelease = %+v, %v, want the staged release made final", pub, err)
+	}
+	if got, err := f.FindRelease("v1"); err != nil || !got.Final {
+		t.Fatalf("FindRelease = %+v, %v", got, err)
+	}
+	if _, err := f.PublishRelease("v1", "c", "again", ""); err == nil {
+		t.Error("PublishRelease of a final tag succeeded")
+	}
+}
+
 func TestAttachedAssetsAreStoredReplacedAndRead(t *testing.T) {
 	f := NewFake()
 	rel, _ := f.StageRelease("v1", "c1", "one", "")
