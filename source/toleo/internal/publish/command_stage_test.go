@@ -3,13 +3,14 @@ package publish
 import (
 	"encoding/json"
 	"errors"
+	"github.com/pedromvgomes/toleo/internal/forge"
+	"github.com/pedromvgomes/toleo/internal/forge/forgetest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/pedromvgomes/toleo/internal/git"
-	"github.com/pedromvgomes/toleo/internal/github"
 	"github.com/pedromvgomes/toleo/internal/planfile"
 )
 
@@ -84,11 +85,11 @@ func TestPublishPlanOfAFreshMergeListsEveryVersionPendingAndChangesNothing(t *te
 
 func TestPublishPlanAfterAPartialRunListsTheUnfinishedTags(t *testing.T) {
 	f := newFixture(t, nil)
-	f.gh.Fail("CreateRelease", errors.New("service unavailable"))
+	f.gh.Fail("StageRelease", errors.New("service unavailable"))
 	if got := f.run(t, "--assets", writeAssets(t, fixtureAssets)); got.code == 0 {
 		t.Fatalf("--assets = %+v, want the release creation to fail", got)
 	}
-	f.gh.Fail("CreateRelease", nil)
+	f.gh.Fail("StageRelease", nil)
 	head := f.repo.Run("rev-parse", "HEAD")
 
 	data := planOfRun(t, f)
@@ -158,15 +159,15 @@ func TestPublishAssetsTagsAndAttachesToDrafts(t *testing.T) {
 		}
 	}
 	for _, rel := range f.gh.Releases() {
-		if !rel.Draft {
-			t.Errorf("release %s is published, want a draft", rel.TagName)
+		if rel.Final {
+			t.Errorf("release %s is published, want a draft", rel.Tag)
 		}
 	}
 	if data, ok := f.gh.Asset("libs/a/v0.2.0", "checksums.txt"); !ok || string(data) != "abc  a.tar.gz\n" {
 		t.Errorf("checksums.txt = %q, %v", data, ok)
 	}
-	if n := len(f.gh.CallsTo("PublishRelease")); n != 0 {
-		t.Errorf("PublishRelease calls = %d, want none", n)
+	if n := len(f.gh.CallsTo("FinalizeRelease")) + len(f.gh.CallsTo("PublishRelease")); n != 0 {
+		t.Errorf("FinalizeRelease and PublishRelease calls = %d, want none", n)
 	}
 }
 
@@ -192,11 +193,14 @@ func TestPublishAssetsRerunReattachesTheFiles(t *testing.T) {
 	if got.code != 0 {
 		t.Fatalf("second run = %+v", got)
 	}
-	if n := len(f.gh.CallsTo("DeleteAsset")); n != 2 {
-		t.Errorf("DeleteAsset calls = %d, want one per file", n)
+	if n := len(f.gh.CallsTo("AttachAsset")); n != 4 {
+		t.Errorf("AttachAsset calls = %d, want both files of libs/a again", n)
 	}
-	if n := len(f.gh.CallsTo("CreateRelease")); n != 2 {
-		t.Errorf("CreateRelease calls = %d, want the first run's drafts reused", n)
+	if data, _ := f.gh.Asset("libs/a/v0.2.0", "checksums.txt"); string(data) != "def  a.tar.gz\n" {
+		t.Errorf("checksums.txt = %q, want the rebuilt file", data)
+	}
+	if n := len(f.gh.CallsTo("StageRelease")); n != 2 {
+		t.Errorf("StageRelease calls = %d, want the first run's drafts reused", n)
 	}
 	if data, _ := f.gh.Asset("libs/a/v0.2.0", "checksums.txt"); string(data) != "def  a.tar.gz\n" {
 		t.Errorf("checksums.txt = %q, want the rebuilt file", data)
@@ -300,8 +304,8 @@ func TestPublishFinalizePublishesTheDraftsOnce(t *testing.T) {
 	}
 	golden(t, "finalize.json", got.stdout)
 	for _, rel := range f.gh.Releases() {
-		if rel.Draft {
-			t.Errorf("release %s is a draft, want it published", rel.TagName)
+		if !rel.Final {
+			t.Errorf("release %s is a draft, want it published", rel.Tag)
 		}
 	}
 	before := len(f.gh.Calls())
@@ -318,11 +322,11 @@ func TestPublishFinalizePublishesTheDraftsOnce(t *testing.T) {
 
 func TestPublishFinalizePrintsWhatItPublished(t *testing.T) {
 	f := newFixture(t, nil)
-	f.gh.Fail("CreateRelease", errors.New("service unavailable"))
+	f.gh.Fail("StageRelease", errors.New("service unavailable"))
 	_ = f.run(t, "--assets", writeAssets(t, fixtureAssets))
-	f.gh.Fail("CreateRelease", nil)
+	f.gh.Fail("StageRelease", nil)
 	// libs/a gets a draft; services/b keeps no release at all.
-	if _, err := f.gh.CreateRelease("libs/a/v0.2.0", f.merged, "libs/a v0.2.0", "notes", true); err != nil {
+	if _, err := f.gh.StageRelease("libs/a/v0.2.0", f.merged, "libs/a v0.2.0", "notes"); err != nil {
 		t.Fatal(err)
 	}
 	got := f.run(t, "--finalize")
@@ -331,9 +335,9 @@ func TestPublishFinalizePrintsWhatItPublished(t *testing.T) {
 	if got.code != 0 || got.stdout != want {
 		t.Errorf("run = %+v, want %q", got, want)
 	}
-	created := f.gh.CallsTo("CreateRelease")
-	if last := created[len(created)-1]; last.Args[0] != "services/b/v0.1.1" || last.Args[4] != false {
-		t.Errorf("last CreateRelease = %+v, want services/b created published", last)
+	created := f.gh.CallsTo("PublishRelease")
+	if len(created) != 1 || created[0].Args[0] != "services/b/v0.1.1" {
+		t.Errorf("PublishRelease calls = %+v, want services/b created published", created)
 	}
 }
 
@@ -428,8 +432,8 @@ func TestPublishFinalizeBuildRefusesBeforePublishingWhenHeadIsNotTheReleaseCommi
 	if got.code == 0 || !strings.Contains(got.stdout, `"code": "usage"`) || !strings.Contains(got.stdout, f.merged) {
 		t.Errorf("run = %+v, want the usage error naming the release commit", got)
 	}
-	if n := len(f.gh.CallsTo("PublishRelease")); n != 0 || len(run.calls) != 0 {
-		t.Errorf("PublishRelease calls = %d, go runs %+v; want none", n, run.calls)
+	if n := len(f.gh.CallsTo("FinalizeRelease")) + len(f.gh.CallsTo("PublishRelease")); n != 0 || len(run.calls) != 0 {
+		t.Errorf("FinalizeRelease and PublishRelease calls = %d, go runs %+v; want none", n, run.calls)
 	}
 }
 
@@ -474,7 +478,7 @@ func TestPublishPhasesBuildTheGitHubClientOnce(t *testing.T) {
 	f := newFixture(t, nil)
 	built := 0
 	d := f.deps()
-	d.GitHub = func(string, git.Runner, func(string) string) (github.Client, error) {
+	d.Forge = func(string, git.Runner, func(string) string) (forge.Forge, error) {
 		built++
 		return f.gh, nil
 	}
@@ -518,7 +522,7 @@ func TestPublishPhasesReportAGitHubFailure(t *testing.T) {
 	if got := f.run(t, "--assets", t.TempDir()); got.code != 0 {
 		t.Fatalf("--assets = %+v", got)
 	}
-	f.gh.Fail("PublishRelease", errors.New("forbidden"))
+	f.gh.Fail("FinalizeRelease", errors.New("forbidden"))
 	got := f.run(t, "--finalize", "--json")
 	if got.code == 0 || !strings.Contains(got.stdout, `"code": "github"`) || !strings.Contains(got.stdout, "tags are pushed") {
 		t.Errorf("--finalize = %+v, want the GitHub failure", got)
@@ -542,5 +546,43 @@ func TestPlanReportPrintsPendingAndUnfinishedTogether(t *testing.T) {
 	want := "pending libs/a/v0.2.0: libs/a v0.2.0 at c1\nunfinished libs/b/v0.1.0: libs/b v0.1.0 at c1\n"
 	if b.String() != want {
 		t.Errorf("human = %q, want %q", b.String(), want)
+	}
+}
+
+func TestPublishPhasesCompleteOnAForgeWithoutDrafts(t *testing.T) {
+	f, start := newFloatFixture(t,
+		floatModule{dir: "libs/a", prefix: "libs/a/", float: true, version: "v1.3.0", existing: []string{"v1.2.0"}, floating: []string{"v1"}},
+	)
+	f.gh = forgetest.NewFake(forgetest.WithoutDrafts())
+
+	if got := planOfRun(t, f); len(got.Pending) != 1 || len(got.Unfinished) != 0 {
+		t.Fatalf("--plan = %+v, want the release pending", got)
+	}
+	assets := writeAssets(t, map[string]string{"libs/a/v1.3.0/a.tar.gz": "archive"})
+	if got := f.run(t, "--assets", assets, "--json"); got.code != 0 || !strings.Contains(got.stdout, `"floated": []`) {
+		t.Fatalf("--assets = %+v", got)
+	}
+	if at := f.remoteTag("libs/a/v1"); at != start {
+		t.Errorf("libs/a/v1 on origin is at %q after --assets, want %s", at, start)
+	}
+	if got := planOfRun(t, f); len(got.Pending) != 0 || len(got.Unfinished) != 1 {
+		t.Fatalf("--plan after --assets = %+v, want the release unfinished", got)
+	}
+
+	if got := f.run(t, "--finalize"); got.code != 0 || !strings.Contains(got.stdout, "moved the floating tag libs/a/v1 to "+f.merged) {
+		t.Fatalf("--finalize = %+v", got)
+	}
+	if at := f.remoteTag("libs/a/v1"); at != f.merged {
+		t.Errorf("libs/a/v1 on origin is at %q after --finalize, want %s", at, f.merged)
+	}
+	if got := planOfRun(t, f); len(got.Pending) != 0 || len(got.Unfinished) != 0 {
+		t.Errorf("--plan after --finalize = %+v, want nothing left", got)
+	}
+	rels := f.gh.Releases()
+	if len(rels) != 1 || !rels[0].Final {
+		t.Fatalf("releases = %+v, want one final release", rels)
+	}
+	if data, ok := f.gh.Asset("libs/a/v1.3.0", "a.tar.gz"); !ok || string(data) != "archive" {
+		t.Errorf("asset = %q, %v, want the file kept through finalizing", data, ok)
 	}
 }

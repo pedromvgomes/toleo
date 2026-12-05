@@ -3,6 +3,7 @@ package github
 import (
 	"encoding/json"
 	"errors"
+	"github.com/pedromvgomes/toleo/internal/forge"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -78,9 +79,9 @@ func checkJSON(t *testing.T, got string, want map[string]any) {
 
 const prJSON = `{"number":7,"html_url":"https://x/pull/7","title":"T","body":null,"head":{"ref":"h"},"base":{"ref":"b"}}`
 
-func wantPR(t *testing.T, pr *PR) {
+func wantPR(t *testing.T, pr *forge.PR) {
 	t.Helper()
-	want := PR{Number: 7, URL: "https://x/pull/7", Title: "T", Head: "h", Base: "b"}
+	want := forge.PR{Number: 7, URL: "https://x/pull/7", Title: "T", Head: "h", Base: "b"}
 	if pr == nil || *pr != want {
 		t.Errorf("pr = %+v, want %+v", pr, want)
 	}
@@ -120,7 +121,7 @@ func TestFindOpenPRNone(t *testing.T) {
 
 func TestFindOpenPRError(t *testing.T) {
 	c, _ := serve(t, reply(404, `{"message":"Not Found"}`))
-	if pr, err := c.FindOpenPR("h", "b"); pr != nil || !errors.Is(err, ErrNotFound) {
+	if pr, err := c.FindOpenPR("h", "b"); pr != nil || !errors.Is(err, forge.ErrNotFound) {
 		t.Errorf("got %+v, %v", pr, err)
 	}
 }
@@ -167,7 +168,7 @@ func TestNextPageRefusalReturnsNoTarget(t *testing.T) {
 
 func TestSuccessStatusUpperBound(t *testing.T) {
 	c, _ := serve(t, reply(299, relJSON))
-	rel, err := c.PublishRelease(9)
+	rel, err := c.FinalizeRelease(forge.Release{ID: 9})
 	if err != nil || rel == nil || rel.ID != 9 {
 		t.Errorf("got %+v %v", rel, err)
 	}
@@ -205,7 +206,7 @@ func TestUpdatePR(t *testing.T) {
 
 func TestUpdatePRNotFound(t *testing.T) {
 	c, _ := serve(t, reply(404, `{"message":"Not Found"}`))
-	if _, err := c.UpdatePR(7, "T", "B"); !errors.Is(err, ErrNotFound) {
+	if _, err := c.UpdatePR(7, "T", "B"); !errors.Is(err, forge.ErrNotFound) {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -219,17 +220,17 @@ func TestCreatePRError(t *testing.T) {
 
 const relJSON = `{"id":9,"tag_name":"v1","name":"N","body":"B","html_url":"https://x/rel/9"}`
 
-func wantRelease(t *testing.T, rel *Release) {
+func wantRelease(t *testing.T, rel *forge.Release) {
 	t.Helper()
-	want := Release{ID: 9, TagName: "v1", Name: "N", Body: "B", URL: "https://x/rel/9"}
+	want := forge.Release{ID: 9, Tag: "v1", Name: "N", Body: "B", URL: "https://x/rel/9", Final: true}
 	if !reflect.DeepEqual(rel, &want) {
 		t.Errorf("release = %+v, want %+v", rel, want)
 	}
 }
 
-func TestCreateRelease(t *testing.T) {
+func TestPublishRelease(t *testing.T) {
 	c, reqs := serve(t, reply(201, relJSON))
-	rel, err := c.CreateRelease("v1", "abc123", "N", "B", false)
+	rel, err := c.PublishRelease("v1", "abc123", "N", "B")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,9 +243,9 @@ func TestCreateRelease(t *testing.T) {
 	checkHeaders(t, s, true)
 }
 
-func TestCreateReleaseError(t *testing.T) {
+func TestPublishReleaseError(t *testing.T) {
 	c, _ := serve(t, reply(500, ""))
-	if _, err := c.CreateRelease("v1", "abc123", "N", "B", false); err == nil {
+	if _, err := c.PublishRelease("v1", "abc123", "N", "B"); err == nil {
 		t.Error("want error")
 	}
 }
@@ -257,9 +258,9 @@ func TestStatusMapping(t *testing.T) {
 		is     error
 		text   string
 	}{
-		{"401", 401, nil, ErrUnauthorized, "Bad credentials"},
-		{"403 permission", 403, nil, ErrUnauthorized, "Bad credentials"},
-		{"404", 404, nil, ErrNotFound, "Bad credentials"},
+		{"401", 401, nil, forge.ErrUnauthorized, "Bad credentials"},
+		{"403 permission", 403, nil, forge.ErrUnauthorized, "Bad credentials"},
+		{"404", 404, nil, forge.ErrNotFound, "Bad credentials"},
 		{"500", 500, nil, nil, "status 500: Bad credentials"},
 	}
 	for _, tt := range tests {
@@ -268,7 +269,7 @@ func TestStatusMapping(t *testing.T) {
 				w.WriteHeader(tt.status)
 				_, _ = io.WriteString(w, `{"message":"Bad credentials"}`)
 			})
-			_, err := c.PublishRelease(9)
+			_, err := c.FinalizeRelease(forge.Release{ID: 9})
 			if err == nil {
 				t.Fatal("want error")
 			}
@@ -323,7 +324,7 @@ func TestRateLimit(t *testing.T) {
 				w.WriteHeader(tt.status)
 				_, _ = io.WriteString(w, `{"message":"slow down"}`)
 			})
-			_, err := c.PublishRelease(9)
+			_, err := c.FinalizeRelease(forge.Release{ID: 9})
 			var rl *RateLimitError
 			if !errors.As(err, &rl) {
 				t.Fatalf("err = %v", err)
@@ -345,14 +346,14 @@ func TestRateLimitErrorWithReset(t *testing.T) {
 
 func TestMalformedJSON(t *testing.T) {
 	c, _ := serve(t, reply(200, "{not json"))
-	if _, err := c.PublishRelease(9); err == nil || !strings.Contains(err.Error(), "decode") {
+	if _, err := c.FinalizeRelease(forge.Release{ID: 9}); err == nil || !strings.Contains(err.Error(), "decode") {
 		t.Errorf("err = %v", err)
 	}
 }
 
 func TestMalformedErrorBody(t *testing.T) {
 	c, _ := serve(t, reply(502, "<html>"))
-	if _, err := c.PublishRelease(9); err == nil || !strings.Contains(err.Error(), "status 502") {
+	if _, err := c.FinalizeRelease(forge.Release{ID: 9}); err == nil || !strings.Contains(err.Error(), "status 502") {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -365,7 +366,7 @@ func (failingTransport) RoundTrip(*http.Request) (*http.Response, error) {
 
 func TestTransportFailure(t *testing.T) {
 	c := NewREST(Repo{Owner: "o", Name: "r"}, testToken, &http.Client{Transport: failingTransport{}}, "http://example.invalid")
-	_, err := c.PublishRelease(9)
+	_, err := c.FinalizeRelease(forge.Release{ID: 9})
 	if err == nil || !strings.Contains(err.Error(), "connection refused") || strings.Contains(err.Error(), testToken) {
 		t.Errorf("err = %v", err)
 	}
@@ -384,7 +385,7 @@ func (brokenBodyTransport) RoundTrip(*http.Request) (*http.Response, error) {
 
 func TestBodyReadFailure(t *testing.T) {
 	c := NewREST(Repo{Owner: "o", Name: "r"}, testToken, &http.Client{Transport: brokenBodyTransport{}}, "http://example.invalid")
-	_, err := c.PublishRelease(9)
+	_, err := c.FinalizeRelease(forge.Release{ID: 9})
 	if err == nil || !strings.Contains(err.Error(), "read") {
 		t.Errorf("err = %v", err)
 	}
@@ -392,7 +393,7 @@ func TestBodyReadFailure(t *testing.T) {
 
 func TestInvalidBaseURL(t *testing.T) {
 	c := NewREST(Repo{Owner: "o", Name: "r"}, testToken, nil, "http://[::1")
-	_, err := c.PublishRelease(9)
+	_, err := c.FinalizeRelease(forge.Release{ID: 9})
 	if err == nil || !strings.Contains(err.Error(), "build") || strings.Contains(err.Error(), testToken) {
 		t.Errorf("err = %v", err)
 	}

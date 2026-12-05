@@ -3,13 +3,17 @@ package github
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/pedromvgomes/toleo/internal/forge"
 )
 
 const (
@@ -41,7 +45,7 @@ func (e *RateLimitError) Error() string {
 	return msg
 }
 
-// REST is a Client that talks to the GitHub REST API about one repository.
+// REST is a forge.Forge that talks to the GitHub REST API about one repository.
 type REST struct {
 	repo   Repo
 	token  string
@@ -49,9 +53,9 @@ type REST struct {
 	base   string
 }
 
-var _ Client = (*REST)(nil)
+var _ forge.Forge = (*REST)(nil)
 
-// NewREST returns a Client for repo that authenticates with token. A nil httpClient
+// NewREST returns a forge.Forge for repo that authenticates with token. A nil httpClient
 // selects a client with a 30 second timeout; an empty baseURL selects https://api.github.com.
 func NewREST(repo Repo, token string, httpClient *http.Client, baseURL string) *REST {
 	if httpClient == nil {
@@ -76,8 +80,8 @@ type wirePR struct {
 	} `json:"base"`
 }
 
-func (w wirePR) pr() *PR {
-	return &PR{Number: w.Number, URL: w.HTMLURL, Title: w.Title, Body: w.Body, Head: w.Head.Ref, Base: w.Base.Ref}
+func (w wirePR) pr() *forge.PR {
+	return &forge.PR{Number: w.Number, URL: w.HTMLURL, Title: w.Title, Body: w.Body, Head: w.Head.Ref, Base: w.Base.Ref}
 }
 
 type wireRelease struct {
@@ -96,10 +100,10 @@ type wireAsset struct {
 	Name string `json:"name"`
 }
 
-func (w wireRelease) release() *Release {
-	rel := &Release{ID: w.ID, TagName: w.TagName, Name: w.Name, Body: w.Body, URL: w.HTMLURL, Draft: w.Draft, UploadURL: w.UploadURL}
+func (w wireRelease) release() *forge.Release {
+	rel := &forge.Release{ID: w.ID, Tag: w.TagName, Name: w.Name, Body: w.Body, URL: w.HTMLURL, Final: !w.Draft, UploadURL: w.UploadURL}
 	for _, a := range w.Assets {
-		rel.Assets = append(rel.Assets, Asset(a))
+		rel.Assets = append(rel.Assets, forge.Asset(a))
 	}
 	return rel
 }
@@ -110,13 +114,13 @@ func (r *REST) repoPath(suffix string) string {
 }
 
 // FindOpenPR returns the first open pull request from head into base, or nil, nil.
-func (r *REST) FindOpenPR(head, base string) (*PR, error) {
+func (r *REST) FindOpenPR(head, base string) (*forge.PR, error) {
 	q := url.Values{}
 	q.Set("state", "open")
 	q.Set("head", r.repo.Owner+":"+head)
 	q.Set("base", base)
 	q.Set("per_page", "100")
-	var found *PR
+	var found *forge.PR
 	err := getAll(r, r.repoPath("/pulls")+"?"+q.Encode(), func(page []wirePR) {
 		if found == nil && len(page) > 0 {
 			found = page[0].pr()
@@ -129,7 +133,7 @@ func (r *REST) FindOpenPR(head, base string) (*PR, error) {
 }
 
 // CreatePR opens a pull request from head into base.
-func (r *REST) CreatePR(head, base, title, body string) (*PR, error) {
+func (r *REST) CreatePR(head, base, title, body string) (*forge.PR, error) {
 	var w wirePR
 	in := map[string]string{"title": title, "head": head, "base": base, "body": body}
 	if _, err := r.send(http.MethodPost, r.repoPath("/pulls"), in, &w); err != nil {
@@ -139,7 +143,7 @@ func (r *REST) CreatePR(head, base, title, body string) (*PR, error) {
 }
 
 // UpdatePR replaces the title and body of pull request number.
-func (r *REST) UpdatePR(number int, title, body string) (*PR, error) {
+func (r *REST) UpdatePR(number int, title, body string) (*forge.PR, error) {
 	var w wirePR
 	in := map[string]string{"title": title, "body": body}
 	if _, err := r.send(http.MethodPatch, r.repoPath("/pulls/"+strconv.Itoa(number)), in, &w); err != nil {
@@ -148,9 +152,24 @@ func (r *REST) UpdatePR(number int, title, body string) (*PR, error) {
 	return w.pr(), nil
 }
 
-// CreateRelease creates a release for tag, sending target as target_commitish so a tag
-// GitHub has to create lands on target. GitHub ignores target for a tag that exists.
-func (r *REST) CreateRelease(tag, target, name, body string, draft bool) (*Release, error) {
+// Capabilities reports draft releases: GitHub holds a staged release as a draft.
+func (r *REST) Capabilities() forge.Capabilities {
+	return forge.Capabilities{DraftReleases: true}
+}
+
+// StageRelease creates a draft release for tag, sending target as target_commitish so a
+// tag GitHub has to create lands on target. GitHub ignores target for a tag that exists.
+func (r *REST) StageRelease(tag, target, name, body string) (*forge.Release, error) {
+	return r.createRelease(tag, target, name, body, true)
+}
+
+// PublishRelease creates a published release for tag, with the same target as
+// StageRelease.
+func (r *REST) PublishRelease(tag, target, name, body string) (*forge.Release, error) {
+	return r.createRelease(tag, target, name, body, false)
+}
+
+func (r *REST) createRelease(tag, target, name, body string, draft bool) (*forge.Release, error) {
 	var w wireRelease
 	in := map[string]any{"tag_name": tag, "target_commitish": target, "name": name, "body": body, "draft": draft}
 	if _, err := r.send(http.MethodPost, r.repoPath("/releases"), in, &w); err != nil {
@@ -161,9 +180,10 @@ func (r *REST) CreateRelease(tag, target, name, body string, draft bool) (*Relea
 
 // FindRelease lists the repository's releases and returns the first whose tag_name is
 // tag. GET /releases/tags/{tag} never returns a draft, so the list is the only way to
-// find one.
-func (r *REST) FindRelease(tag string) (*Release, error) {
-	var found *Release
+// find one, and a token without write access sees no drafts: a draft reads as
+// forge.ErrNotFound for it.
+func (r *REST) FindRelease(tag string) (*forge.Release, error) {
+	var found *forge.Release
 	err := getAll(r, r.repoPath("/releases?per_page=100"), func(page []wireRelease) {
 		for _, w := range page {
 			if found == nil && w.TagName == tag {
@@ -175,17 +195,17 @@ func (r *REST) FindRelease(tag string) (*Release, error) {
 		return nil, err
 	}
 	if found == nil {
-		return nil, fmt.Errorf("github: release for tag %q: %w", tag, ErrNotFound)
+		return nil, fmt.Errorf("github: release for tag %q: %w", tag, forge.ErrNotFound)
 	}
 	return found, nil
 }
 
-// UploadAsset posts body to rel's upload URL as asset name. The upload URL is used as
+// uploadAsset posts body to rel's upload URL as asset name. The upload URL is used as
 // GitHub returned it, because its host is not the API's (uploads.github.com, or
 // /api/uploads on GitHub Enterprise Server); a URL that is not http or https is refused.
 // The body is sent with an explicit Content-Length, never chunked, which the upload
 // endpoint requires.
-func (r *REST) UploadAsset(rel Release, name string, body io.ReadSeeker, contentType string) error {
+func (r *REST) uploadAsset(rel forge.Release, name string, body io.ReadSeeker, contentType string) error {
 	template, _, _ := strings.Cut(rel.UploadURL, "{")
 	u, err := url.Parse(template)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -212,17 +232,29 @@ func (r *REST) UploadAsset(rel Release, name string, body io.ReadSeeker, content
 	return err
 }
 
-// DeleteAsset deletes the release asset with id.
-func (r *REST) DeleteAsset(id int64) error {
+// deleteAsset deletes the release asset with id.
+func (r *REST) deleteAsset(id int64) error {
 	_, err := r.send(http.MethodDelete, r.repoPath("/releases/assets/"+strconv.FormatInt(id, 10)), nil, nil)
 	return err
 }
 
-// PublishRelease sets draft to false on the release with id.
-func (r *REST) PublishRelease(id int64) (*Release, error) {
+// AttachAsset uploads body to rel as name. GitHub refuses a name the release already
+// holds, so the asset rel lists under the same stored name (see forge.AssetName) is
+// deleted first; one that is already gone is not an error.
+func (r *REST) AttachAsset(rel forge.Release, name string, body io.ReadSeeker, contentType string) error {
+	if i := slices.IndexFunc(rel.Assets, func(a forge.Asset) bool { return a.Name == forge.AssetName(name) }); i >= 0 {
+		if err := r.deleteAsset(rel.Assets[i].ID); err != nil && !errors.Is(err, forge.ErrNotFound) {
+			return err
+		}
+	}
+	return r.uploadAsset(rel, name, body, contentType)
+}
+
+// FinalizeRelease sets draft to false on the release rel.
+func (r *REST) FinalizeRelease(rel forge.Release) (*forge.Release, error) {
 	var w wireRelease
 	in := map[string]any{"draft": false}
-	if _, err := r.send(http.MethodPatch, r.repoPath("/releases/"+strconv.FormatInt(id, 10)), in, &w); err != nil {
+	if _, err := r.send(http.MethodPatch, r.repoPath("/releases/"+strconv.FormatInt(rel.ID, 10)), in, &w); err != nil {
 		return nil, err
 	}
 	return w.release(), nil
@@ -323,9 +355,9 @@ func statusError(method, path string, resp *http.Response, data []byte) error {
 		resp.StatusCode == http.StatusForbidden && rateLimited(resp.Header):
 		return &RateLimitError{Method: method, Path: path, Reset: rateLimitReset(resp.Header), Message: msg.Message}
 	case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusForbidden:
-		return fmt.Errorf("github: %s %s: %w: %s", method, path, ErrUnauthorized, msg.Message)
+		return fmt.Errorf("github: %s %s: %w: %s", method, path, forge.ErrUnauthorized, msg.Message)
 	case resp.StatusCode == http.StatusNotFound:
-		return fmt.Errorf("github: %s %s: %w: %s", method, path, ErrNotFound, msg.Message)
+		return fmt.Errorf("github: %s %s: %w: %s", method, path, forge.ErrNotFound, msg.Message)
 	}
 	return fmt.Errorf("github: %s %s: status %d: %s", method, path, resp.StatusCode, msg.Message)
 }

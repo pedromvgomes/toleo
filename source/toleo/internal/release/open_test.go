@@ -3,38 +3,39 @@ package release
 import (
 	"bytes"
 	"errors"
+	"github.com/pedromvgomes/toleo/internal/forge"
 	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
 
+	"github.com/pedromvgomes/toleo/internal/forge/forgetest"
 	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/git/gittest"
 	"github.com/pedromvgomes/toleo/internal/github"
-	"github.com/pedromvgomes/toleo/internal/github/githubtest"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/prompt"
 )
 
 // openFixture returns a Fake on main, level with origin/main, whose libs/a has a feature
 // since every module was tagged, and the OpenDeps of a release of it.
-func openFixture() (*gittest.Fake, *githubtest.Fake, OpenDeps) {
+func openFixture() (*gittest.Fake, *forgetest.Fake, OpenDeps) {
 	g := tagged()
 	g.AddCommit("feat: add x", "", "libs/a/x.go")
 	g.SetBranch("origin/main", "HEAD")
-	gh := githubtest.NewFake()
+	gh := forgetest.NewFake()
 	d := OpenDeps{
 		Deps:    deps(workspaceFiles(), g, scripted(prompt.ScriptedAnswers{Yes: true}), &writes{}),
 		Changes: func() []Change { return []Change{{File: "libs/a/CHANGELOG.md"}, {File: "libs/b/go.mod"}} },
-		GitHub:  client(gh),
+		Forge:   client(gh),
 		Effects: output.Real{},
 	}
 	return g, gh, d
 }
 
-// client returns an OpenDeps.GitHub that returns gh.
-func client(gh github.Client) func() (github.Client, error) {
-	return func() (github.Client, error) { return gh, nil }
+// client returns an OpenDeps.Forge that returns gh.
+func client(gh forge.Forge) func() (forge.Forge, error) {
+	return func() (forge.Forge, error) { return gh, nil }
 }
 
 func stepOf(err error) string {
@@ -160,9 +161,9 @@ func TestOpenInADryRunChangesNoBranchRemoteOrPullRequest(t *testing.T) {
 func TestOpenWithNothingToReleaseOpensNothingAndSwitchesBack(t *testing.T) {
 	g := tagged()
 	g.SetBranch("origin/main", "HEAD")
-	gh := githubtest.NewFake()
+	gh := forgetest.NewFake()
 	got, err := Open(OpenDeps{Deps: deps(workspaceFiles(), g, scripted(prompt.ScriptedAnswers{Yes: true}), &writes{}),
-		GitHub: client(gh), Effects: output.Real{}}, OpenOptions{})
+		Forge: client(gh), Effects: output.Real{}}, OpenOptions{})
 	if err != nil || got.PullRequest != nil || got.Message != "" || len(got.Releases) != 0 {
 		t.Fatalf("Open = %+v, %v", got, err)
 	}
@@ -293,7 +294,7 @@ func TestCheckBaseReturnsNoBaseWhenItCannotReleaseFrom(t *testing.T) {
 
 func TestOpenMakesTheGitHubClientAfterItsChecksAndBeforeChangingAnyBranch(t *testing.T) {
 	g, _, d := openFixture()
-	d.GitHub = func() (github.Client, error) { return nil, github.ErrNoToken }
+	d.Forge = func() (forge.Forge, error) { return nil, github.ErrNoToken }
 	_, err := Open(d, OpenOptions{})
 	if !errors.Is(err, github.ErrNoToken) || stepOf(err) != StepGitHub {
 		t.Errorf("err = %v (step %q)", err, stepOf(err))
@@ -304,7 +305,7 @@ func TestOpenMakesTheGitHubClientAfterItsChecksAndBeforeChangingAnyBranch(t *tes
 
 	g, _, d = openFixture()
 	g.SetClean(false)
-	d.GitHub = func() (github.Client, error) {
+	d.Forge = func() (forge.Forge, error) {
 		t.Error("made a client for a dirty tree")
 		return nil, github.ErrNoToken
 	}
@@ -324,9 +325,9 @@ func TestOpenFailsAtTheGitHubCallThatFails(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		gh.Fail(tc.method, github.ErrUnauthorized)
+		gh.Fail(tc.method, forge.ErrUnauthorized)
 		_, err := Open(d, OpenOptions{})
-		if !errors.Is(err, github.ErrUnauthorized) || stepOf(err) != StepGitHub {
+		if !errors.Is(err, forge.ErrUnauthorized) || stepOf(err) != StepGitHub {
 			t.Errorf("failing %s: err = %v", tc.method, err)
 		}
 		if !reflect.DeepEqual(g.Switches, []string{"main"}) {

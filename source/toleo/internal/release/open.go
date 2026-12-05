@@ -5,8 +5,8 @@ import (
 	"fmt"
 
 	"github.com/pedromvgomes/toleo/internal/config"
+	"github.com/pedromvgomes/toleo/internal/forge"
 	"github.com/pedromvgomes/toleo/internal/git"
-	"github.com/pedromvgomes/toleo/internal/github"
 	"github.com/pedromvgomes/toleo/internal/output"
 )
 
@@ -29,11 +29,11 @@ type OpenDeps struct {
 	// Changes returns the files the last call of Deps.Write wrote, which the release commit
 	// holds.
 	Changes func() []Change
-	// GitHub returns the client that finds, opens and updates the release pull request.
+	// Forge returns the forge client that finds, opens and updates the release pull request.
 	// Open calls it once the working tree, the configuration and the base branch pass their
 	// checks and before it changes any branch, so a client that cannot be made neither hides
 	// what those checks report nor leaves a pushed release branch without a pull request.
-	GitHub func() (github.Client, error)
+	Forge func() (forge.Forge, error)
 	// Effects performs every change Open makes to a branch, the remote or GitHub. Deps.Write
 	// is expected to write through the same Effects.
 	Effects output.Effects
@@ -108,7 +108,7 @@ func Open(deps OpenDeps, opts OpenOptions) (_ Opened, err error) {
 		return Opened{}, &Error{Step: StepBase, Err: fmt.Errorf(
 			"the release branch %s is the base branch: pass another --base or set release.branch", base)}
 	}
-	gh, err := deps.GitHub()
+	gh, err := deps.Forge()
 	if err != nil {
 		return Opened{}, &Error{Step: StepGitHub, Err: err}
 	}
@@ -215,14 +215,14 @@ func commitAndPush(deps OpenDeps, out *Opened) error {
 
 // openPR updates the open pull request from the release branch into the base branch, or
 // opens one when there is none.
-func openPR(gh github.Client, fx output.Effects, out Opened) (*PullRequest, error) {
+func openPR(gh forge.Forge, fx output.Effects, out Opened) (*PullRequest, error) {
 	title, _ := CommitMessage(out.Releases)
 	pr := &PullRequest{Title: title, Body: PRBody(out.Result)}
 	found, err := gh.FindOpenPR(out.Branch, out.Base)
 	if err != nil {
 		return nil, &Error{Step: StepGitHub, Err: err}
 	}
-	var got *github.PR
+	var got *forge.PR
 	if found != nil {
 		pr.Number, pr.URL = found.Number, found.URL
 		err = fx.Do(fmt.Sprintf("update pull request #%d", found.Number), func() (e error) {

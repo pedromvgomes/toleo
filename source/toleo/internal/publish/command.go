@@ -16,8 +16,8 @@ import (
 
 	"go.vipengele.org/cli/spec"
 
+	"github.com/pedromvgomes/toleo/internal/forge"
 	"github.com/pedromvgomes/toleo/internal/git"
-	"github.com/pedromvgomes/toleo/internal/github"
 	"github.com/pedromvgomes/toleo/internal/language"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/release"
@@ -132,9 +132,9 @@ type ReportFloat struct {
 type CommandDeps struct {
 	// Run runs git. Nil means the git binary.
 	Run git.Runner
-	// GitHub returns the client of the repository at dir, which run runs git
+	// Forge returns the forge client of the repository at dir, which run runs git
 	// in and getenv reads the environment of. Nil means [release.NewGitHub].
-	GitHub func(dir string, run git.Runner, getenv func(string) string) (github.Client, error)
+	Forge func(dir string, run git.Runner, getenv func(string) string) (forge.Forge, error)
 	// Go runs the go command when verifying. Nil means [RunGo].
 	Go GoRunner
 	// Now and Sleep pace the retries of verifying. Nil means [time.Now] and
@@ -155,8 +155,8 @@ func Command(d CommandDeps) *spec.Command {
 	if d.Run == nil {
 		d.Run = git.RunGit
 	}
-	if d.GitHub == nil {
-		d.GitHub = release.NewGitHub
+	if d.Forge == nil {
+		d.Forge = release.NewGitHub
 	}
 	if d.Go == nil {
 		d.Go = RunGo
@@ -353,7 +353,7 @@ type session struct {
 	getenv func(string) string
 	git    git.Git
 	res    Result
-	client func() (github.Client, error)
+	client func() (forge.Forge, error)
 }
 
 // open determines the release plan of the repository in the working directory
@@ -362,7 +362,7 @@ func open(d CommandDeps, inv *spec.Invocation) (session, error) {
 	s := session{dir: workDir(inv)}
 	s.getenv = envOf(inv)
 	s.git = git.NewWithRunner(s.dir, d.Run)
-	s.client = sync.OnceValues(func() (github.Client, error) { return d.GitHub(s.dir, d.Run, s.getenv) })
+	s.client = sync.OnceValues(func() (forge.Forge, error) { return d.Forge(s.dir, d.Run, s.getenv) })
 	res, err := Determine(Deps{FS: os.DirFS(s.dir), Git: s.git}, Options{Branch: BranchFlag.Get(inv)})
 	if err != nil {
 		return session{}, err
@@ -422,7 +422,7 @@ func run(ctx context.Context, d CommandDeps, inv *spec.Invocation, o options) (R
 	}
 	fx := output.EffectsFor(inv)
 	_, dry := fx.(*output.DryRun)
-	pd := PublishDeps{Git: s.git, GitHub: s.client, Effects: fx}
+	pd := PublishDeps{Git: s.git, Forge: s.client, Effects: fx}
 	po := PublishOptions{RunURL: runURL(s.getenv)}
 	needHead := func(rels []Release) error {
 		if !o.verify || !o.opts.Build || dry {

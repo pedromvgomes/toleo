@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/pedromvgomes/toleo/internal/github"
+	"github.com/pedromvgomes/toleo/internal/forge"
 	"github.com/pedromvgomes/toleo/internal/output"
 )
 
@@ -30,7 +30,7 @@ type Stages struct {
 	// are none.
 	Unfinished []Release
 	// found is the draft Release of every unfinished tag that has one.
-	found map[string]*github.Release
+	found map[string]*forge.Release
 }
 
 // Plan looks up the GitHub Release of every tagged release of res and
@@ -38,8 +38,8 @@ type Stages struct {
 // is built only when a release of res is tagged, so a plan whose every tag is
 // pending never reaches GitHub. A token that cannot see drafts reads a draft
 // as missing, which is unfinished all the same.
-func Plan(client func() (github.Client, error), res Result) (Stages, error) {
-	st := Stages{Pending: []Release{}, Unfinished: []Release{}, found: map[string]*github.Release{}}
+func Plan(client func() (forge.Forge, error), res Result) (Stages, error) {
+	st := Stages{Pending: []Release{}, Unfinished: []Release{}, found: map[string]*forge.Release{}}
 	var tagged []Release
 	for _, r := range res.Releases {
 		if r.Tagged {
@@ -58,11 +58,11 @@ func Plan(client func() (github.Client, error), res Result) (Stages, error) {
 	for _, r := range tagged {
 		rel, err := gh.FindRelease(r.Tag)
 		switch {
-		case errors.Is(err, github.ErrNotFound):
+		case errors.Is(err, forge.ErrNotFound):
 			st.Unfinished = append(st.Unfinished, r)
 		case err != nil:
 			return Stages{}, &output.Error{Code: CodeGitHub, Message: fmt.Sprintf("look up the release of %s: %v", r.Tag, err)}
-		case rel.Draft:
+		case !rel.Final:
 			st.Unfinished = append(st.Unfinished, r)
 			st.found[r.Tag] = rel
 		}
@@ -157,7 +157,7 @@ func Assets(d PublishDeps, res Result, st Stages, dir AssetDir, o PublishOptions
 	if len(todo) == 0 {
 		return out, nil
 	}
-	gh, err := d.GitHub()
+	gh, err := d.Forge()
 	if err != nil {
 		return Outcome{}, githubError(err)
 	}
@@ -176,7 +176,7 @@ func Assets(d PublishDeps, res Result, st Stages, dir AssetDir, o PublishOptions
 		if rel == nil {
 			err := d.Effects.Do(fmt.Sprintf("create draft release %q for %s", releaseName(r, res), r.Tag), func() error {
 				var err error
-				rel, err = gh.CreateRelease(r.Tag, res.Commit, releaseName(r, res), bodies[r.Tag], true)
+				rel, err = gh.StageRelease(r.Tag, res.Commit, releaseName(r, res), bodies[r.Tag])
 				return err
 			})
 			if err != nil {
@@ -209,29 +209,19 @@ func Assets(d PublishDeps, res Result, st Stages, dir AssetDir, o PublishOptions
 // attach uploads the file name of tag's directory in dir to rel, the draft of
 // tag, deleting first the asset rel holds under the same name. rel is nil in
 // a dry run that would create the draft.
-func attach(d PublishDeps, gh github.Client, dir AssetDir, tag string, rel *github.Release, name string) error {
+func attach(d PublishDeps, gh forge.Forge, dir AssetDir, tag string, rel *forge.Release, name string) error {
 	file := path.Join(tag, name)
 	data, err := fs.ReadFile(dir.FS, file)
 	if err != nil {
 		return &output.Error{Code: CodeAssets, Message: fmt.Sprintf("read %s: %v; %s", path.Join(dir.Name, file), err, rerun)}
 	}
-	var old *github.Asset
-	if rel != nil {
-		if i := slices.IndexFunc(rel.Assets, func(a github.Asset) bool { return a.Name == github.AssetName(name) }); i >= 0 {
-			old = &rel.Assets[i]
-		}
-	}
+	replaces := rel != nil && slices.ContainsFunc(rel.Assets, func(a forge.Asset) bool { return a.Name == forge.AssetName(name) })
 	desc := fmt.Sprintf("upload %s to the release of %s", name, tag)
-	if old != nil {
+	if replaces {
 		desc = fmt.Sprintf("replace %s on the release of %s", name, tag)
 	}
 	err = d.Effects.Do(desc, func() error {
-		if old != nil {
-			if err := gh.DeleteAsset(old.ID); err != nil && !errors.Is(err, github.ErrNotFound) {
-				return err
-			}
-		}
-		return gh.UploadAsset(*rel, name, bytes.NewReader(data), contentType(name))
+		return gh.AttachAsset(*rel, name, bytes.NewReader(data), contentType(name))
 	})
 	if err != nil {
 		return &output.Error{Code: CodeGitHub, Message: fmt.Sprintf("attach %s to the release of %s: %v; %s", name, tag, err, rerun)}
@@ -308,7 +298,7 @@ func Finalize(d PublishDeps, res Result, st Stages, o PublishOptions) (Outcome, 
 	if len(st.Unfinished) == 0 {
 		return out, nil
 	}
-	gh, err := d.GitHub()
+	gh, err := d.Forge()
 	if err != nil {
 		return Outcome{}, githubError(err)
 	}

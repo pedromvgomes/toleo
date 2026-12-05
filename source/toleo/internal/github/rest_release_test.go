@@ -2,6 +2,7 @@ package github
 
 import (
 	"errors"
+	"github.com/pedromvgomes/toleo/internal/forge"
 	"io"
 	"net/http"
 	"os"
@@ -15,15 +16,15 @@ const draftJSON = `{"id":9,"tag_name":"v1","name":"N","body":"B","html_url":"htt
 	`"upload_url":"https://uploads.example/repos/own/rep/releases/9/assets{?name,label}",` +
 	`"assets":[{"id":3,"name":"a.zip"},{"id":4,"name":"b.tar.gz"}]}`
 
-var draft = Release{
-	ID: 9, TagName: "v1", Name: "N", Body: "B", URL: "https://x/rel/9", Draft: true,
+var draft = forge.Release{
+	ID: 9, Tag: "v1", Name: "N", Body: "B", URL: "https://x/rel/9", Final: false,
 	UploadURL: "https://uploads.example/repos/own/rep/releases/9/assets{?name,label}",
-	Assets:    []Asset{{ID: 3, Name: "a.zip"}, {ID: 4, Name: "b.tar.gz"}},
+	Assets:    []forge.Asset{{ID: 3, Name: "a.zip"}, {ID: 4, Name: "b.tar.gz"}},
 }
 
-func TestCreateDraftRelease(t *testing.T) {
+func TestStageRelease(t *testing.T) {
 	c, reqs := serve(t, reply(201, draftJSON))
-	rel, err := c.CreateRelease("v1", "abc123", "N", "B", true)
+	rel, err := c.StageRelease("v1", "abc123", "N", "B")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +68,7 @@ func TestFindReleaseFindsADraftOnALaterPage(t *testing.T) {
 func TestFindReleaseReturnsTheFirstMatch(t *testing.T) {
 	c, _ := serve(t, reply(200, `[{"id":5,"tag_name":"v1","draft":true},{"id":6,"tag_name":"v1"}]`))
 	rel, err := c.FindRelease("v1")
-	if err != nil || rel.ID != 5 || !rel.Draft || rel.Assets != nil {
+	if err != nil || rel.ID != 5 || rel.Final || rel.Assets != nil {
 		t.Errorf("got %+v, %v", rel, err)
 	}
 }
@@ -75,7 +76,7 @@ func TestFindReleaseReturnsTheFirstMatch(t *testing.T) {
 func TestFindReleaseWithoutAMatchIsNotFound(t *testing.T) {
 	c, _ := serve(t, reply(200, `[{"id":1,"tag_name":"v0"}]`))
 	rel, err := c.FindRelease("mod/v1.0.0")
-	if rel != nil || !errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), `"mod/v1.0.0"`) {
+	if rel != nil || !errors.Is(err, forge.ErrNotFound) || !strings.Contains(err.Error(), `"mod/v1.0.0"`) {
 		t.Errorf("got %+v, %v", rel, err)
 	}
 }
@@ -100,8 +101,8 @@ func TestUploadAssetPostsTheRawBodyWithItsLength(t *testing.T) {
 	defer func() { _ = f.Close() }()
 	_, _ = io.ReadAll(f)
 
-	rel := Release{ID: 9, UploadURL: c.base + "/api/uploads/repos/own/rep/releases/9/assets{?name,label}"}
-	if err := c.UploadAsset(rel, "my file.tar.gz", f, "application/gzip"); err != nil {
+	rel := forge.Release{ID: 9, UploadURL: c.base + "/api/uploads/repos/own/rep/releases/9/assets{?name,label}"}
+	if err := c.uploadAsset(rel, "my file.tar.gz", f, "application/gzip"); err != nil {
 		t.Fatal(err)
 	}
 	s := (*reqs)[0]
@@ -131,8 +132,8 @@ func TestUploadAssetPostsTheRawBodyWithItsLength(t *testing.T) {
 
 func TestUploadAssetOfAnEmptyBodySendsAZeroLength(t *testing.T) {
 	c, reqs := serve(t, reply(201, `{}`))
-	rel := Release{ID: 9, UploadURL: c.base + "/repos/own/rep/releases/9/assets"}
-	if err := c.UploadAsset(rel, "empty", strings.NewReader(""), "text/plain"); err != nil {
+	rel := forge.Release{ID: 9, UploadURL: c.base + "/repos/own/rep/releases/9/assets"}
+	if err := c.uploadAsset(rel, "empty", strings.NewReader(""), "text/plain"); err != nil {
 		t.Fatal(err)
 	}
 	s := (*reqs)[0]
@@ -145,7 +146,7 @@ func TestUploadAssetRefusesAnUploadURLThatIsNotHTTP(t *testing.T) {
 	for _, u := range []string{"", "/repos/own/rep/releases/9/assets{?name,label}", "ftp://uploads.example/assets{?name}", "http://[::1{?name}"} {
 		t.Run(u, func(t *testing.T) {
 			c, reqs := serve(t, reply(201, `{}`))
-			err := c.UploadAsset(Release{ID: 9, UploadURL: u}, "a", strings.NewReader("x"), "text/plain")
+			err := c.uploadAsset(forge.Release{ID: 9, UploadURL: u}, "a", strings.NewReader("x"), "text/plain")
 			if err == nil || !strings.Contains(err.Error(), "want an http or https URL") || strings.Contains(err.Error(), testToken) {
 				t.Errorf("err = %v", err)
 			}
@@ -162,8 +163,8 @@ func (unseekable) Seek(int64, int) (int64, error) { return 0, errors.New("not se
 
 func TestUploadAssetOfAnUnseekableBodyFails(t *testing.T) {
 	c, reqs := serve(t, reply(201, `{}`))
-	rel := Release{ID: 9, UploadURL: c.base + "/assets"}
-	err := c.UploadAsset(rel, "a", unseekable{strings.NewReader("x")}, "text/plain")
+	rel := forge.Release{ID: 9, UploadURL: c.base + "/assets"}
+	err := c.uploadAsset(rel, "a", unseekable{strings.NewReader("x")}, "text/plain")
 	if err == nil || !strings.Contains(err.Error(), "not seekable") || len(*reqs) != 0 {
 		t.Errorf("err = %v, requests = %d", err, len(*reqs))
 	}
@@ -171,7 +172,7 @@ func TestUploadAssetOfAnUnseekableBodyFails(t *testing.T) {
 
 func TestDeleteAsset(t *testing.T) {
 	c, reqs := serve(t, reply(204, ""))
-	if err := c.DeleteAsset(5); err != nil {
+	if err := c.deleteAsset(5); err != nil {
 		t.Fatal(err)
 	}
 	s := (*reqs)[0]
@@ -181,9 +182,9 @@ func TestDeleteAsset(t *testing.T) {
 	checkHeaders(t, s, false)
 }
 
-func TestPublishRelease(t *testing.T) {
+func TestFinalizeRelease(t *testing.T) {
 	c, reqs := serve(t, reply(200, relJSON))
-	rel, err := c.PublishRelease(9)
+	rel, err := c.FinalizeRelease(forge.Release{ID: 9})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,9 +197,9 @@ func TestPublishRelease(t *testing.T) {
 	checkHeaders(t, s, true)
 }
 
-func TestPublishReleaseMalformedJSON(t *testing.T) {
+func TestFinalizeReleaseMalformedJSON(t *testing.T) {
 	c, _ := serve(t, reply(200, "{not json"))
-	if _, err := c.PublishRelease(9); err == nil || !strings.Contains(err.Error(), "decode") {
+	if _, err := c.FinalizeRelease(forge.Release{ID: 9}); err == nil || !strings.Contains(err.Error(), "decode") {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -208,22 +209,26 @@ func TestReleaseEndpointsMapErrors(t *testing.T) {
 		path string
 		call func(c *REST) error
 	}{
-		"CreateRelease": {"/repos/own/rep/releases", func(c *REST) error { _, err := c.CreateRelease("v1", "c", "n", "", true); return err }},
-		"FindRelease":   {"/repos/own/rep/releases", func(c *REST) error { _, err := c.FindRelease("v1"); return err }},
-		"UploadAsset": {"/uploads/9/assets", func(c *REST) error {
-			return c.UploadAsset(Release{ID: 9, UploadURL: c.base + "/uploads/9/assets{?name,label}"}, "a", strings.NewReader("x"), "text/plain")
+		"StageRelease":   {"/repos/own/rep/releases", func(c *REST) error { _, err := c.StageRelease("v1", "c", "n", ""); return err }},
+		"PublishRelease": {"/repos/own/rep/releases", func(c *REST) error { _, err := c.PublishRelease("v1", "c", "n", ""); return err }},
+		"FindRelease":    {"/repos/own/rep/releases", func(c *REST) error { _, err := c.FindRelease("v1"); return err }},
+		"uploadAsset": {"/uploads/9/assets", func(c *REST) error {
+			return c.uploadAsset(forge.Release{ID: 9, UploadURL: c.base + "/uploads/9/assets{?name,label}"}, "a", strings.NewReader("x"), "text/plain")
 		}},
-		"DeleteAsset":    {"/repos/own/rep/releases/assets/5", func(c *REST) error { return c.DeleteAsset(5) }},
-		"PublishRelease": {"/repos/own/rep/releases/9", func(c *REST) error { _, err := c.PublishRelease(9); return err }},
+		"DeleteAsset":     {"/repos/own/rep/releases/assets/5", func(c *REST) error { return c.deleteAsset(5) }},
+		"FinalizeRelease": {"/repos/own/rep/releases/9", func(c *REST) error { _, err := c.FinalizeRelease(forge.Release{ID: 9}); return err }},
+		"AttachAsset": {"/uploads/9/assets", func(c *REST) error {
+			return c.AttachAsset(forge.Release{ID: 9, UploadURL: c.base + "/uploads/9/assets{?name,label}"}, "a", strings.NewReader("x"), "text/plain")
+		}},
 	}
 	statuses := []struct {
 		status int
 		is     error
 		text   string
 	}{
-		{401, ErrUnauthorized, "Bad things"},
-		{403, ErrUnauthorized, "Bad things"},
-		{404, ErrNotFound, "Bad things"},
+		{401, forge.ErrUnauthorized, "Bad things"},
+		{403, forge.ErrUnauthorized, "Bad things"},
+		{404, forge.ErrNotFound, "Bad things"},
 		{422, nil, "status 422: Bad things"},
 		{500, nil, "status 500: Bad things"},
 	}
@@ -254,18 +259,66 @@ func TestReleaseEndpointsMapErrors(t *testing.T) {
 	}
 }
 
-func TestAssetName(t *testing.T) {
-	tests := map[string]string{
-		"toleo_0.1.0_linux_amd64.tar.gz": "toleo_0.1.0_linux_amd64.tar.gz",
-		"checksums.txt.minisig":          "checksums.txt.minisig",
-		"v1.0.0+build-7.zip":             "v1.0.0+build-7.zip",
-		"my file (1).zip":                "my.file..1..zip",
-		"a/b:c":                          "a.b.c",
-		"naïve.txt":                      "na.ve.txt",
+func TestAttachAssetDeletesTheAssetOfTheSameStoredNameFirst(t *testing.T) {
+	c, reqs := serve(t, reply(201, `{}`))
+	rel := forge.Release{ID: 9, UploadURL: c.base + "/uploads/9/assets{?name,label}", Assets: []forge.Asset{{ID: 3, Name: "my.file.zip"}, {ID: 4, Name: "other"}}}
+	if err := c.AttachAsset(rel, "my file.zip", strings.NewReader("x"), "application/zip"); err != nil {
+		t.Fatal(err)
 	}
-	for in, want := range tests {
-		if got := AssetName(in); got != want {
-			t.Errorf("AssetName(%q) = %q, want %q", in, got, want)
+	if len(*reqs) != 2 {
+		t.Fatalf("requests = %+v, want a delete and an upload", *reqs)
+	}
+	del, up := (*reqs)[0], (*reqs)[1]
+	if del.method != "DELETE" || del.path != "/repos/own/rep/releases/assets/3" {
+		t.Errorf("first request = %s %s", del.method, del.path)
+	}
+	if up.method != "POST" || up.path != "/uploads/9/assets" || up.rawQuery != "name=my+file.zip" {
+		t.Errorf("second request = %s %s?%s", up.method, up.path, up.rawQuery)
+	}
+}
+
+func TestAttachAssetOfANewNameOnlyUploads(t *testing.T) {
+	c, reqs := serve(t, reply(201, `{}`))
+	rel := forge.Release{ID: 9, UploadURL: c.base + "/uploads/9/assets", Assets: []forge.Asset{{ID: 4, Name: "other"}}}
+	if err := c.AttachAsset(rel, "new", strings.NewReader("x"), "text/plain"); err != nil {
+		t.Fatal(err)
+	}
+	if len(*reqs) != 1 || (*reqs)[0].method != "POST" {
+		t.Errorf("requests = %+v, want one upload", *reqs)
+	}
+}
+
+func TestAttachAssetToleratesAnAssetThatIsAlreadyGone(t *testing.T) {
+	c, reqs := serve(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		if r.Method == "DELETE" {
+			w.WriteHeader(404)
+			return
 		}
+		w.WriteHeader(201)
+		_, _ = io.WriteString(w, `{}`)
+	})
+	rel := forge.Release{ID: 9, UploadURL: c.base + "/uploads/9/assets", Assets: []forge.Asset{{ID: 3, Name: "a"}}}
+	if err := c.AttachAsset(rel, "a", strings.NewReader("x"), "text/plain"); err != nil {
+		t.Fatal(err)
+	}
+	if len(*reqs) != 2 {
+		t.Errorf("requests = %+v, want the delete and the upload", *reqs)
+	}
+}
+
+func TestAttachAssetStopsWhenTheDeleteFails(t *testing.T) {
+	c, reqs := serve(t, reply(500, `{"message":"boom"}`))
+	rel := forge.Release{ID: 9, UploadURL: c.base + "/uploads/9/assets", Assets: []forge.Asset{{ID: 3, Name: "a"}}}
+	if err := c.AttachAsset(rel, "a", strings.NewReader("x"), "text/plain"); err == nil {
+		t.Fatal("want error")
+	}
+	if len(*reqs) != 1 {
+		t.Errorf("requests = %+v, want the delete only", *reqs)
+	}
+}
+
+func TestCapabilities(t *testing.T) {
+	if !(&REST{}).Capabilities().DraftReleases {
+		t.Error("DraftReleases = false")
 	}
 }
