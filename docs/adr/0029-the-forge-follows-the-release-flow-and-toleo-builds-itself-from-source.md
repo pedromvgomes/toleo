@@ -1,7 +1,9 @@
 # 0029. The forge follows the release flow, and toleo builds itself from source
 
-Status: accepted. Supersedes [0026](0026-the-release-pipeline-is-rendered-into-each-repository.md) in
-part and [0028](0028-the-release-pipeline-is-a-job-chain-per-module-over-two-seams.md) in part.
+Status: accepted. Supersedes [0017](0017-self-release-by-dogfooding.md) in part,
+[0023](0023-actions-repository-contract-and-first-releases.md) in part,
+[0026](0026-the-release-pipeline-is-rendered-into-each-repository.md) in part and
+[0028](0028-the-release-pipeline-is-a-job-chain-per-module-over-two-seams.md) in part.
 
 Date: 2026-12-05
 
