@@ -4,8 +4,8 @@
 toleo <command> [flags]
 ```
 
-toleo has eleven commands: `init`, `graph`, `status`, `check`, `verify`, `release`, `exec`,
-`publish`, `repo` (with `repo sync` and `repo check`), `version` and `update`. Run
+toleo has twelve commands: `init`, `graph`, `status`, `check`, `verify`, `release`, `exec`,
+`publish`, `repo` (with `repo sync` and `repo check`), `version`, `update` and `completion`. Run
 `toleo <command> --help` for the same text in the terminal.
 
 ## Global flags
@@ -414,3 +414,58 @@ toleo update --channel beta
 | `--channel` | Follow this release channel for this run: `stable`, `beta` or `edge`. |
 | `--allow-downgrade` | Install a release below the highest version applied or running. |
 | `-y`, `--yes` | Update without asking for confirmation. |
+
+## toleo completion
+
+Writes the completion script of a shell to standard output. The install script runs it for the
+shell it finds and saves the result where that shell loads completions from. Each shell has its own
+subcommand, and `toleo completion <shell> --help` describes how to load the script by hand. None
+needs a configuration or a repository.
+
+## toleo completion bash
+
+Writes the bash completion script.
+
+```sh
+source <(toleo completion bash)
+```
+
+| Flag | Meaning |
+|---|---|
+| `--no-descriptions` | Leave the descriptions out of the completions. |
+
+## toleo completion zsh
+
+Writes the zsh completion script.
+
+```sh
+source <(toleo completion zsh)
+```
+
+| Flag | Meaning |
+|---|---|
+| `--no-descriptions` | Leave the descriptions out of the completions. |
+
+## toleo completion fish
+
+Writes the fish completion script.
+
+```sh
+toleo completion fish | source
+```
+
+| Flag | Meaning |
+|---|---|
+| `--no-descriptions` | Leave the descriptions out of the completions. |
+
+## toleo completion powershell
+
+Writes the PowerShell completion script.
+
+```sh
+toleo completion powershell | Out-String | Invoke-Expression
+```
+
+| Flag | Meaning |
+|---|---|
+| `--no-descriptions` | Leave the descriptions out of the completions. |
