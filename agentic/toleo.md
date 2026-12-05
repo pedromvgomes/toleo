@@ -150,16 +150,26 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   (file, before, after) per `go.mod` whose requires of releasing modules differ from the planned
   versions, editing only the version so comments and formatting survive, and `Apply` writes them
   through `output.Effects` to a `WritableFS`, so `--dry-run` changes nothing.
-- `internal/github` is how toleo reaches the GitHub REST API: a `Client` interface (pull requests,
-  releases and their assets) with `ErrNotFound` and `ErrUnauthorized`. `FindRelease` looks a release
-  up by tag through the list endpoint, which shows a draft only to a token with push access, so a
-  read token sees a draft as missing; `CreateRelease` can create a draft; `UploadAsset`,
-  `DeleteAsset` and `PublishRelease` attach, remove and publish. `AssetName` is the name GitHub
-  stores an uploaded asset under, so a same-named asset is found and replaced. `NewREST`
-  is the `net/http` implementation; `ResolveRepo` (`GITHUB_REPOSITORY`, else the origin remote) and
-  `ResolveToken` (`GH_TOKEN`, `GITHUB_TOKEN`, else `gh auth token`) take their environment as
-  arguments. Callers depend on the interface; tests use `internal/github/githubtest`, an in-memory
-  fake.
+- `internal/forge` is how `release` and `publish` reach a code forge: a `Forge` interface shaped by
+  the release flow, not by GitHub's API (ADR 0029). Pull requests are `FindOpenPR`, `CreatePR` and
+  `UpdatePR`; a release is `FindRelease` (which reports `Final`), `StageRelease`, `AttachAsset`
+  (which replaces a same-named asset), `FinalizeRelease` and `PublishRelease` (create already
+  final in one step); `Capabilities` declares what a forge can do, a draft Release being one.
+  `publish` calls the same steps on every forge and never branches on a capability: what staging
+  and finalizing mean on a forge without drafts is that implementation's business. `ErrNotFound`
+  and `ErrUnauthorized` are the errors, and `AssetName` is the name a forge stores an attached
+  asset under. `internal/forge/forgetest` has the in-memory `Fake` (`NewFake`, `WithoutDrafts`,
+  with `Fail`, `Calls`, `CallsTo`, `PRs`, `Releases` and `Asset`) and `Run`, the contract suite
+  every implementation passes; it takes a `testing.TB`, so a recorder can watch it fail.
+- `internal/github` is the GitHub implementation: `REST` (`NewREST`) implements `forge.Forge` over
+  the REST API. `FindRelease` looks a release up by tag through the list endpoint, which shows a
+  draft only to a token with push access, so a read token sees a draft as missing, which `Plan`
+  treats as unfinished. `StageRelease` creates a draft, `FinalizeRelease` publishes it and
+  `AttachAsset` deletes the same-named asset before it uploads. `ResolveRepo` (`GITHUB_REPOSITORY`,
+  else the origin remote) and `ResolveToken` (`GH_TOKEN`, `GITHUB_TOKEN`, else `gh auth token`)
+  take their environment as arguments. Callers depend on `forge.Forge`; tests use
+  `internal/github/githubtest`, an httptest emulator of the endpoints `REST` uses (`New`, `Fail`
+  per endpoint, `HideDrafts`, `Requests`, `Asset`), which `REST` passes the contract suite over.
 - `internal/gosum` computes go.sum hashes for a workspace version before its tag exists. `Archive`
   reads the tree as `git archive` yields it to the go command (the go command archives the tagged
   commit, not a directory, so `x/mod/zip`'s `CreateFromDir` and `CreateFromVCS` are not used),
