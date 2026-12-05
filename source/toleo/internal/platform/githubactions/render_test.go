@@ -420,7 +420,7 @@ func TestTheTagJobChecksTheBuiltFilesThroughEnvBeforePublishing(t *testing.T) {
 	download := index(func(s step) bool { return strings.HasPrefix(s.Uses, "actions/download-artifact@") })
 	checked := index(func(s step) bool { return s.Name == check.Name })
 	publish := index(func(s step) bool { return strings.Contains(s.Run, "toleo publish --assets") })
-	if download < 0 || publish < 0 || !(download < checked && checked < publish) {
+	if download < 0 || publish < 0 || download >= checked || checked >= publish {
 		t.Errorf("download %d, check %d, publish %d: the check belongs between the download and publish", download, checked, publish)
 	}
 }
