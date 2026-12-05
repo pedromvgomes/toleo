@@ -63,6 +63,7 @@ type selfJob struct {
 	Permissions *map[string]string `yaml:"permissions"`
 	With        map[string]string  `yaml:"with"`
 	Secrets     any                `yaml:"secrets"`
+	Outputs     map[string]string  `yaml:"outputs"`
 	Steps       []selfStep         `yaml:"steps"`
 }
 
@@ -483,13 +484,29 @@ func TestSelfReleaseBuildsTheReleaseCommitBeforeItsTag(t *testing.T) {
 }
 
 func TestSelfReleaseBuildUploadsTheAssetsTheTagStageAttaches(t *testing.T) {
-	_, job, _ := loadStage(t, buildPath)
+	built, job, _ := loadStage(t, buildPath)
 
 	stage := findSelfStep(t, job, "stage")
-	for _, part := range []string{`"${root}/${TAG}"`, "toleo_*.tar.gz", "checksums.txt", `"dir=${root}"`} {
+	for _, part := range []string{`"${root}/${TAG}"`, "toleo_*.tar.gz", "checksums.txt", `"dir=${root}"`, `"assets=$(`, "find . -type f", "jq -R . | jq -sc ."} {
 		if !strings.Contains(stage.Run, part) {
 			t.Errorf("stage step does not hold %q", part)
 		}
+	}
+
+	if job.Outputs["assets"] != "${{ steps.stage.outputs.assets }}" {
+		t.Errorf("the build job outputs assets = %q, want the assets output of the stage step", job.Outputs["assets"])
+	}
+	var call struct {
+		Outputs map[string]struct {
+			Value string `yaml:"value"`
+		} `yaml:"outputs"`
+	}
+	workflowCall := built.On["workflow_call"]
+	if err := workflowCall.Decode(&call); err != nil {
+		t.Fatal(err)
+	}
+	if got := call.Outputs["assets"].Value; got != "${{ jobs.build.outputs.assets }}" {
+		t.Errorf("the workflow output assets = %q, want the assets output of the build job", got)
 	}
 
 	upload := findSelfStep(t, job, "upload")

@@ -175,6 +175,35 @@ jobs:
         with:
           name: toleo-assets-source-toleo
           path: ${{ steps.assets.outputs.dir }}
+      # The download tolerates a missing artifact, since a module whose build uploads nothing has
+      # none. This step is what tells that case from a failed or partial download: the build
+      # reports the files it built in its `assets` output, and nothing is tagged unless exactly
+      # those files arrived.
+      - name: Check the built files arrived
+        env:
+          ASSETS_DIR: ${{ steps.assets.outputs.dir }}
+          BUILD_RESULT: ${{ needs.build-source-toleo.result }}
+          BUILT_ASSETS: ${{ needs.build-source-toleo.outputs.assets }}
+          MODULE: source/toleo
+        run: |
+          if [[ "$BUILD_RESULT" != "success" ]]; then
+            echo "::error::the build of ${MODULE} did not succeed (result: ${BUILD_RESULT:-none}), so nothing is tagged."
+            exit 1
+          fi
+          if ! jq -e 'type == "array" and all(type == "string")' <<< "$BUILT_ASSETS" > /dev/null 2>&1; then
+            echo "::error::the build of ${MODULE} reports no valid assets output: toleo-build.yml must declare the output assets, a JSON array of the files it uploads, [] for none."
+            exit 1
+          fi
+          expected="$(jq -r '.[]' <<< "$BUILT_ASSETS" | LC_ALL=C sort)"
+          actual="$(cd "$ASSETS_DIR" && find . -type f | sed 's|^\./||' | LC_ALL=C sort)"
+          if [[ "$expected" != "$actual" ]]; then
+            echo "::error::the files that arrived for ${MODULE} differ from the files its build reported, so nothing is tagged."
+            echo "reported by the build:"
+            echo "${expected:-(none)}"
+            echo "downloaded:"
+            echo "${actual:-(none)}"
+            exit 1
+          fi
       - name: Configure git for publishing
         run: |
           git config --local user.name 'github-actions[bot]'
