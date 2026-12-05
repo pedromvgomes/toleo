@@ -166,9 +166,9 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   the REST API. `FindRelease` looks a release up by tag through the list endpoint, which shows a
   draft only to a token with push access, so a read token sees a draft as missing, which `Plan`
   treats as unfinished. `StageRelease` creates a draft, `FinalizeRelease` publishes it and
-  `AttachAsset` deletes the same-named asset before it uploads. `ResolveRepo` (the repository hint the
-  CI platform reports, else the origin remote) and `ResolveToken` (`GH_TOKEN`, `GITHUB_TOKEN`, else `gh auth token`)
-  take their environment as arguments. Callers depend on `forge.Forge`; tests use
+  `AttachAsset` deletes the same-named asset before it uploads. `ResolveRepo` takes the repository
+  hint the CI platform reports as a plain value (else the origin remote), and `ResolveToken`
+  (`GH_TOKEN`, `GITHUB_TOKEN`, else `gh auth token`) takes its environment as an argument. Callers depend on `forge.Forge`; tests use
   `internal/github/githubtest`, an httptest emulator of the endpoints `REST` uses (`New`, `Fail`
   per endpoint, `HideDrafts`, `Requests`, `Asset`), which `REST` passes the contract suite over.
 - `internal/platform` is how commands reach the CI system they run in, an experimental interface
