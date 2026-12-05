@@ -1,18 +1,19 @@
 # toleo-ship — this file is yours.
 # toleo created it once and will never modify or delete it again.
 #
-# The ship stage of the toleo pipeline. toleo.yml calls it after the tags and their draft
-# Releases exist, and makes the Releases public only after it succeeds. Here it signs the
-# checksums.txt the tag stage attached to each draft Release with minisign and uploads
-# checksums.txt.minisig beside it, so `toleo update` and the action at the repository root can
-# verify the archives against the key every toleo binary trusts.
+# The ship stage of the toleo pipeline. toleo.yml calls it for each module the release plan lists,
+# after the tags and their draft Releases exist, and makes the Releases public only after it
+# succeeds. Here it signs the checksums.txt the tag stage attached to each draft Release with
+# minisign and uploads checksums.txt.minisig beside it, so `toleo update` and the install action of
+# other repositories can verify the archives against the key every toleo binary trusts.
 #
 # The contract with toleo.yml:
 #
-# - It keeps `on: workflow_call` and the inputs `pending` and `unfinished`. toleo.yml calls it
-#   with both, and fails when either is missing.
-# - `pending` and `unfinished` are the JSON arrays the build stage received, of entries with
-#   `tag`, `module`, `path`, `version`, `level` and `commit`. Every one of them is tagged by now.
+# - It keeps `on: workflow_call` and the inputs `module`, `pending` and `unfinished`. toleo.yml
+#   calls it with all three, and fails when one is missing.
+# - `module` is the path of the module to ship. `pending` and `unfinished` are the JSON arrays the
+#   build stage received, of entries with `tag`, `module`, `path`, `version`, `level` and `commit`.
+#   Every one of them is tagged by now.
 # - It holds this repository's credentials: toleo.yml passes it `secrets: inherit`, and grants
 #   its token exactly what pipeline.stages.ship in .toleo.yaml adds to `contents: read`, which
 #   here is `contents: write`, to upload the signature to the draft Release. This file declares no
@@ -33,12 +34,16 @@ name: toleo-ship
 on:
   workflow_call:
     inputs:
+      module:
+        description: The path of the module to ship.
+        type: string
+        required: true
       pending:
-        description: The versions tagged by this run, as a JSON array.
+        description: The versions of the module tagged by this run, as a JSON array.
         type: string
         default: '[]'
       unfinished:
-        description: The tagged versions whose Release was a draft or missing, as a JSON array.
+        description: The tagged versions of the module whose Release was a draft or missing, as a JSON array.
         type: string
         default: '[]'
 
@@ -68,8 +73,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # minisign 0.12 from its upstream release, pinned by the SHA-256 of its archive, as the action
-      # at the repository root installs it.
+      # minisign 0.12 from its upstream release, pinned by the SHA-256 of its archive, as the install
+      # action of other repositories installs it.
       - id: install-minisign
         name: Install minisign
         env:

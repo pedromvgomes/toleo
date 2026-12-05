@@ -15,20 +15,29 @@ import (
 
 	"github.com/pedromvgomes/toleo/internal/app"
 	"github.com/pedromvgomes/toleo/internal/config"
+	"github.com/pedromvgomes/toleo/internal/language/gomod"
+	"github.com/pedromvgomes/toleo/internal/language/languagetest"
+	"github.com/pedromvgomes/toleo/internal/pipeline"
+	"github.com/pedromvgomes/toleo/internal/platform"
+	"github.com/pedromvgomes/toleo/internal/platform/githubactions"
 	"github.com/pedromvgomes/toleo/internal/repocmd"
+	"github.com/pedromvgomes/toleo/internal/workspace"
 )
 
 const (
 	repoRoot       = "../../../.."
 	goreleaserPath = "../../.goreleaser.yaml"
-	assetsArtifact = "toleo-assets"
 	minisignPub    = "source/toleo/internal/app/minisign.pub"
+	// selfRepository is the repository the pipeline is rendered for.
+	selfRepository = "pedromvgomes/toleo"
+	// selfID is the job id of the module toleo releases.
+	selfID = "source-toleo"
 )
 
 var (
-	orchestratorPath = repoRoot + "/" + repocmd.OrchestratorPath
-	buildPath        = repoRoot + "/" + repocmd.BuildPath
-	shipPath         = repoRoot + "/" + repocmd.ShipPath
+	orchestratorPath = repoRoot + "/" + githubactions.WorkflowPath
+	buildPath        = repoRoot + "/" + githubactions.BuildPath
+	shipPath         = repoRoot + "/" + githubactions.ShipPath
 )
 
 // stages are this repository's own stages of the pipeline, by path, each with the one job it runs.
@@ -236,15 +245,12 @@ func TestSelfReleaseConfigReleasesToleoWithBareFloatingTags(t *testing.T) {
 	}
 }
 
-func TestSelfReleaseConfigRunsItsOwnPipelineFromSource(t *testing.T) {
+func TestSelfReleaseConfigGrantsTheShipStageWriteAndTheBuildStageRead(t *testing.T) {
 	cfg, err := config.Load(os.DirFS(repoRoot))
 	if err != nil {
 		t.Fatal(err)
 	}
 	pl := cfg.Pipeline
-	if pl.Source != config.PipelineSourceLocal {
-		t.Errorf("pipeline.source = %q, want %q", pl.Source, config.PipelineSourceLocal)
-	}
 	if got := pl.Build.Resolved(); !reflect.DeepEqual(got, map[string]string{"contents": "read"}) {
 		t.Errorf("the build stage holds %v, want contents: read only", got)
 	}
@@ -253,15 +259,25 @@ func TestSelfReleaseConfigRunsItsOwnPipelineFromSource(t *testing.T) {
 	}
 }
 
-// The committed pipeline is what `toleo repo sync` writes, so `toleo repo check` passes and
-// toleo.yml cannot drift from .toleo.yaml.
+// The committed pipeline is what `toleo repo sync` renders for this repository, so `toleo repo
+// check` passes and toleo.yml and the install action cannot drift from .toleo.yaml and the
+// requirements between the modules.
 func TestSelfReleasePipelineIsWhatRepoSyncRenders(t *testing.T) {
+	languagetest.Use(t, gomod.Loader{})
 	fsys := os.DirFS(repoRoot)
 	cfg, err := config.Load(fsys)
 	if err != nil {
 		t.Fatal(err)
 	}
-	files, err := repocmd.Render(repocmd.Input{Config: cfg, Version: "(devel)"})
+	ws, err := workspace.Load(fsys, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := pipeline.FromWorkspace(cfg, ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := githubactions.Renderer{}.Render(model, platform.RenderInput{SigningKey: app.SigningKey(), Repository: selfRepository})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,9 +292,24 @@ func TestSelfReleasePipelineIsWhatRepoSyncRenders(t *testing.T) {
 			t.Errorf("%s (%s) is %s", r.Path, r.Mode, r.Status)
 		}
 	}
-	want := []string{repocmd.BuildPath, repocmd.ShipPath, repocmd.OrchestratorPath}
+	want := []string{githubactions.ActionPath, githubactions.BuildPath, githubactions.ShipPath, githubactions.WorkflowPath}
 	if !slices.Equal(paths, want) {
 		t.Errorf("repo sync renders %v, want %v", paths, want)
+	}
+}
+
+// This repository is toleo's own, so its install action builds toleo from the checked-out commit.
+func TestSelfReleaseInstallActionBuildsToleoFromSource(t *testing.T) {
+	a, raw := loadAction(t)
+	if len(a.Runs.Steps) != 2 || !strings.HasPrefix(a.Runs.Steps[0].Uses, "actions/setup-go@") ||
+		!strings.Contains(a.Runs.Steps[1].Run, "CGO_ENABLED=0 GOWORK=off go -C source/toleo build") {
+		t.Errorf("the install action steps = %+v, want setup-go and a build of source/toleo", a.Runs.Steps)
+	}
+	if strings.Contains(raw, "gh release download") {
+		t.Error("the install action downloads a release")
+	}
+	if _, err := os.Stat(repoRoot + "/action.yml"); err == nil {
+		t.Error("the root action.yml still exists")
 	}
 }
 
@@ -302,17 +333,17 @@ func TestSelfReleasePipelineStartsOnTheReleasePlanOfMain(t *testing.T) {
 func TestSelfReleasePipelineGrantsTheStagesWhatTheConfigAdds(t *testing.T) {
 	s, raw := loadSelfWorkflow(t, orchestratorPath)
 
-	for name, want := range map[string]string{"build": "read", "ship": "write"} {
+	for name, want := range map[string]string{"build-" + selfID: "read", "ship-" + selfID: "write"} {
 		job := s.Jobs[name]
 		if job.Permissions == nil || !reflect.DeepEqual(*job.Permissions, map[string]string{"contents": want}) {
 			t.Errorf("toleo.yml job %s permissions = %v, want contents: %s", name, job.Permissions, want)
 		}
 	}
-	if s.Jobs["build"].Secrets != nil {
-		t.Errorf("toleo.yml passes build secrets %v, want none", s.Jobs["build"].Secrets)
+	if got := s.Jobs["build-"+selfID].Secrets; got != nil {
+		t.Errorf("toleo.yml passes build secrets %v, want none", got)
 	}
-	if s.Jobs["ship"].Secrets != "inherit" {
-		t.Errorf("toleo.yml passes ship secrets %v, want inherit", s.Jobs["ship"].Secrets)
+	if got := s.Jobs["ship-"+selfID].Secrets; got != "inherit" {
+		t.Errorf("toleo.yml passes ship secrets %v, want inherit", got)
 	}
 	if strings.Contains(raw, "pull_request_target") {
 		t.Error("toleo.yml mentions pull_request_target")
@@ -326,13 +357,36 @@ func TestSelfReleaseStagesAreCallableWithThePlan(t *testing.T) {
 			t.Errorf("%s triggers = %v", path, got)
 		}
 		c := loadCall(t, w)
-		if got := slices.Sorted(maps.Keys(c.Inputs)); !slices.Equal(got, []string{"pending", "unfinished"}) {
-			t.Errorf("%s declares inputs %v", path, got)
+		want := []string{"module", "pending", "unfinished"}
+		if path == buildPath {
+			want = []string{"artifact", "module", "pending", "unfinished"}
+		}
+		if got := slices.Sorted(maps.Keys(c.Inputs)); !slices.Equal(got, want) {
+			t.Errorf("%s declares inputs %v, want %v", path, got, want)
 		}
 		for name, in := range c.Inputs {
-			if in.Default == nil || *in.Default != "[]" {
+			plan := name == "pending" || name == "unfinished"
+			if plan && (in.Default == nil || *in.Default != "[]") {
 				t.Errorf("%s input %q has default %v, want []", path, name, in.Default)
 			}
+			if !plan && !in.Required {
+				t.Errorf("%s input %q is optional, want it required", path, name)
+			}
+		}
+	}
+}
+
+// toleo.yml calls each stage with exactly the inputs the stage declares.
+func TestSelfReleasePipelineCallsTheStagesWithTheirInputs(t *testing.T) {
+	s, _ := loadSelfWorkflow(t, orchestratorPath)
+	for path, job := range map[string]string{buildPath: "build-" + selfID, shipPath: "ship-" + selfID} {
+		w, _ := loadWorkflow(t, path)
+		declared := slices.Sorted(maps.Keys(loadCall(t, w).Inputs))
+		if got := slices.Sorted(maps.Keys(s.Jobs[job].With)); !slices.Equal(got, declared) {
+			t.Errorf("%s passes %v, the stage declares %v", job, got, declared)
+		}
+		if got, want := s.Jobs[job].With["module"], "source/toleo"; got != want {
+			t.Errorf("%s builds the module %q, want %q", job, got, want)
 		}
 	}
 }
@@ -442,12 +496,21 @@ func TestSelfReleaseBuildUploadsTheAssetsTheTagStageAttaches(t *testing.T) {
 	if !strings.HasPrefix(upload.Uses, "actions/upload-artifact@") {
 		t.Errorf("upload uses %q", upload.Uses)
 	}
-	if upload.With["name"] != assetsArtifact || upload.With["path"] != "${{ steps.stage.outputs.dir }}/" {
+	if upload.With["name"] != "${{ inputs.artifact }}" || upload.With["path"] != "${{ steps.stage.outputs.dir }}/" {
 		t.Errorf("upload with = %v", upload.With)
 	}
-	w, _ := loadWorkflow(t, workflowsDir+"tag.yml")
-	if def := loadCall(t, w).Inputs["assets-artifact"].Default; def == nil || *def != assetsArtifact {
-		t.Errorf("tag.yml downloads artifact %v, the build uploads %q", def, assetsArtifact)
+
+	// The tag job of the module downloads the artifact toleo.yml names for the build.
+	s, _ := loadSelfWorkflow(t, orchestratorPath)
+	artifact := s.Jobs["build-"+selfID].With["artifact"]
+	var downloads bool
+	for _, st := range s.Jobs["tag-"+selfID].Steps {
+		if strings.HasPrefix(st.Uses, "actions/download-artifact@") && st.With["name"] == artifact {
+			downloads = true
+		}
+	}
+	if artifact == "" || !downloads {
+		t.Errorf("the tag job does not download the artifact %q the build uploads", artifact)
 	}
 }
 
@@ -507,15 +570,40 @@ func TestSelfReleaseShipSignsChecksumsBeforeUploadingThem(t *testing.T) {
 	}
 }
 
+// renderedDownloadAction is the install action every repository but this one gets: the one that
+// downloads a release and verifies it.
+func renderedDownloadAction(t *testing.T) (action, string) {
+	t.Helper()
+	files, err := githubactions.Renderer{}.Render(pipeline.Model{}, platform.RenderInput{SigningKey: app.SigningKey(), Repository: "o/r"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if f.Path == githubactions.ActionPath {
+			return parseAction(t, string(f.Content)), string(f.Content)
+		}
+	}
+	t.Fatal("the renderer renders no install action")
+	return action{}, ""
+}
+
 func TestSelfReleaseInstallsTheMinisignTheActionPins(t *testing.T) {
 	_, job, _ := loadStage(t, shipPath)
-	a, _ := loadAction(t)
+	a, _ := renderedDownloadAction(t)
 
 	got := findSelfStep(t, job, "install-minisign").Env
 	want := findStep(t, a, "install-minisign").Env
 	if got["MINISIGN_URL"] != want["MINISIGN_LINUX_URL"] || got["MINISIGN_SHA256"] != want["MINISIGN_LINUX_SHA256"] {
 		t.Errorf("toleo-ship.yml installs %v, the action pins %s at %s",
 			got, want["MINISIGN_LINUX_URL"], want["MINISIGN_LINUX_SHA256"])
+	}
+}
+
+func TestTheInstallActionTrustsTheKeyTheBinaryEmbeds(t *testing.T) {
+	a, _ := renderedDownloadAction(t)
+	keyFile := strings.Split(strings.TrimSpace(readFile(t, keyPath)), "\n")
+	if got := findStep(t, a, "verify-signature").Env["TOLEO_PUBLIC_KEY"]; got != keyFile[len(keyFile)-1] {
+		t.Errorf("the install action trusts %q, the binary embeds %q", got, keyFile[len(keyFile)-1])
 	}
 }
 
@@ -629,7 +717,7 @@ func TestGoreleaserNeverRewritesTheReleaseToleoPublished(t *testing.T) {
 
 func TestReleaseAssetNamesMatchTheActionAndUpdate(t *testing.T) {
 	got := loadYAMLMap(t, []byte(readFile(t, goreleaserPath)))
-	_, action := loadAction(t)
+	_, action := renderedDownloadAction(t)
 
 	archives, _ := got["archives"].([]any)
 	if len(archives) != 1 {
@@ -649,7 +737,7 @@ func TestReleaseAssetNamesMatchTheActionAndUpdate(t *testing.T) {
 		"--pattern checksums.txt --pattern checksums.txt.minisig",
 	} {
 		if !strings.Contains(action, part) {
-			t.Errorf("action.yml does not download %q", part)
+			t.Errorf("the install action does not download %q", part)
 		}
 	}
 

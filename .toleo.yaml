@@ -1,9 +1,9 @@
-# toleo releases itself: .github/workflows/toleo.yml, rendered from the pipeline key below by
-# `toleo repo sync`, runs toleo's own reusable workflows, building toleo from source at the
-# merge commit. toleo-build.yml builds the release binaries and toleo-ship.yml signs them.
+# toleo releases itself: .github/workflows/toleo.yml and the action .github/actions/toleo, rendered
+# from this file and the module's requirements by `toleo repo sync`, run one job chain per module and
+# build toleo from source at the merge commit, since this repository is toleo's own.
+# toleo-build.yml builds the release binaries and toleo-ship.yml signs them.
 version: 1
 pipeline:
-  source: local            # this repository's own reusable workflows, toleo built from source at the merge commit
   stages:
     ship:
       permissions:

@@ -1,8 +1,7 @@
 # ci-test — this file is yours.
 #
 # gt created it once and will never modify or delete it again. It runs the Go test suite with the
-# race detector and lints the workflows and the composite action; the orchestration around it
-# stays gt's.
+# race detector and lints the workflows; the orchestration around it stays gt's.
 #
 # The suite's coverage profile is uploaded as an artifact named `gt-coverage`, which the lydite
 # stage consumes instead of running the suite a second time.
@@ -54,29 +53,7 @@ jobs:
           echo "${ACTIONLINT_SHA256}  ${dir}/${archive}" | sha256sum --check --strict
           tar -xzf "${dir}/${archive}" -C "$dir" actionlint
           echo "$dir" >> "$GITHUB_PATH"
-      - name: Lint the workflows
+      # actionlint reads the local action the workflows use, so .github/actions/toleo/action.yml is
+      # checked through the steps that use it.
+      - name: Lint the workflows and the install action
         run: actionlint
-      # actionlint lints workflows, not action metadata. A throwaway workflow that uses the action
-      # from a copy of the repository layout makes it check the action's inputs against the
-      # workflow's `with:`; it finds the project only under a git root.
-      - name: Lint action.yml
-        run: |
-          root="$(mktemp -d "${RUNNER_TEMP}/action-lint.XXXXXX")"
-          git -C "$root" init --quiet
-          mkdir -p "${root}/.github/workflows"
-          cp action.yml "${root}/action.yml"
-          cat > "${root}/.github/workflows/use-action.yml" <<'WORKFLOW'
-          name: use-action
-          on: workflow_dispatch
-          permissions:
-            contents: read
-          jobs:
-            use:
-              runs-on: ubuntu-latest
-              steps:
-                - uses: ./
-                  with:
-                    command: check
-          WORKFLOW
-          cd "$root"
-          actionlint
