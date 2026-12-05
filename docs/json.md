@@ -259,7 +259,8 @@ Each result: `path` (the module's directory), `level`, `exit_code` (the command'
 ## `publish`
 
 Error codes: `plan`, `config`, `workspace`, `git`, `branch`, `drift`, `guard`, `tag-conflict`,
-`notes`, `github`, `usage`, `assets` (an `--assets` directory that cannot be attached), and for
+`notes`, `github`, `usage`, `assets` (an `--assets` directory that cannot be attached), `requirement-untagged` (a
+`--module` run whose module requires a planned release that has no tag), and for
 verification `verify`, `unresolved`, `mismatch`, `build`.
 
 | Field | Type | Meaning |

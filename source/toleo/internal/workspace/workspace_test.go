@@ -357,3 +357,37 @@ func TestModuleReportsItsLanguageAndItsUnit(t *testing.T) {
 		t.Errorf("requires = %+v, want an exact requirement", s.Requires)
 	}
 }
+
+func TestRequirementsAreTransitiveAndOrderedByDirectory(t *testing.T) {
+	w := mustLoad(t, diamond(), cfgOf("libs/a", "libs/b", "services/c"))
+	if g := dirs(w.Requirements(w.Module("services/c"))); !reflect.DeepEqual(g, []string{"libs/a", "libs/b"}) {
+		t.Errorf("Requirements(c) = %v, want [libs/a libs/b]", g)
+	}
+	if g := dirs(w.Requirements(w.Module("libs/b"))); !reflect.DeepEqual(g, []string{"libs/a"}) {
+		t.Errorf("Requirements(b) = %v, want [libs/a]", g)
+	}
+	fsys := diamond()
+	fsys["libs/d/go.mod"] = gomod("example.com/r/libs/d", "example.com/r/services/c")
+	w = mustLoad(t, fsys, cfgOf("libs/a", "libs/b", "services/c", "libs/d"))
+	if g := dirs(w.Requirements(w.Module("libs/d"))); !reflect.DeepEqual(g, []string{"libs/a", "libs/b", "services/c"}) {
+		t.Errorf("Requirements(d) = %v, want a chain through c", g)
+	}
+}
+
+func TestRequirementsOfAModuleWithNoneIsEmpty(t *testing.T) {
+	w := mustLoad(t, diamond(), cfgOf("libs/a", "libs/b", "services/c"))
+	if g := dirs(w.Requirements(w.Module("libs/a"))); len(g) != 0 {
+		t.Errorf("Requirements(a) = %v, want none", g)
+	}
+}
+
+func TestRequirementsExcludeTheModuleOnACycle(t *testing.T) {
+	fsys := fstest.MapFS{
+		"a/go.mod": gomod("example.com/a", "example.com/b"),
+		"b/go.mod": gomod("example.com/b", "example.com/a"),
+	}
+	w := mustLoad(t, fsys, cfgOf("a", "b"))
+	if g := dirs(w.Requirements(w.Module("a"))); !reflect.DeepEqual(g, []string{"b"}) {
+		t.Errorf("Requirements(a) = %v, want [b]", g)
+	}
+}
