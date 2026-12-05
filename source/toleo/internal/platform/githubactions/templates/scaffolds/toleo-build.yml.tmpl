@@ -1,0 +1,64 @@
+# toleo-build — this file is yours.
+# toleo created it once and will never modify or delete it again.
+#
+# The build stage of the toleo pipeline. toleo.yml calls it once for each module the release plan
+# lists, after the build of every module that one requires and before any tag of the module
+# exists, so a build that fails leaves no tag behind. It builds the files a release ships, such as
+# binaries and archives; a module whose release is only the tag builds nothing.
+#
+# The contract with toleo.yml:
+#
+# - It keeps `on: workflow_call` and the inputs `module`, `pending`, `unfinished` and `artifact`.
+#   toleo.yml calls it with all four, and fails when one is missing.
+# - It runs without credentials: toleo.yml passes it no secret, and its token holds exactly the
+#   permissions pipeline.stages.build in .toleo.yaml grants, `contents: read` and what that adds.
+#   This file declares no `permissions:` of its own, so it never narrows or widens that grant.
+# - `module` is the path of the module to build. `pending` and `unfinished` are the JSON arrays of
+#   that module's versions to build, the ones with no tag yet and the ones whose tag exists but
+#   whose Release is still a draft or missing. Each entry has `tag`, `module`, `path`, `version`,
+#   `level` and `commit`, the release commit to build at.
+# - It uploads one artifact, named by the input `artifact`, laid out `<tag>/<files>`, such as
+#   `libs/a/v0.2.0/a_linux_amd64.tar.gz`. The tag stage of the module attaches each tag's files to
+#   its draft Release. A run that uploads nothing attaches nothing.
+#
+# The steps of a build, for one release commit:
+#
+#   - uses: actions/checkout@<sha>
+#     with:
+#       ref: <the entry's commit>
+#       persist-credentials: false
+#   - run: <build every entry into dist/<tag>/>
+#   - uses: actions/upload-artifact@<sha>
+#     with:
+#       name: ${{ inputs.artifact }}
+#       path: dist/
+name: toleo-build
+
+on:
+  workflow_call:
+    inputs:
+      module:
+        description: The path of the module to build.
+        type: string
+        required: true
+      pending:
+        description: The versions of the module with no tag yet, as a JSON array.
+        type: string
+        default: '[]'
+      unfinished:
+        description: The tagged versions of the module whose Release is a draft or missing, as a JSON array.
+        type: string
+        default: '[]'
+      artifact:
+        description: The name of the artifact that holds the built files, laid out as <tag>/<files>.
+        type: string
+        required: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Nothing to build
+        env:
+          MODULE: ${{ inputs.module }}
+        run: echo "toleo-build.yml builds nothing for ${MODULE}; its release is its tag."
