@@ -22,7 +22,7 @@ another is recorded as a new ADR that supersedes it.
 | [0014](0014-libraries.md) | Libraries | accepted |
 | [0015](0015-agentic-integration-through-agentic-toolkit.md) | Agentic integration through agentic-toolkit | accepted |
 | [0016](0016-machine-interfaces.md) | Machine interfaces | accepted |
-| [0017](0017-self-release-by-dogfooding.md) | Self-release by dogfooding | accepted, superseded in part by [0021](0021-build-before-tag-draft-releases-one-shot-module-versions.md) and [0029](0029-the-forge-follows-the-release-flow-and-toleo-builds-itself-from-source.md) |
+| [0017](0017-self-release-by-dogfooding.md) | Self-release by dogfooding | accepted, superseded in part by [0021](0021-build-before-tag-draft-releases-one-shot-module-versions.md) and [0026](0026-the-release-pipeline-is-rendered-into-each-repository.md), restored in part by [0029](0029-the-forge-follows-the-release-flow-and-toleo-builds-itself-from-source.md) |
 | [0018](0018-architecture.md) | Architecture | accepted |
 | [0019](0019-go-sum-before-tag.md) | go.sum before the tag | accepted |
 | [0020](0020-no-github-app-an-optional-token.md) | No GitHub App; an optional token | accepted |
