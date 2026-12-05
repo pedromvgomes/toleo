@@ -102,7 +102,7 @@ runs:
 
         dir="$(mktemp -d "${RUNNER_TEMP}/toleo-release.XXXXXX")"
         attempt=1
-        until gh release download --repo pedromvgomes/toleo --dir "$dir" \
+        until gh release download --repo pedromvgomes/toleo --dir "$dir" --clobber \
             --pattern "$asset" --pattern checksums.txt --pattern checksums.txt.minisig; do
           if [[ "$attempt" -ge 3 ]]; then
             echo "::error::downloading the latest toleo release failed ${attempt} times"

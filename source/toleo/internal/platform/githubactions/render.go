@@ -129,7 +129,7 @@ func buildData(model pipeline.Model, in platform.RenderInput) templateData {
 	mods := make([]moduleData, len(model.Modules))
 	for i, m := range model.Modules {
 		chains[i] = chain{ID: m.ID, Path: m.Path}
-		gate := "${{ !cancelled() && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), " + exprString(m.Path) + ") }}"
+		gate := "${{ !cancelled() && needs.plan.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), " + exprString(m.Path) + ") }}"
 		mods[i] = moduleData{
 			ID:            m.ID,
 			Path:          yamlScalar(m.Path),

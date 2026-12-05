@@ -45,10 +45,11 @@ stage of every module it requires, transitively. It runs when the plan lists the
 every job it waits for succeeded or was skipped:
 
 ```yaml
-if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'libs/a') }}
+if: ${{ !cancelled() && needs.plan.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'libs/a') }}
 ```
 
-So a failed requirement stops its dependents and nothing else, and a requirement the plan does not
+The `plan` term keeps the jobs out of a pull request run, where `plan` is skipped and has no
+outputs. So a failed requirement stops its dependents and nothing else, and a requirement the plan does not
 list does not stop them: the status function keeps a skipped requirement from skipping its
 dependents. A release can stop part way, with some modules tagged and others not; the next run
 finishes it, below.

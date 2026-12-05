@@ -122,7 +122,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
   build-source-toleo:
     needs: [plan]
-    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/toleo') }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/toleo') }}
     uses: ./.github/workflows/toleo-build.yml
     permissions:
       contents: read
@@ -133,7 +133,7 @@ jobs:
       artifact: toleo-assets-source-toleo
   tag-source-toleo:
     needs: [plan, build-source-toleo]
-    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/toleo') }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/toleo') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -169,7 +169,7 @@ jobs:
         run: toleo publish --assets "$ASSETS_DIR" --module "$MODULE" --branch "$DEFAULT_BRANCH"
   ship-source-toleo:
     needs: [plan, tag-source-toleo]
-    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/toleo') }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/toleo') }}
     uses: ./.github/workflows/toleo-ship.yml
     permissions:
       contents: write
@@ -185,7 +185,7 @@ jobs:
     secrets: inherit
   announce-source-toleo:
     needs: [plan, ship-source-toleo]
-    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/toleo') }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/toleo') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

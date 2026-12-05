@@ -259,7 +259,7 @@ func TestEveryModuleHasAChainWaitingForItsRequirements(t *testing.T) {
 			if !reflect.DeepEqual(j.Needs, want) {
 				t.Errorf("%s-%s needs %v, want %v", stage, m.ID, j.Needs, want)
 			}
-			wantIf := "${{ !cancelled() && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), '" + m.Path + "') }}"
+			wantIf := "${{ !cancelled() && needs.plan.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), '" + m.Path + "') }}"
 			if j.If != wantIf {
 				t.Errorf("%s-%s if = %q, want %q", stage, m.ID, j.If, wantIf)
 			}

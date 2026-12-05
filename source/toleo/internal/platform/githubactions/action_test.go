@@ -98,7 +98,7 @@ func TestTheActionVerifiesTheSignatureBeforeTheChecksumAndInstallsOnlyThen(t *te
 func TestTheActionDownloadsTheReleaseOfTheUpstreamRepositoryWithRetries(t *testing.T) {
 	steps := actionSteps(t, "o/r")
 	dl := steps[stepIndex(t, steps, "download")]
-	for _, want := range []string{"gh release download --repo pedromvgomes/toleo", "--pattern checksums.txt.minisig", "--pattern checksums.txt", `--pattern "$asset"`, "attempt"} {
+	for _, want := range []string{"gh release download --repo pedromvgomes/toleo", "--clobber", "--pattern checksums.txt.minisig", "--pattern checksums.txt", `--pattern "$asset"`, "attempt"} {
 		if !strings.Contains(dl.Run, want) {
 			t.Errorf("the download step lacks %q:\n%s", want, dl.Run)
 		}
