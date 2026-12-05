@@ -2,7 +2,6 @@ package initcmd
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -18,6 +17,8 @@ import (
 	"github.com/pedromvgomes/toleo/internal/language"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/planfile"
+	"github.com/pedromvgomes/toleo/internal/platform"
+	"github.com/pedromvgomes/toleo/internal/platform/githubactions"
 	"github.com/pedromvgomes/toleo/internal/workspace"
 )
 
@@ -49,9 +50,6 @@ const (
 	// CodeInvalidPlan is the error code of a release plan that contradicts the
 	// workspace.
 	CodeInvalidPlan = "invalid-plan"
-	// GitHubEnvVar names the file GitHub Actions reads the environment of the
-	// following steps from.
-	GitHubEnvVar = "GITHUB_ENV"
 )
 
 // ReleaseResult is the data of "toleo init --release" in its JSON envelope.
@@ -107,32 +105,17 @@ type releaseDeps struct {
 	tempDir func() string
 	// abs makes a path absolute, as filepath.Abs does.
 	abs func(name string) (string, error)
-	// appendFile appends data to the file name, creating it when it does not
-	// exist.
-	appendFile func(name string, data []byte) error
 }
 
 // osReleaseDeps are the process boundaries of the operating system.
 func osReleaseDeps() releaseDeps {
 	return releaseDeps{
-		run:        git.RunGit,
-		mkdirAll:   os.MkdirAll,
-		mkdirTemp:  os.MkdirTemp,
-		tempDir:    os.TempDir,
-		abs:        filepath.Abs,
-		appendFile: appendFile,
+		run:       git.RunGit,
+		mkdirAll:  os.MkdirAll,
+		mkdirTemp: os.MkdirTemp,
+		tempDir:   os.TempDir,
+		abs:       filepath.Abs,
 	}
-}
-
-// appendFile appends data to name, creating it readable and writable by its
-// owner only when it does not exist.
-func appendFile(name string, data []byte) error {
-	f, err := os.OpenFile(filepath.Clean(name), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(data)
-	return errors.Join(err, f.Close())
 }
 
 // runRelease prepares the release environment of the repository at the
@@ -162,6 +145,8 @@ func prepareRelease(inv *spec.Invocation, d releaseDeps, eff output.Effects) (Re
 		v, _ := inv.Env.LookupEnv(key)
 		return v
 	}
+	plat := githubactions.New(inv.Env.LookupEnv)
+	tempDir, _ := plat.TempDir()
 	root := cmp.Or(inv.Env.WorkDir, ".")
 	res := ReleaseResult{Mode: ModeRelease, Proxy: []ProxyVersion{}}
 	if output.DryRunFlag.Get(inv) {
@@ -198,7 +183,7 @@ func prepareRelease(inv *spec.Invocation, d releaseDeps, eff output.Effects) (Re
 		}
 		vars, err := stages.Resolve(language.ResolveRequest{
 			FS: fsys, Config: cfg, Units: plannedUnits(ws, plan, g.Language), Root: root,
-			Getenv: getenv, Dir: ProxyDirFlag.Get(inv), Effects: eff, Deps: d.resolveDeps(),
+			Getenv: getenv, TempDir: tempDir, Dir: ProxyDirFlag.Get(inv), Effects: eff, Deps: d.resolveDeps(),
 			Serve: func(s language.Served, dir string) {
 				res.Proxy = append(res.Proxy, ProxyVersion{Module: s.Name, Version: s.Version, Dir: s.Dir, Files: s.Files})
 				res.ProxyDir = dir
@@ -216,26 +201,11 @@ func prepareRelease(inv *spec.Invocation, d releaseDeps, eff output.Effects) (Re
 		res.Env[v.key] = v.value
 	}
 
-	file := getenv(GitHubEnvVar)
-	if file == "" {
-		return res, nil
-	}
-	res.GitHubEnv = file
-	var lines strings.Builder
-	keys := make([]string, len(res.vars))
+	vars := make([]platform.Var, len(res.vars))
 	for i, v := range res.vars {
-		if strings.ContainsAny(v.value, "\r\n") {
-			return res, fmt.Errorf("%s holds a line break, which %s cannot carry: %q", v.key, GitHubEnvVar, v.value)
-		}
-		keys[i] = v.key
-		fmt.Fprintf(&lines, "%s=%s\n", v.key, v.value)
+		vars[i] = platform.Var{Key: v.key, Value: v.value}
 	}
-	err = eff.Do(fmt.Sprintf("append %s to %s", strings.Join(keys, ", "), file), func() error {
-		if err := d.appendFile(file, []byte(lines.String())); err != nil {
-			return fmt.Errorf("append to %s: %w", file, err)
-		}
-		return nil
-	})
+	res.GitHubEnv, err = plat.ExportEnv(vars, eff)
 	return res, err
 }
 

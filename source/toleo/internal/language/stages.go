@@ -157,6 +157,8 @@ type ResolveRequest struct {
 	Root string
 	// Getenv reads the environment of the process.
 	Getenv func(string) string
+	// TempDir is the CI runner's temporary directory, empty when the run has none.
+	TempDir string
 	// Dir is where the planned versions are served from, as given on the
 	// command line, empty when it was not given.
 	Dir string

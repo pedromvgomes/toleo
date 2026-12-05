@@ -15,6 +15,7 @@ import (
 	"github.com/pedromvgomes/toleo/internal/git/gittest"
 	"github.com/pedromvgomes/toleo/internal/language"
 	"github.com/pedromvgomes/toleo/internal/output"
+	"github.com/pedromvgomes/toleo/internal/platform/githubactions"
 )
 
 // resolveRepo is a repository whose module libs/a is planned at v0.2.0.
@@ -58,7 +59,8 @@ func runResolve(t *testing.T, r *gittest.Repo, d language.ResolveDeps, env map[s
 	var got []seen
 	vars, err := Stages{}.Resolve(language.ResolveRequest{
 		Config: config.Config{}, Units: units, Root: r.Path(), Dir: dir, Effects: fx, Deps: d,
-		Getenv: func(k string) string { return env[k] },
+		Getenv:  func(k string) string { return env[k] },
+		TempDir: env[githubactions.TempDirVar],
 		Serve: func(s language.Served, in string) {
 			got = append(got, seen{s.Name, s.Version, s.Dir, s.Files, in})
 		},
@@ -118,7 +120,7 @@ func TestResolveChoosesTheProxyDirectory(t *testing.T) {
 		wantDir   func(d language.ResolveDeps) string
 		wantProxy bool
 	}{
-		{"runner temp", map[string]string{RunnerTempVar: runnerTemp}, "", func(language.ResolveDeps) string { return filepath.Join(runnerTemp, "toleo-proxy") }, true},
+		{"runner temp", map[string]string{githubactions.TempDirVar: runnerTemp}, "", func(language.ResolveDeps) string { return filepath.Join(runnerTemp, "toleo-proxy") }, true},
 		{"relative flag", nil, "rel-proxy", func(language.ResolveDeps) string { return filepath.Join(r.Path(), "rel-proxy") }, true},
 		{"new temporary directory", nil, "", nil, true},
 	}

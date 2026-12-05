@@ -166,11 +166,21 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   the REST API. `FindRelease` looks a release up by tag through the list endpoint, which shows a
   draft only to a token with push access, so a read token sees a draft as missing, which `Plan`
   treats as unfinished. `StageRelease` creates a draft, `FinalizeRelease` publishes it and
-  `AttachAsset` deletes the same-named asset before it uploads. `ResolveRepo` (`GITHUB_REPOSITORY`,
-  else the origin remote) and `ResolveToken` (`GH_TOKEN`, `GITHUB_TOKEN`, else `gh auth token`)
-  take their environment as arguments. Callers depend on `forge.Forge`; tests use
+  `AttachAsset` deletes the same-named asset before it uploads. `ResolveRepo` takes the repository
+  hint the CI platform reports as a plain value (else the origin remote), and `ResolveToken`
+  (`GH_TOKEN`, `GITHUB_TOKEN`, else `gh auth token`) takes its environment as an argument. Callers depend on `forge.Forge`; tests use
   `internal/github/githubtest`, an httptest emulator of the endpoints `REST` uses (`New`, `Fail`
   per endpoint, `HideDrafts`, `Requests`, `Asset`), which `REST` passes the contract suite over.
+- `internal/platform` is how commands reach the CI system they run in, an experimental interface
+  (ADR 0028): `Repository`, `RunURL`, `TempDir` (each reports whether the platform provides it) and
+  `ExportEnv(vars, effects)`, which appends the variables to the channel that carries them to the
+  following steps and returns that target, empty when none is configured. It reads no forge
+  credential: `GH_TOKEN` and `GITHUB_TOKEN` stay in `github`. `internal/platform/githubactions` is the
+  one implementation, built per command run from `inv.Env.LookupEnv` (`New`), gated on nothing and
+  the only place `GITHUB_ENV`, `GITHUB_SERVER_URL`, `GITHUB_RUN_ID`, `GITHUB_REPOSITORY` and
+  `RUNNER_TEMP` are read. `language` imports only `config`, so `ResolveRequest` carries the runner
+  temporary directory as `TempDir`. `internal/platform/platformtest` has the in-memory `Fake`
+  (`NewFake(Scene)`) and `Run`, the contract suite every implementation passes.
 - `internal/gosum` computes go.sum hashes for a workspace version before its tag exists. `Archive`
   reads the tree as `git archive` yields it to the go command (the go command archives the tagged
   commit, not a directory, so `x/mod/zip`'s `CreateFromDir` and `CreateFromVCS` are not used),

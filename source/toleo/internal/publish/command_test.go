@@ -406,13 +406,6 @@ func TestPublishRunsInTheProcessDirectoryWithoutAWorkDir(t *testing.T) {
 	}
 }
 
-func TestRunURLNeedsEveryVariable(t *testing.T) {
-	env := map[string]string{"GITHUB_SERVER_URL": "https://ghe.example", "GITHUB_REPOSITORY": "o/r"}
-	if got := runURL(func(k string) string { return env[k] }); got != "" {
-		t.Errorf("runURL = %q, want none without GITHUB_RUN_ID", got)
-	}
-}
-
 func TestHumanReportsAFailingWriter(t *testing.T) {
 	if err := (Report{}).human(failWriter{}); err == nil {
 		t.Error("want the writer's failure")

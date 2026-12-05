@@ -20,6 +20,8 @@ import (
 	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/language"
 	"github.com/pedromvgomes/toleo/internal/output"
+	"github.com/pedromvgomes/toleo/internal/platform"
+	"github.com/pedromvgomes/toleo/internal/platform/githubactions"
 	"github.com/pedromvgomes/toleo/internal/release"
 )
 
@@ -361,11 +363,12 @@ func workDir(inv *spec.Invocation) string {
 // session is what every publishing run of one invocation shares: its git,
 // its release plan and its GitHub client, built at most once.
 type session struct {
-	dir    string
-	getenv func(string) string
-	git    git.Git
-	res    Result
-	client func() (forge.Forge, error)
+	dir      string
+	getenv   func(string) string
+	platform platform.Platform
+	git      git.Git
+	res      Result
+	client   func() (forge.Forge, error)
 }
 
 // open determines the release plan of the repository in the working directory
@@ -373,6 +376,7 @@ type session struct {
 func open(d CommandDeps, inv *spec.Invocation) (session, error) {
 	s := session{dir: workDir(inv)}
 	s.getenv = envOf(inv)
+	s.platform = githubactions.New(inv.Env.LookupEnv)
 	s.git = git.NewWithRunner(s.dir, d.Run)
 	s.client = sync.OnceValues(func() (forge.Forge, error) { return d.Forge(s.dir, d.Run, s.getenv) })
 	res, err := Determine(Deps{FS: os.DirFS(s.dir), Git: s.git}, Options{Branch: BranchFlag.Get(inv)})
@@ -435,7 +439,8 @@ func run(ctx context.Context, d CommandDeps, inv *spec.Invocation, o options) (R
 	fx := output.EffectsFor(inv)
 	_, dry := fx.(*output.DryRun)
 	pd := PublishDeps{Git: s.git, Forge: s.client, Effects: fx}
-	po := PublishOptions{RunURL: runURL(s.getenv)}
+	po := PublishOptions{}
+	po.RunURL, _ = s.platform.RunURL()
 	needHead := func(rels []Release) error {
 		if !o.verify || !o.opts.Build || dry {
 			return nil
@@ -511,16 +516,6 @@ func run(ctx context.Context, d CommandDeps, inv *spec.Invocation, o options) (R
 	}
 	rep.Verification = &v
 	return rep, nil
-}
-
-// runURL is the URL of the GitHub Actions workflow run toleo runs in, or ""
-// outside one.
-func runURL(getenv func(string) string) string {
-	server, repo, id := getenv("GITHUB_SERVER_URL"), getenv("GITHUB_REPOSITORY"), getenv("GITHUB_RUN_ID")
-	if server == "" || repo == "" || id == "" {
-		return ""
-	}
-	return strings.TrimSuffix(server, "/") + "/" + repo + "/actions/runs/" + id
 }
 
 // reportOf returns the report rows of ps, empty and never null when there are

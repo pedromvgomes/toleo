@@ -22,9 +22,7 @@ const (
 	// DefaultGOPROXY is the GOPROXY the planned versions are placed in front
 	// of when the environment sets none, the go command's own default.
 	DefaultGOPROXY = "https://proxy.golang.org,direct"
-	// RunnerTempVar names the temporary directory of a GitHub Actions runner.
-	RunnerTempVar = "RUNNER_TEMP"
-	// proxyDirName is the proxy directory under RUNNER_TEMP, and the prefix of
+	// proxyDirName is the proxy directory under the runner's temporary directory, and the prefix of
 	// a temporary one.
 	proxyDirName = "toleo-proxy"
 )
@@ -38,7 +36,7 @@ const (
 //
 // The planned versions are built from HEAD: the zip from its tree as git
 // archives it, the .mod from its go.mod blob and the .info time from its
-// commit time. The proxy directory is req.Dir, else $RUNNER_TEMP/toleo-proxy,
+// commit time. The proxy directory is req.Dir, else <req.TempDir>/toleo-proxy,
 // else a new temporary directory.
 func (Stages) Resolve(req language.ResolveRequest) ([]language.EnvVar, error) {
 	vars := []language.EnvVar{{Key: "GOWORK", Value: "off"}}
@@ -68,7 +66,7 @@ func (Stages) Resolve(req language.ResolveRequest) ([]language.EnvVar, error) {
 	}
 
 	getenv := req.Getenv
-	target, err := proxyDir(req.Deps, req.Dir, req.Root, getenv(RunnerTempVar))
+	target, err := proxyDir(req.Deps, req.Dir, req.Root, req.TempDir)
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +98,7 @@ func (Stages) Resolve(req language.ResolveRequest) ([]language.EnvVar, error) {
 
 	slices.Sort(mods)
 	vars = append(vars, language.EnvVar{Key: "GOFLAGS", Value: "-mod=mod"})
-	if created || req.Dir != "" || getenv(RunnerTempVar) != "" {
+	if created || req.Dir != "" || req.TempDir != "" {
 		vars = append(vars, language.EnvVar{Key: "GOPROXY", Value: fileURL(dir) + "," + cmp.Or(getenv("GOPROXY"), DefaultGOPROXY)})
 	}
 	return append(vars, language.EnvVar{Key: "GONOSUMDB", Value: strings.Join(slices.Compact(mods), ",")}), nil

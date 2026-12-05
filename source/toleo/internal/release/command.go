@@ -18,6 +18,7 @@ import (
 	"github.com/pedromvgomes/toleo/internal/github"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/planfile"
+	"github.com/pedromvgomes/toleo/internal/platform/githubactions"
 	"github.com/pedromvgomes/toleo/internal/prompt"
 )
 
@@ -127,12 +128,13 @@ type CommandDeps struct {
 	Forge func(dir string, run git.Runner, getenv func(string) string) (forge.Forge, error)
 }
 
-// NewGitHub returns a [forge.Forge] over the GitHub REST API for the repository GITHUB_REPOSITORY
-// names, else the one the URL of the origin remote of the repository at dir points to. It
+// NewGitHub returns a [forge.Forge] over the GitHub REST API for the repository the CI platform
+// reports, else the one the URL of the origin remote of the repository at dir points to. It
 // authenticates as the person running toleo: with GH_TOKEN, else GITHUB_TOKEN, else the
 // token `gh auth token` prints.
 func NewGitHub(dir string, run git.Runner, getenv func(string) string) (forge.Forge, error) {
-	repo, err := github.ResolveRepo(getenv, func() (string, error) {
+	hint, _ := githubactions.FromGetenv(getenv).Repository()
+	repo, err := github.ResolveRepo(hint, func() (string, error) {
 		out, err := gitIn(run, dir, "remote", "get-url", Remote)
 		return strings.TrimSpace(string(out)), err
 	})
