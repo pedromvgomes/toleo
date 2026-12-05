@@ -294,8 +294,10 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
 - `docs/config.md`, `docs/commands.md`, `docs/json.md` and `docs/versioning.md` are the user
   reference. A test in `internal/app` (`docs_test.go`) fails when a command or flag of the App is
   missing from `docs/commands.md`, so a new command or flag is documented there in the same change.
-  `README.md` carries install and the quickstart, `docs/ci.md` the generated pipeline, its stages and the install
-  action, and `docs/agents.md` adopting the toleo agentic-toolkit stack.
+  `README.md` carries install and the quickstart, `docs/ci.md` the generated pipeline, its stages, the install
+  action and, under "Releasing toleo itself", how toleo releases itself (the `release` environment,
+  `MINISIGN_KEY`, the first build and fix-forward), and `docs/agents.md` adopting the toleo
+  agentic-toolkit stack.
 - `.github/actions/toleo/action.yml` is the install action `toleo repo sync` renders, managed like
   the workflow. For every repository but `pedromvgomes/toleo` it installs a pinned minisign,
   downloads the latest release's archive, `checksums.txt` and `checksums.txt.minisig`, and

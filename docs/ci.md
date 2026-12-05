@@ -273,6 +273,57 @@ The workflow holds no permission at the top level, and each job names its own:
 `pipeline.stages` is additive: every stage starts at `contents: read`, and a permission listed there
 is added to it, never subtracted.
 
+## Releasing toleo itself
+
+toleo releases itself through the pipeline it generates, with the differences that follow from
+[ADR 0025](adr/0025-a-go-module-distributed-as-assets-is-not-resolved-by-the-go-command.md) and
+[ADR 0029](adr/0029-the-forge-follows-the-release-flow-and-toleo-builds-itself-from-source.md).
+
+**Setup.**
+
+- The `release` environment holds the secrets the ship stage reads. It is usable from the default
+  branch only, so no other branch can sign.
+- `MINISIGN_KEY` is a secret of that environment: the whole of a minisign secret key file, generated
+  without a password. Its public half is
+  [`source/toleo/internal/app/minisign.pub`](../source/toleo/internal/app/minisign.pub), the key every
+  toleo binary trusts.
+- `TOLEO_TOKEN` is optional, as for any repository ([below](#the-toleo_token-secret)).
+
+**Running `toleo release`.** No release exists to download, and the module cannot be `go install`ed,
+so build a binary from the checkout and run it:
+
+```sh
+CGO_ENABLED=0 GOWORK=off go -C source/toleo build -o <dir>/toleo ./cmd/toleo
+<dir>/toleo release
+```
+
+**The flow.** Merging the release pull request starts `toleo.yml`: `plan` lists the pending
+versions, `build-source-toleo` builds the archives with goreleaser at the release commit,
+`tag-source-toleo` tags them and creates the draft Release with the archives attached,
+`ship-source-toleo` signs `checksums.txt` and uploads `checksums.txt.minisig` to the draft, and
+`announce-source-toleo` publishes it. The install action builds toleo from the checked-out commit
+rather than downloading a release.
+
+**What differs from other modules.**
+
+- The first release is v0.1.0, and it does not float: the floating major tag (`v1`) starts at
+  v1.0.0, never for a v0.
+- `publish --verify` is vacuous for a `distribution: assets` module: the go command cannot resolve
+  it, so there is nothing to compare. Verify the archives and the signature by hand, downloading the
+  release's archive, `checksums.txt` and `checksums.txt.minisig`, with the command of the
+  [README](../README.md#install):
+
+  ```sh
+  minisign -V -P RWSuder7AXeLxaLFBGGYsDp3yk7CvbXLGB0LjYNMIbXHPHfMp1c0q/J9 \
+    -m checksums.txt -x checksums.txt.minisig
+  sha256sum --check --ignore-missing checksums.txt
+  ```
+
+**Recovery.** Running the workflow again finishes an unfinished release, as in
+[Sweep and recovery](#sweep-and-recovery). A release is fixed forward: when the first run fails
+after the tag is pushed and the defect is in the built binary, v0.1.0 is burned. Never retag it or
+delete it; release v0.1.1 through the pipeline.
+
 ## Troubleshooting
 
 - **Shallow clones.** toleo reads tags and history, so every job that runs toleo checks out with

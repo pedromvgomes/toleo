@@ -29,7 +29,9 @@ sha256sum --check --ignore-missing checksums.txt
 ```
 
 That key is the one embedded from
-[`source/toleo/internal/app/minisign.pub`](source/toleo/internal/app/minisign.pub).
+[`source/toleo/internal/app/minisign.pub`](source/toleo/internal/app/minisign.pub). How toleo
+releases itself, including its first release, is in
+[Releasing toleo itself](docs/ci.md#releasing-toleo-itself).
 
 Once installed, `toleo update` replaces the binary with the latest release, and installs it only
 after `checksums.txt` verifies against the embedded key (`toleo update --check` reports whether
