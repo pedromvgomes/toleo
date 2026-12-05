@@ -25,8 +25,16 @@
 # concurrency group and wait for one another, so a push never cancels a release in progress. A
 # pull request run has a group of its own, so it never replaces a release run that is waiting.
 #
-# toleo-build.yml and toleo-ship.yml are this repository's own: toleo creates each of them
-# once and never changes or deletes them. The action .github/actions/toleo installs toleo.
+# Every job that installs toleo then runs `toleo repo check`, so a pipeline that no longer matches
+# .toleo.yaml fails there, naming `toleo repo sync`. validate calls toleo-validate.yml once per
+# release pull request, after release-pr, to run this repository's own checks of the planned
+# modules. The announce job of a module whose language has a toolchain sets it up, since that is
+# the one job that runs the language's own command.
+#
+# toleo-build.yml, toleo-ship.yml and toleo-validate.yml are this repository's own: toleo creates
+# each of them once and never changes or deletes them. Each carries a `toleo-scaffold-contract`
+# line, and `toleo repo check` fails on a scaffold whose line differs from the contract this
+# workflow calls it by. The action .github/actions/toleo installs toleo.
 name: toleo
 
 on:
@@ -56,8 +64,16 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/toleo
+      - name: Check the pipeline is up to date
+        run: toleo repo check
       - name: Check the release branch
         run: toleo check --release
+  validate:
+    needs: [release-pr]
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    uses: ./.github/workflows/toleo-validate.yml
+    permissions:
+      contents: read
   plan:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
@@ -84,6 +100,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/toleo
+      - name: Check the pipeline is up to date
+        run: toleo repo check
       - id: publish
         name: Read the release plan
         env:
@@ -143,6 +161,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/toleo
+      - name: Check the pipeline is up to date
+        run: toleo repo check
       - id: assets
         name: Create the assets directory
         run: |
@@ -195,6 +215,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/toleo
+      - name: Check the pipeline is up to date
+        run: toleo repo check
       # publish moves floating major tags, which are annotated and need a tagger, and force-pushes
       # them with git. The checkout keeps no credentials, so git asks gh for them, and gh answers
       # with the GH_TOKEN of the step that publishes.
@@ -203,6 +225,20 @@ jobs:
           git config --local user.name 'github-actions[bot]'
           git config --local user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git config --local "credential.${GITHUB_SERVER_URL}.helper" '!gh auth git-credential'
+      # --verify runs the Go command, so the job sets up the toolchain the module asks for. The
+      # version is the one the module's manifest declares at this commit, read when the job runs.
+      - id: toolchain
+        name: Read the Go version of the module
+        env:
+          MODULE: source/toleo
+        run: |
+          version="$(toleo graph --json | jq -r --arg path "$MODULE" '.data.modules[] | select(.path == $path) | .toolchain.version // empty')"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.toolchain.outputs.version }}
+          cache: false
       - name: Publish and verify the release
         env:
           GH_TOKEN: ${{ secrets.TOLEO_TOKEN || github.token }}

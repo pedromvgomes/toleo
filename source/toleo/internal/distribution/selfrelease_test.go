@@ -292,7 +292,7 @@ func TestSelfReleasePipelineIsWhatRepoSyncRenders(t *testing.T) {
 			t.Errorf("%s (%s) is %s", r.Path, r.Mode, r.Status)
 		}
 	}
-	want := []string{githubactions.ActionPath, githubactions.BuildPath, githubactions.ShipPath, githubactions.WorkflowPath}
+	want := []string{githubactions.ActionPath, githubactions.BuildPath, githubactions.ShipPath, githubactions.ValidatePath, githubactions.WorkflowPath}
 	if !slices.Equal(paths, want) {
 		t.Errorf("repo sync renders %v, want %v", paths, want)
 	}
@@ -766,5 +766,65 @@ func TestReleaseAssetNamesMatchTheActionAndUpdate(t *testing.T) {
 		if !slices.Contains(goarch, any(arch)) {
 			t.Errorf(".goreleaser.yaml builds for no %s", arch)
 		}
+	}
+}
+
+// The validate scaffold of this repository builds and tests the planned modules, with nothing
+// beyond what the release pull request's own check holds.
+func TestSelfReleaseValidateBuildsAndTestsThePlannedModules(t *testing.T) {
+	path := repoRoot + "/" + githubactions.ValidatePath
+	w, raw := loadWorkflow(t, path)
+	if got := triggerNames(w); !slices.Equal(got, []string{"workflow_call"}) {
+		t.Errorf("toleo-validate.yml triggers = %v", got)
+	}
+	if got := loadCall(t, w).Inputs; len(got) != 0 {
+		t.Errorf("toleo-validate.yml declares inputs %v, want none", got)
+	}
+	s, _ := loadSelfWorkflow(t, path)
+	job := s.Jobs["validate"]
+	if len(s.Jobs) != 1 || s.Permissions != nil || job.Permissions != nil || job.RunsOn != "ubuntu-latest" {
+		t.Errorf("toleo-validate.yml jobs = %v, permissions %v / %v, runs on %q", maps.Keys(s.Jobs), s.Permissions, job.Permissions, job.RunsOn)
+	}
+	var runs []string
+	var installs bool
+	for _, st := range job.Steps {
+		runs = append(runs, st.Run)
+		installs = installs || st.Uses == "./.github/actions/toleo"
+	}
+	if want := []string{"", "", "toleo exec --planned -- go build ./...", "toleo exec --planned -- go test ./..."}; !slices.Equal(runs, want) || !installs {
+		t.Errorf("toleo-validate.yml runs %q (installs toleo: %v), want %q", runs, installs, want)
+	}
+	for _, st := range checkouts(job) {
+		if st.With["persist-credentials"] != "false" {
+			t.Error("toleo-validate.yml has a checkout that persists credentials")
+		}
+	}
+	if pinned, errs := externalUses(raw); len(errs) != 0 || pinned != 1 {
+		t.Errorf("toleo-validate.yml: %d pinned uses, errors %v", pinned, errs)
+	}
+	if got := secretNames(raw); len(got) != 0 {
+		t.Errorf("toleo-validate.yml refers to secrets %v", got)
+	}
+	if got := expressionsInRun(w); len(got) != 0 {
+		t.Errorf("toleo-validate.yml run scripts hold expressions: %v", got)
+	}
+}
+
+func TestSelfReleaseScaffoldsNameTheContractTheWorkflowCallsThemBy(t *testing.T) {
+	for _, p := range []string{githubactions.BuildPath, githubactions.ShipPath, githubactions.ValidatePath} {
+		if got, ok := platform.ReadContract([]byte(readFile(t, repoRoot+"/"+p))); !ok || got != platform.ScaffoldContract {
+			t.Errorf("%s names scaffold contract %d (named: %v), want %d", p, got, ok, platform.ScaffoldContract)
+		}
+	}
+}
+
+func TestSelfReleaseValidateRunsAfterReleasePROnlyOnPullRequests(t *testing.T) {
+	s, _ := loadSelfWorkflow(t, orchestratorPath)
+	j := s.Jobs["validate"]
+	if j.Uses != "./"+githubactions.ValidatePath || !strings.Contains(j.If, "github.event_name == 'pull_request'") {
+		t.Errorf("validate = %q if %q", j.Uses, j.If)
+	}
+	if j.Permissions == nil || !reflect.DeepEqual(*j.Permissions, map[string]string{"contents": "read"}) {
+		t.Errorf("validate permissions = %v, want contents: read", j.Permissions)
 	}
 }

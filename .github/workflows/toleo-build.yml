@@ -8,6 +8,8 @@
 # verify. toleo-ship.yml signs checksums.txt once the tag stage has attached them to the draft
 # Release.
 #
+# toleo-scaffold-contract: 1
+#
 # The contract with toleo.yml:
 #
 # - It keeps `on: workflow_call` and the inputs `module`, `pending`, `unfinished` and `artifact`.

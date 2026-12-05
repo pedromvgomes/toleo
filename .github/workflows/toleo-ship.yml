@@ -7,6 +7,8 @@
 # minisign and uploads checksums.txt.minisig beside it, so `toleo update` and the install action of
 # other repositories can verify the archives against the key every toleo binary trusts.
 #
+# toleo-scaffold-contract: 1
+#
 # The contract with toleo.yml:
 #
 # - It keeps `on: workflow_call` and the inputs `module`, `pending` and `unfinished`. toleo.yml
