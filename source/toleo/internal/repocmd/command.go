@@ -293,7 +293,11 @@ func (d Deps) repository(inv *spec.Invocation) (string, error) {
 		out, err := d.run()(workDir(inv), "remote", "get-url", Remote)
 		return strings.TrimSpace(string(out)), err
 	})
-	if err != nil {
+	switch {
+	case err != nil && hint != "":
+		return "", &output.Error{Code: CodeRepository, Message: fmt.Sprintf(
+			"the CI platform reports %q as the repository, which is not owner/name (%s)", hint, githubactions.RepositoryVar)}
+	case err != nil:
 		return "", &output.Error{Code: CodeRepository, Message: fmt.Sprintf(
 			"cannot tell which repository the pipeline belongs to: the CI platform reports none (%s) and the %s remote names none: %v",
 			githubactions.RepositoryVar, Remote, err)}

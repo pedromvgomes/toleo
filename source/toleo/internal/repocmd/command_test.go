@@ -518,6 +518,20 @@ func TestAnUnresolvedRepositoryFailsNamingWhereItLooked(t *testing.T) {
 	}
 }
 
+func TestAMalformedRepositoryFromThePlatformIsNamedAsSuch(t *testing.T) {
+	d := deps()
+	d.Platform = platformtest.NewFake(platformtest.Scene{Repository: "not-a-repository"})
+	d.Run = func(string, ...string) ([]byte, error) {
+		t.Error("git ran although the platform reported a repository")
+		return nil, nil
+	}
+	r := execute(t, d, &spec.Env{WorkDir: newRepo(t, minimalRepo())}, "check", "--json")
+	if r.code == 0 || errorCode(t, r.stdout) != CodeRepository ||
+		!strings.Contains(r.stdout, "not-a-repository") || !strings.Contains(r.stdout, "not owner/name") {
+		t.Errorf("exit %d, stdout %q", r.code, r.stdout)
+	}
+}
+
 func TestTheDefaultsReadTheEnvironmentAndRunGit(t *testing.T) {
 	// The platform is GitHub Actions, read through the invocation's environment.
 	dir := newRepo(t, minimalRepo())
