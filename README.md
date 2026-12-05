@@ -13,7 +13,22 @@ and whose `go.sum` lines nothing verified.
 
 ## Install
 
-Download the archive for your platform (`toleo_<os>_<arch>.tar.gz`) from the
+On Linux and macOS, on amd64 and arm64, one command installs the latest release:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/pedromvgomes/toleo/main/install.sh | sh
+```
+
+The script downloads the archive for your platform, verifies `checksums.txt` against its minisign
+signature and the archive against the checksum list, and only then places `toleo` in
+`~/.local/bin` and installs the shell completion. It needs [minisign](https://jedisct1.github.io/minisign/)
+to check the signature: without it, the script stops before installing anything, unless
+`TOLEO_ALLOW_UNSIGNED=1` accepts the checksum alone. `TOLEO_VERSION` picks a release, such as
+`v0.1.0`, `TOLEO_INSTALL_DIR` replaces `~/.local/bin`, and `TOLEO_NO_COMPLETION=1` skips the
+completion. The script is rendered from toleo's own update configuration, so it trusts the key
+`toleo update` trusts.
+
+To install by hand, download the archive for your platform (`toleo_<os>_<arch>.tar.gz`) from the
 [GitHub Releases](https://github.com/pedromvgomes/toleo/releases) of this repository, extract
 `toleo` and put it on your `PATH`. The module path is the repository rather than the directory, so
 `go install` cannot fetch it.

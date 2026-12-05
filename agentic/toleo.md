@@ -308,6 +308,12 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   stages' triggers, permissions, pins and gating hold, and the key the download form trusts is the
   one `internal/app/minisign.pub` embeds. `ci-test.yml` lints the workflows, and the action through
   them, with actionlint.
+- `install.sh` at the repository root is how a person installs toleo with `curl`: the POSIX-sh script
+  `go.vipengele.org/update/installscript` renders from the `update.Config` toleo updates itself with,
+  so it verifies `checksums.txt.minisig` against the key `internal/app/minisign.pub` embeds. Never edit
+  it by hand: `internal/distribution` fails when it differs from the rendering, and
+  `go -C source/toleo test ./internal/distribution -run TestInstallScript -update-install-script`
+  rewrites it.
 - `.github/workflows/toleo.yml` is the managed workflow `toleo repo sync` renders here: on a pull
   request or push that changes `.toleo/release.yaml`, and on `workflow_dispatch`, a `plan` job
   splits `publish --plan --json` per module, and each module the plan lists runs `build-<id>`
