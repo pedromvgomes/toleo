@@ -129,9 +129,9 @@ func (d Deps) renderer() platform.Renderer {
 	return d.Renderer
 }
 
-func (d Deps) platform(inv *spec.Invocation) platform.Platform {
+func (d Deps) platform(lookupEnv func(string) (string, bool)) platform.Platform {
 	if d.Platform == nil {
-		return githubactions.New(inv.Env.LookupEnv)
+		return githubactions.New(lookupEnv)
 	}
 	return d.Platform
 }
@@ -199,8 +199,8 @@ func Command(d Deps) *spec.Command {
 		Description: "Render the workflows of the release pipeline, a chain of build, tag, ship and\n" +
 			"announce jobs for each module, from .toleo.yaml and the dependencies between the\n" +
 			"modules. The workflow and the action that installs toleo are managed: toleo owns\n" +
-			"their content and rewrites it when it drifts. The build and ship workflows are the\n" +
-			"repository's own stages: toleo creates each once and never changes it again.",
+			"their content and rewrites it when it drifts. The build, ship and validate workflows\n" +
+			"are the repository's own stages: toleo creates each once and never changes it again.",
 		Commands: []*spec.Command{syncCommand(d), checkCommand(d)},
 	}
 }
@@ -211,7 +211,8 @@ func checkCommand(d Deps) *spec.Command {
 		Summary: "Report the pipeline workflows that differ from .toleo.yaml",
 		Description: "Render the pipeline workflows and compare them with the working tree. A managed\n" +
 			"file is ok when it matches, drifted when it differs and missing when it is absent; a\n" +
-			"scaffold is ok whenever it exists. Exit non-zero when any file needs writing.",
+			"scaffold is ok when it exists and names the scaffold contract the workflow calls it\n" +
+			"by, and outdated when it names another or none. Exit non-zero when any file is not ok.",
 		Flags: []spec.Flag{output.JSONFlag},
 		Run: func(_ context.Context, inv *spec.Invocation) error {
 			p := output.PrinterFor(inv)
@@ -220,12 +221,19 @@ func checkCommand(d Deps) *spec.Command {
 				return p.PrintError(CheckName, err)
 			}
 			rep := CheckReport{Compliant: true, Files: reports(results)}
-			need := 0
+			need, sync := 0, false
+			var outdated []string
 			for _, r := range results {
-				if r.NeedsWrite() {
-					rep.Compliant = false
-					need++
+				switch {
+				case r.Status == StatusOK:
+					continue
+				case r.NeedsWrite():
+					sync = true
+				default:
+					outdated = append(outdated, r.Problem())
 				}
+				rep.Compliant = false
+				need++
 			}
 			if err := p.Print(CheckName, rep, rep.human); err != nil {
 				return err
@@ -233,8 +241,14 @@ func checkCommand(d Deps) *spec.Command {
 			if rep.Compliant {
 				return nil
 			}
-			return &output.Error{Code: CodeDrift, Message: fmt.Sprintf(
-				"%d of %d file(s) need changing: run `toleo repo sync`", need, len(results))}
+			msg := fmt.Sprintf("%d of %d file(s) need changing", need, len(results))
+			if sync {
+				msg += ": run `toleo repo sync`"
+			}
+			for _, o := range outdated {
+				msg += "; " + o
+			}
+			return &output.Error{Code: CodeDrift, Message: msg}
 		},
 	}
 }
@@ -270,11 +284,19 @@ func load(d Deps, inv *spec.Invocation, fsys fs.FS) ([]Result, error) {
 	if err != nil {
 		return nil, &output.Error{Code: CodeWorkspace, Message: err.Error()}
 	}
+	return d.Drift(workDir(inv), inv.Env.LookupEnv, fsys, cfg, ws)
+}
+
+// Drift renders the pipeline of the workspace ws, loaded under cfg from the repository in dir, and
+// compares it with fsys, returning every rendered file with its status. A workspace the pipeline
+// cannot name and a rendering that fails are errors, never drift. lookupEnv reads the
+// environment the CI platform reports the repository through.
+func (d Deps) Drift(dir string, lookupEnv func(string) (string, bool), fsys fs.FS, cfg config.Config, ws *workspace.Workspace) ([]Result, error) {
 	model, err := pipeline.FromWorkspace(cfg, ws)
 	if err != nil {
 		return nil, &output.Error{Code: CodeWorkspace, Message: err.Error()}
 	}
-	repository, err := d.repository(inv)
+	repository, err := d.repository(dir, lookupEnv)
 	if err != nil {
 		return nil, err
 	}
@@ -286,11 +308,11 @@ func load(d Deps, inv *spec.Invocation, fsys fs.FS) ([]Result, error) {
 }
 
 // repository returns the repository the pipeline belongs to, as owner/name: the one the CI
-// platform reports, else the one the URL of the origin remote points to.
-func (d Deps) repository(inv *spec.Invocation) (github.Repo, error) {
-	hint, _ := d.platform(inv).Repository()
+// platform reports, else the one the URL of the origin remote points to in dir.
+func (d Deps) repository(dir string, lookupEnv func(string) (string, bool)) (github.Repo, error) {
+	hint, _ := d.platform(lookupEnv).Repository()
 	repo, err := github.ResolveRepo(hint, func() (string, error) {
-		out, err := d.run()(workDir(inv), "remote", "get-url", Remote)
+		out, err := d.run()(dir, "remote", "get-url", Remote)
 		return strings.TrimSpace(string(out)), err
 	})
 	switch {
@@ -384,18 +406,33 @@ func (r CheckReport) human(w io.Writer) error {
 	return err
 }
 
+// outdated reports whether a scaffold of the report names another contract than the rendering.
+func (r SyncReport) outdated() bool {
+	for _, f := range r.Files {
+		if f.Status == StatusOutdated {
+			return true
+		}
+	}
+	return false
+}
+
 // human prints the files written. A dry run has printed each write as it was planned.
 func (r SyncReport) human(w io.Writer) error {
 	var b strings.Builder
 	switch {
 	case r.Declined:
 		b.WriteString("Nothing written: the overwrite was declined.\n")
-	case len(r.Changes) == 0:
+	case len(r.Changes) == 0 && !r.outdated():
 		fmt.Fprintf(&b, "All %d file(s) match.\n", len(r.Files))
 	case !r.DryRun:
 		for _, c := range r.Changes {
 			// "create" and "update" both take "d" for their past tense.
 			fmt.Fprintf(&b, "%sd %s\n", c.Change, c.Path)
+		}
+	}
+	for _, f := range r.Files {
+		if f.Status == StatusOutdated {
+			fmt.Fprintf(&b, "%s is outdated: sync never rewrites a scaffold, so update it by hand to the current scaffold contract\n", f.Path)
 		}
 	}
 	_, err := io.WriteString(w, b.String())

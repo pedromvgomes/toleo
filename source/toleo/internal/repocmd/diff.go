@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strconv"
 
+	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/platform"
 )
 
@@ -19,6 +21,9 @@ const (
 	StatusDrifted Status = "drifted"
 	// StatusMissing is a file that does not exist.
 	StatusMissing Status = "missing"
+	// StatusOutdated is a scaffold that exists and names another scaffold contract than the one
+	// its rendering names, or none. Its owner brings it up to date by hand: sync never writes it.
+	StatusOutdated Status = "outdated"
 )
 
 // Result is one file compared with disk.
@@ -28,13 +33,39 @@ type Result struct {
 	Mode   platform.Mode
 	// Want is the rendered content.
 	Want []byte
+	// Contract is the scaffold contract version the rendering names, and Have the one the file on
+	// disk names, zero when HaveNamed is false. They are set only for a scaffold that exists.
+	Contract  int
+	Have      int
+	HaveNamed bool
 }
 
 // NeedsWrite reports whether sync writes the file.
-func (r Result) NeedsWrite() bool { return r.Status != StatusOK }
+func (r Result) NeedsWrite() bool { return r.Status == StatusMissing || r.Status == StatusDrifted }
+
+// Problem says what is wrong with the file and what puts it right, and is empty for a file that
+// is [StatusOK].
+func (r Result) Problem() string {
+	switch r.Status {
+	case StatusDrifted:
+		return fmt.Sprintf("%s differs from what %s renders: run `toleo repo sync`", r.Path, config.FileName)
+	case StatusMissing:
+		return fmt.Sprintf("%s is missing: run `toleo repo sync`", r.Path)
+	case StatusOutdated:
+		have := "none"
+		if r.HaveNamed {
+			have = strconv.Itoa(r.Have)
+		}
+		return fmt.Sprintf("scaffold %s names scaffold contract %s but toleo calls it by contract %d: update it by hand to that contract and set its %s line, since sync never rewrites a scaffold",
+			r.Path, have, r.Contract, platform.ContractLine())
+	}
+	return ""
+}
 
 // Diff compares files with what fsys holds. A scaffold that exists is [StatusOK] whatever its
-// content: it holds the repository's own stage, which no rendering describes.
+// content, since it holds the repository's own stage, bar the one line that names the contract it
+// follows: when its rendering names a contract and the file names another, or none, it is
+// [StatusOutdated].
 func Diff(fsys fs.FS, files []platform.File) ([]Result, error) {
 	results := make([]Result, 0, len(files))
 	for _, f := range files {
@@ -47,6 +78,13 @@ func Diff(fsys fs.FS, files []platform.File) ([]Result, error) {
 			return nil, fmt.Errorf("read %s: %w", f.Path, err)
 		case f.Mode == platform.ModeManaged && !bytes.Equal(got, f.Content):
 			r.Status = StatusDrifted
+		case f.Mode == platform.ModeScaffold:
+			want, named := platform.ReadContract(f.Content)
+			have, haveNamed := platform.ReadContract(got)
+			if named && (!haveNamed || have != want) {
+				r.Status = StatusOutdated
+				r.Contract, r.Have, r.HaveNamed = want, have, haveNamed
+			}
 		}
 		results = append(results, r)
 	}

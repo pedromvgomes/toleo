@@ -55,6 +55,7 @@ func (l Loader) Load(fsys fs.FS, m config.Module) (language.Loaded, error) {
 	}
 	if f.Go != nil {
 		loaded.GoVersion = f.Go.Version
+		loaded.Toolchain = &language.Toolchain{Name: config.LanguageGo, Version: f.Go.Version}
 	}
 	for _, r := range f.Require {
 		loaded.Requires = append(loaded.Requires, language.Require{

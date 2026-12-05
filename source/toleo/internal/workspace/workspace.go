@@ -38,6 +38,9 @@ type Module struct {
 	// GoVersion is the go directive's value, empty when go.mod has none and
 	// for every language but Go.
 	GoVersion string
+	// Toolchain is what the module's stages need installed, nil when they
+	// need nothing beyond toleo.
+	Toolchain *language.Toolchain
 	// Requires lists the require directives in file order.
 	Requires []Require
 	// Replaces lists the replace directives in file order, empty for every
@@ -168,6 +171,7 @@ func loadModule(fsys fs.FS, cm config.Module, loaders map[string]language.Loader
 		Name:         loaded.Name,
 		PinnedMajor:  loaded.Major,
 		GoVersion:    loaded.GoVersion,
+		Toolchain:    loaded.Toolchain,
 		Replaces:     loaded.Replaces,
 		Config:       cm,
 		ManifestPath: loaded.ManifestPath,

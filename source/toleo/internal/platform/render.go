@@ -1,9 +1,41 @@
 package platform
 
-import "github.com/pedromvgomes/toleo/internal/pipeline"
+import (
+	"strconv"
+	"strings"
+
+	"github.com/pedromvgomes/toleo/internal/pipeline"
+)
 
 // ManagedMarker is the text every managed file carries in its first line, saying that toleo owns it.
 const ManagedMarker = "Managed by toleo"
+
+// ScaffoldContract is the version of the contract between the managed files and the scaffolds
+// they call: the inputs the scaffolds receive and what they must do with them. A scaffold names
+// the version it was written for with [ContractLine].
+const ScaffoldContract = 1
+
+const contractKey = "toleo-scaffold-contract"
+
+// ContractLine is the comment line a scaffold carries to name the contract it follows.
+func ContractLine() string {
+	return "# " + contractKey + ": " + strconv.Itoa(ScaffoldContract)
+}
+
+// ReadContract returns the contract version the scaffold content names, and false when it names
+// none or a value that is not a number.
+func ReadContract(content []byte) (int, bool) {
+	prefix := "# " + contractKey + ":"
+	for _, line := range strings.Split(string(content), "\n") {
+		rest, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), prefix)
+		if !ok {
+			continue
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(rest))
+		return n, err == nil
+	}
+	return 0, false
+}
 
 // Mode is who owns a rendered file's content once it exists.
 type Mode string

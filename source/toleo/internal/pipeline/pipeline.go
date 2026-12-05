@@ -34,6 +34,10 @@ type Module struct {
 	// of requires, ordered by path. Each stage of the module waits for the same stage of
 	// each of them.
 	Requires []string
+	// Toolchain is the name of the tool the module's publish stage runs, such as "go", empty
+	// when it runs none. The version is not part of the model: the pipeline reads it from the
+	// workspace when it runs.
+	Toolchain string
 }
 
 // FromWorkspace builds the model of ws under cfg. Two modules whose paths slug to the same ID
@@ -64,7 +68,11 @@ func FromWorkspace(cfg config.Config, ws *workspace.Workspace) (Model, error) {
 		for _, r := range ws.Requirements(m) {
 			requires = append(requires, ids[r])
 		}
-		model.Modules = append(model.Modules, Module{Path: m.Dir, ID: ids[m], Requires: requires})
+		toolchain := ""
+		if m.Toolchain != nil {
+			toolchain = m.Toolchain.Name
+		}
+		model.Modules = append(model.Modules, Module{Path: m.Dir, ID: ids[m], Requires: requires, Toolchain: toolchain})
 	}
 	return model, nil
 }

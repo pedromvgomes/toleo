@@ -2,7 +2,7 @@
 
 toleo releases from GitHub Actions through a generated pipeline. `toleo repo sync` writes it into
 the repository from `.toleo.yaml` and the requirements between the modules: one workflow, a local
-action that installs toleo, and two stages the repository owns. Nothing in it needs a secret to
+action that installs toleo, and three stages the repository owns. Nothing in it needs a secret to
 start.
 
 The CI platform is an experimental seam: toleo reads the repository, the run URL, the runner's
@@ -29,12 +29,13 @@ flowchart LR
 
 | Job | Runs | Owner | Token | Writes |
 |---|---|---|---|---|
-| `release-pr` | `toleo check --release`, on the release pull request | toleo | none | nothing |
-| `plan` | `toleo publish --plan --json`, then a script that splits the plan per module | toleo | `TOLEO_TOKEN`, else `github.token` | nothing |
+| `release-pr` | `toleo repo check`, then `toleo check --release`, on the release pull request | toleo | none | nothing |
+| `validate` | `toleo-validate.yml`, once per release pull request, after `release-pr` | the repository | none | nothing |
+| `plan` | `toleo repo check`, `toleo publish --plan --json`, then a script that splits the plan per module | toleo | `TOLEO_TOKEN`, else `github.token` | nothing |
 | `build-<id>` | `toleo-build.yml` | the repository | none | nothing |
-| `tag-<id>` | `toleo publish --assets <dir> --module <path>` | toleo | `TOLEO_TOKEN`, else `github.token` | tags and draft Releases |
+| `tag-<id>` | `toleo repo check`, then `toleo publish --assets <dir> --module <path>` | toleo | `TOLEO_TOKEN`, else `github.token` | tags and draft Releases |
 | `ship-<id>` | `toleo-ship.yml` | the repository | `secrets: inherit` | what the repository does |
-| `announce-<id>` | `toleo publish --finalize --verify --module <path>` | toleo | `TOLEO_TOKEN`, else `github.token` | published Releases, floating tags |
+| `announce-<id>` | `toleo repo check`, the module's toolchain setup, then `toleo publish --finalize --verify --module <path>` | toleo | `TOLEO_TOKEN`, else `github.token` | published Releases, floating tags |
 
 `<id>` is the slug of the module's path: its lower-case letters and digits, each run of other
 characters one hyphen, and `root` for `.`. Two paths that slug to one id fail `toleo repo sync` with
@@ -62,12 +63,32 @@ between two modules also changes the rendering, so it is drift until `repo sync`
 
 toleo does not build. A manifest that is not a `go.mod`, such as a `package.json` or a
 `pyproject.toml`, is not stamped by toleo: the repository's build stage derives the version from
-the planned one in the pending entry (`version`, `tag`) and stamps it itself. The `announce` jobs
-rely on the Go the runner provides.
+the planned one in the pending entry (`version`, `tag`) and stamps it itself.
+
+### The pipeline checks itself
+
+Every job that installs toleo runs `toleo repo check` as its first step after the install, so a
+pipeline that no longer matches `.toleo.yaml` and the modules fails there, naming `toleo repo sync`,
+before it tags or publishes anything. On the release branch `toleo check --release` reports the
+same drift as the finding `pipeline-drift`, an error per file that is drifted, missing or outdated.
+The finding is for a release pull request that edits `.toleo.yaml` or a module without running
+`repo sync`.
+
+### Toolchains
+
+A language reports the toolchain its stages need, and `toleo graph --json` carries it as
+`toolchain` for each module. The GitHub renderer maps the name to a setup step: `go` is a pinned
+`actions/setup-go`. Only the `announce` job of a module with a toolchain gets the step, since
+`publish --verify` is the one toleo step that runs the language's own command. The version is not
+rendered into the workflow. A step before the setup reads it when the job runs, from
+`toleo graph --json`, with the module's path passed through `env:`, so a change of the `go`
+directive is no drift. A toolchain the renderer has no setup for fails `repo sync` and `repo check`
+naming it, and a repository of only `generic` modules, or of TypeScript packages, renders no setup
+at all.
 
 ## What `toleo repo sync` generates
 
-[`toleo repo sync`](commands.md#toleo-repo-sync) renders four files. Commit all four.
+[`toleo repo sync`](commands.md#toleo-repo-sync) renders five files. Commit all five.
 
 | File | Kind | Owner |
 |---|---|---|
@@ -75,6 +96,7 @@ rely on the Go the runner provides.
 | `.github/actions/toleo/action.yml` | managed | toleo, as `toleo.yml`. |
 | `.github/workflows/toleo-build.yml` | scaffold | The repository. toleo creates it once, building nothing, and never compares, rewrites or deletes it. |
 | `.github/workflows/toleo-ship.yml` | scaffold | The repository, as `toleo-build.yml`. |
+| `.github/workflows/toleo-validate.yml` | scaffold | The repository, as `toleo-build.yml`. It validates nothing until the repository fills it in. |
 
 Every `uses:` of a rendered file is pinned to a full commit SHA with a `# vX.Y.Z` comment, and the
 template in toleo is the source of the pins. Dependabot bumps actions in `.github/workflows`, and a
@@ -105,6 +127,16 @@ It has two forms, chosen when the pipeline is rendered:
   `source/toleo/go.mod` and `CGO_ENABLED=0 GOWORK=off go -C source/toleo build`. A release that
   breaks the rendering or the behaviour of the previous one can then release itself. A fork of toleo
   renders the download form. Renaming or moving the repository changes which form it gets.
+
+### The scaffold contract
+
+Each scaffold carries one comment line, `# toleo-scaffold-contract: 1`, naming the version of the
+contract between `toleo.yml` and the scaffolds: the inputs they receive and what they must do with
+them. `toleo repo check` reads the line of every scaffold that exists. A scaffold whose line is
+missing or names another version is `outdated`: `repo check` fails, naming the scaffold and the
+version toleo expects, and `repo sync` neither rewrites it nor says every file matches. The owner
+brings it up to date by hand and sets the line. A scaffold written before the contract existed
+fails `repo check` until its owner adds the line.
 
 ### The build scaffold
 
@@ -139,13 +171,21 @@ contract:
 - **Idempotent.** A run that fails is finished by running the workflow again, which ships every
   unfinished release again, so a step that already succeeded must succeed again.
 
+### The validate scaffold
+
+`toleo-validate.yml` keeps `on: workflow_call` and declares no inputs. `toleo.yml` calls it once for
+each release pull request, as the job `validate`, after `release-pr` succeeded and with
+`contents: read`. It runs against the pull request's tree, which carries `.toleo/release.yaml`, so
+`toleo exec --planned -- <command>` runs a command in each planned module's directory in dependency
+order. The rendered stub validates nothing; fill it with the repository's own build and tests.
+
 ## Triggers and concurrency
 
 `toleo.yml` starts on a pull request and on a push to `pipeline.default_branch`, both only when
 `.toleo/release.yaml` changes (`paths: ['.toleo/release.yaml']`), and on `workflow_dispatch`.
 
-- On a pull request, its `release-pr` job runs `toleo check --release`, for a pull request from the
-  same repository.
+- On a pull request, its `release-pr` job runs `toleo repo check` and `toleo check --release`, for
+  a pull request from the same repository, and `validate` runs after it.
 - On a push, which is the merge of the release pull request, `plan` decides what is pending.
 - `workflow_dispatch` is for recovery, below. It must run from the default branch: from any other,
   `plan` fails, because the release commit publish is bound to is on the default branch.
@@ -213,7 +253,7 @@ The workflow holds no permission at the top level, and each job names its own:
 
 | Job | Holds |
 |---|---|
-| `release-pr`, `plan` | `contents: read` |
+| `release-pr`, `plan`, `validate` | `contents: read` |
 | `build-<id>` | `contents: read`, plus `pipeline.stages.build.permissions`, none of it `write` |
 | `tag-<id>`, `announce-<id>` | `contents: write` |
 | `ship-<id>` | `contents: read`, plus `pipeline.stages.ship.permissions` |
@@ -231,6 +271,12 @@ is added to it, never subtracted.
   `GITHUB_REPOSITORY` to `owner/name`.
 - **`toleo repo sync` fails with `workspace`.** A module's manifest cannot be loaded, or two module
   paths give the same job id. The rendering needs the workspace, so this is never drift.
+- **A job fails at `toleo repo check`.** The pipeline differs from what `.toleo.yaml` and the
+  modules render. Run `toleo repo sync` and merge its result. For a scaffold reported `outdated`,
+  `repo sync` changes nothing: update the scaffold to the contract named in the message and set its
+  `toleo-scaffold-contract` line.
+- **`toleo repo sync` fails naming a toolchain.** A language reported a toolchain the GitHub
+  renderer cannot set up. Nothing in `.toleo.yaml` changes that.
 - **The plan job fails naming a module.** The release plan lists a module the workflow has no chain
   for. Run `toleo repo sync` and merge its result.
 - **A draft Release is left behind.** The run stopped between `tag` and `announce`, or `ship` failed.

@@ -35,6 +35,7 @@ const (
 	actionPath   = githubactions.ActionPath
 	buildPath    = githubactions.BuildPath
 	shipPath     = githubactions.ShipPath
+	validatePath = githubactions.ValidatePath
 
 	// minimalConfig releases one Go module.
 	minimalConfig = "version: 1\nmodules:\n  - path: libs/a\n    language: go\n"
@@ -105,7 +106,7 @@ func rendered(t *testing.T) map[string]platform.File {
 		DefaultBranch: "main",
 		Build:         map[string]string{"contents": "read"},
 		Ship:          map[string]string{"contents": "read"},
-		Modules:       []pipeline.Module{{Path: "libs/a", ID: "libs-a", Requires: []string{}}},
+		Modules:       []pipeline.Module{{Path: "libs/a", ID: "libs-a", Requires: []string{}, Toolchain: "go"}},
 	}, platform.RenderInput{SigningKey: signingKey, Repository: "o/r"})
 	if err != nil {
 		t.Fatal(err)
@@ -192,7 +193,7 @@ func TestSyncCreatesEveryFile(t *testing.T) {
 			t.Errorf("%s differs from its rendering", p)
 		}
 	}
-	want := "created " + actionPath + "\ncreated " + buildPath + "\ncreated " + shipPath + "\ncreated " + workflowPath + "\n"
+	want := "created " + actionPath + "\ncreated " + buildPath + "\ncreated " + shipPath + "\ncreated " + validatePath + "\ncreated " + workflowPath + "\n"
 	if r.stdout != want {
 		t.Errorf("stdout = %q, want %q", r.stdout, want)
 	}
@@ -205,7 +206,7 @@ func TestSyncCreatesEveryFile(t *testing.T) {
 func TestSyncOfAMatchingRepositoryWritesNothing(t *testing.T) {
 	dir := synced(t)
 	r := runIn(t, dir, "sync")
-	if r.code != 0 || r.stdout != "All 4 file(s) match.\n" {
+	if r.code != 0 || r.stdout != "All 5 file(s) match.\n" {
 		t.Errorf("exit %d, stdout %q", r.code, r.stdout)
 	}
 }
@@ -231,8 +232,8 @@ func TestANewRequirementBetweenModulesIsDriftUntilSync(t *testing.T) {
 
 func TestSyncNeverOverwritesAScaffold(t *testing.T) {
 	dir := synced(t)
-	own := "name: mine\n"
-	for _, p := range []string{buildPath, shipPath} {
+	own := platform.ContractLine() + "\nname: mine\n"
+	for _, p := range []string{buildPath, shipPath, validatePath} {
 		write(t, dir, p, own)
 	}
 	if r := runIn(t, dir, "check"); r.code != 0 {
@@ -241,7 +242,7 @@ func TestSyncNeverOverwritesAScaffold(t *testing.T) {
 	if r := runIn(t, dir, "sync", "--yes"); r.code != 0 {
 		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
 	}
-	for _, p := range []string{buildPath, shipPath} {
+	for _, p := range []string{buildPath, shipPath, validatePath} {
 		if got := readFile(t, dir, p); got != own {
 			t.Errorf("%s was overwritten: %q", p, got)
 		}
@@ -350,7 +351,7 @@ func TestSyncDryRunWritesNothingAndReportsEveryWrite(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
 	}
-	want := "would create " + actionPath + "\nwould create " + buildPath + "\nwould create " + shipPath + "\nwould update " + workflowPath + "\n"
+	want := "would create " + actionPath + "\nwould create " + buildPath + "\nwould create " + shipPath + "\nwould create " + validatePath + "\nwould update " + workflowPath + "\n"
 	if r.stdout != want {
 		t.Errorf("stdout = %q, want %q", r.stdout, want)
 	}
@@ -375,9 +376,10 @@ func TestSyncDryRunWritesNothingAndReportsEveryWrite(t *testing.T) {
 			{actionPath, StatusMissing, platform.ModeManaged},
 			{buildPath, StatusMissing, platform.ModeScaffold},
 			{shipPath, StatusMissing, platform.ModeScaffold},
+			{validatePath, StatusMissing, platform.ModeScaffold},
 			{workflowPath, StatusDrifted, platform.ModeManaged},
 		},
-		Changes: []Change{{actionPath, ChangeCreate}, {buildPath, ChangeCreate}, {shipPath, ChangeCreate}, {workflowPath, ChangeUpdate}},
+		Changes: []Change{{actionPath, ChangeCreate}, {buildPath, ChangeCreate}, {shipPath, ChangeCreate}, {validatePath, ChangeCreate}, {workflowPath, ChangeUpdate}},
 	}
 	if env.Command != SyncName || !reflect.DeepEqual(env.Data, wantData) {
 		t.Errorf("envelope = %+v, want %+v", env, wantData)
@@ -393,7 +395,7 @@ func TestSyncJSONOfAMatchingRepositoryHasEmptyChanges(t *testing.T) {
 
 func TestCheckReportsEveryStatus(t *testing.T) {
 	dir := synced(t)
-	if r := runIn(t, dir, "check"); r.code != 0 || !strings.HasPrefix(r.stdout, "All 4 file(s) match.\n") {
+	if r := runIn(t, dir, "check"); r.code != 0 || !strings.HasPrefix(r.stdout, "All 5 file(s) match.\n") {
 		t.Errorf("clean: exit %d, stdout %q", r.code, r.stdout)
 	}
 	write(t, dir, workflowPath, "x\n")
@@ -401,12 +403,13 @@ func TestCheckReportsEveryStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := runIn(t, dir, "check")
-	want := "2 of 4 file(s) need changing:\n" +
+	want := "2 of 5 file(s) need changing:\n" +
 		"  ok       " + actionPath + " (managed)\n" +
 		"  missing  " + buildPath + " (scaffold)\n" +
 		"  ok       " + shipPath + " (scaffold)\n" +
+		"  ok       " + validatePath + " (scaffold)\n" +
 		"  drifted  " + workflowPath + " (managed)\n"
-	if r.code == 0 || r.stdout != want || !strings.Contains(r.stderr, "2 of 4 file(s) need changing: run `toleo repo sync`") {
+	if r.code == 0 || r.stdout != want || !strings.Contains(r.stderr, "2 of 5 file(s) need changing: run `toleo repo sync`") {
 		t.Errorf("exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
 	}
 }
@@ -652,7 +655,7 @@ func TestDirFSReportsWhatItCannotWrite(t *testing.T) {
 
 func TestHelpDescribesTheGroupAndItsCommands(t *testing.T) {
 	r := execute(t, Deps{}, &spec.Env{}, "--help")
-	for _, s := range []string{"sync", "check", "managed", "build and ship"} {
+	for _, s := range []string{"sync", "check", "managed", "build, ship and validate"} {
 		if !strings.Contains(r.stdout, s) {
 			t.Errorf("repo --help does not mention %q:\n%s", s, r.stdout)
 		}
@@ -664,5 +667,86 @@ func TestHelpDescribesTheGroupAndItsCommands(t *testing.T) {
 				t.Errorf("repo %s --help: exit %d, lacks %s:\n%s", cmd, r.code, f, r.stdout)
 			}
 		}
+	}
+}
+
+func TestAScaffoldThatNamesAnotherContractIsOutdatedAndCheckNamesIt(t *testing.T) {
+	for name, content := range map[string]struct{ body, have string }{
+		"none":  {"name: mine\n", "contract none"},
+		"older": {"# toleo-scaffold-contract: 0\nname: mine\n", "contract 0"},
+	} {
+		dir := synced(t)
+		write(t, dir, shipPath, content.body)
+		r := runIn(t, dir, "check")
+		for _, want := range []string{"1 of 5 file(s) need changing", shipPath, content.have, "contract 1", "by hand"} {
+			if r.code == 0 || !strings.Contains(r.stderr, want) {
+				t.Errorf("%s: exit %d, stderr %q does not contain %q", name, r.code, r.stderr, want)
+			}
+		}
+		if strings.Contains(r.stderr, "toleo repo sync`") || !strings.Contains(r.stdout, "  outdated "+shipPath+" (scaffold)\n") {
+			t.Errorf("%s: stdout %q, stderr %q", name, r.stdout, r.stderr)
+		}
+		if j := runIn(t, dir, "check", "--json"); !strings.Contains(j.stdout, `"status": "outdated"`) {
+			t.Errorf("%s: json %s", name, j.stdout)
+		}
+	}
+}
+
+func TestSyncNeverRewritesAnOutdatedScaffoldAndSaysSo(t *testing.T) {
+	dir := synced(t)
+	own := "name: mine\n"
+	write(t, dir, buildPath, own)
+	write(t, dir, workflowPath, "# drifted\n")
+	r := runIn(t, dir, "sync", "--yes")
+	if r.code != 0 || readFile(t, dir, buildPath) != own {
+		t.Fatalf("exit %d, stderr %q, build %q", r.code, r.stderr, readFile(t, dir, buildPath))
+	}
+	if want := "updated " + workflowPath + "\n" + buildPath + " is outdated"; !strings.Contains(r.stdout, want) {
+		t.Errorf("stdout = %q, want it to contain %q", r.stdout, want)
+	}
+	// Only the outdated scaffold is left: sync has nothing to write and still does not say every file matches.
+	r = runIn(t, dir, "sync")
+	if r.code != 0 || strings.Contains(r.stdout, "match") || !strings.Contains(r.stdout, buildPath+" is outdated") {
+		t.Errorf("exit %d, stdout %q", r.code, r.stdout)
+	}
+	// check reports the drift and the outdated scaffold together.
+	write(t, dir, workflowPath, "# drifted\n")
+	c := runIn(t, dir, "check")
+	if want := "2 of 5 file(s) need changing: run `toleo repo sync`; scaffold " + buildPath; c.code == 0 || !strings.Contains(c.stderr, want) {
+		t.Errorf("exit %d, stderr %q, want it to contain %q", c.code, c.stderr, want)
+	}
+}
+
+func TestResultProblemSaysWhatIsWrongAndHowToFixIt(t *testing.T) {
+	for _, tt := range []struct {
+		r    Result
+		want []string
+	}{
+		{Result{Path: "p", Status: StatusOK}, nil},
+		{Result{Path: "p", Status: StatusDrifted}, []string{"p differs from what .toleo.yaml renders", "toleo repo sync"}},
+		{Result{Path: "p", Status: StatusMissing}, []string{"p is missing", "toleo repo sync"}},
+		{Result{Path: "p", Status: StatusOutdated, Contract: 3, Have: 2, HaveNamed: true}, []string{"scaffold p", "contract 2", "contract 3", "by hand"}},
+		{Result{Path: "p", Status: StatusOutdated, Contract: 3}, []string{"scaffold p", "contract none", "contract 3"}},
+	} {
+		got := tt.r.Problem()
+		if tt.want == nil && got != "" {
+			t.Errorf("%+v: problem = %q, want none", tt.r, got)
+		}
+		for _, w := range tt.want {
+			if !strings.Contains(got, w) {
+				t.Errorf("%+v: problem = %q, want it to contain %q", tt.r, got, w)
+			}
+		}
+	}
+}
+
+func TestDiffLeavesAScaffoldAloneWhenItsRenderingNamesNoContract(t *testing.T) {
+	fsys := fstest.MapFS{"s.yml": {Data: []byte("anything\n")}, "c.yml": {Data: []byte(platform.ContractLine() + "\n")}}
+	got, err := Diff(fsys, []platform.File{
+		{Path: "s.yml", Mode: platform.ModeScaffold, Content: []byte("stub\n")},
+		{Path: "c.yml", Mode: platform.ModeScaffold, Content: []byte(platform.ContractLine() + "\nstub\n")},
+	})
+	if err != nil || got[0].Status != StatusOK || got[1].Status != StatusOK {
+		t.Errorf("Diff = %+v, %v, want both ok", got, err)
 	}
 }

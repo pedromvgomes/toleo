@@ -60,6 +60,19 @@ type Loaded struct {
 	GoVersion string
 	// Replaces lists the replace directives, empty for every language but Go.
 	Replaces []Replace
+
+	// Toolchain is what the module's stages need installed to run, nil when
+	// they need nothing beyond toleo.
+	Toolchain *Toolchain
+}
+
+// Toolchain is a tool a language's stages run, by the name a CI platform maps
+// to its own setup.
+type Toolchain struct {
+	// Name identifies the tool, such as "go".
+	Name string
+	// Version is the version of the tool the module asks for.
+	Version string
 }
 
 // Require is one requirement of a module on another.

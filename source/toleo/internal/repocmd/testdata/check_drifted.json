@@ -1,5 +1,5 @@
 {
-  "schema": 8,
+  "schema": 9,
   "command": "repo check",
   "data": {
     "compliant": false,
@@ -17,6 +17,11 @@
       {
         "path": ".github/workflows/toleo-ship.yml",
         "status": "missing",
+        "kind": "scaffold"
+      },
+      {
+        "path": ".github/workflows/toleo-validate.yml",
+        "status": "ok",
         "kind": "scaffold"
       },
       {

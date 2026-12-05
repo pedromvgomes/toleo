@@ -143,3 +143,14 @@ published under `--finalize`. `--assets` publishes nothing, so it moves no float
 - A failure moving the floating tag leaves the version tags pushed, and the next run does not retry
   it; the error says which tags to move by hand.
 - The moved tags are the `floated` field of `toleo publish --json`.
+
+## The scaffold contract version
+
+The pipeline `toleo repo sync` renders calls three scaffolds the repository owns: `toleo-build.yml`,
+`toleo-ship.yml` and `toleo-validate.yml`. Each carries a `# toleo-scaffold-contract: N` line, where
+`N` is the version of the contract between the managed workflow and the scaffolds: the inputs the
+workflow passes and what a scaffold must do with them. toleo raises `N` when that contract changes
+incompatibly, such as a new required input. `toleo repo check` fails a scaffold whose line is
+missing or names another `N`, naming the scaffold and the expected version, and `toleo repo sync`
+never rewrites a scaffold, so its owner updates it to the new contract by hand. The contract version
+is independent of the module versions and of the JSON `schema`. See [CI](ci.md#the-scaffold-contract).

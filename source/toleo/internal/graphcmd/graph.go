@@ -47,6 +47,9 @@ type Module struct {
 	Module string `json:"module"`
 	// Go is the go directive's value, omitted when go.mod has none.
 	Go string `json:"go,omitempty"`
+	// Toolchain is the tool the module's stages need, omitted when they need
+	// none.
+	Toolchain *Toolchain `json:"toolchain,omitempty"`
 	// TagPrefix precedes the version in the module's tag names.
 	TagPrefix string `json:"tag_prefix"`
 	// Language is the language the module is declared in.
@@ -59,6 +62,14 @@ type Module struct {
 	// Requires are the module's direct workspace dependencies, ordered by
 	// directory. It is empty, never null, when there are none.
 	Requires []Require `json:"requires"`
+}
+
+// Toolchain is a tool a module's stages need.
+type Toolchain struct {
+	// Name identifies the tool, such as "go".
+	Name string `json:"name"`
+	// Version is the version of the tool the module asks for.
+	Version string `json:"version"`
 }
 
 // Require is one direct dependency of a workspace module.
@@ -149,6 +160,9 @@ func describeModule(ws *workspace.Workspace, m *workspace.Module, level int) Mod
 		Distribution: m.Config.Distribution,
 		Level:        level,
 		Requires:     []Require{},
+	}
+	if t := m.Toolchain; t != nil {
+		out.Toolchain = &Toolchain{Name: t.Name, Version: t.Version}
 	}
 	// The first require directive of a path names the version, and every
 	// workspace dependency has one.

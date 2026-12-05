@@ -84,6 +84,7 @@ replace example.com/ind v0.1.0 => example.com/fork v0.2.0
 		PinnedMajor:  1,
 		ManifestPath: "libs/a/go.mod",
 		GoVersion:    "1.27.4",
+		Toolchain:    &language.Toolchain{Name: "go", Version: "1.27.4"},
 		Requires: []Require{
 			{Path: "example.com/other", Version: "v1.2.3", Exact: true},
 			{Path: "example.com/ind", Version: "v0.1.0", Indirect: true, Exact: true},

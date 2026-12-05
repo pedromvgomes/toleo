@@ -20,13 +20,16 @@ type Fixture struct {
 	FS fs.FS
 	// Module is the configuration entry of the module to load.
 	Module config.Module
+	// Toolchain is the toolchain the module's load must report, nil when its
+	// stages need none.
+	Toolchain *language.Toolchain
 	// Requires lists the names of the requirements the module declares, in
 	// manifest order.
 	Requires []string
 }
 
 // Run holds the fixture's loader to the contract: loading is deterministic,
-// the load names every requirement the module declares, and the loader's
+// the load names every requirement the module declares and reports the fixture's toolchain, and the loader's
 // distributions equal its language's row of [config.Distributions].
 func Run(t testing.TB, f Fixture) {
 	t.Helper()
@@ -51,6 +54,12 @@ func Run(t testing.TB, f Fixture) {
 	}
 	if !reflect.DeepEqual(names, want) {
 		t.Errorf("Load names requirements %v, want %v", names, want)
+	}
+	if !reflect.DeepEqual(first.Toolchain, f.Toolchain) {
+		t.Errorf("Load reports toolchain %+v, want %+v", first.Toolchain, f.Toolchain)
+	}
+	if tc := first.Toolchain; tc != nil && tc.Name == "" {
+		t.Errorf("Load reports a toolchain without a name: %+v", tc)
 	}
 	if got, want := f.Loader.Distributions(), config.Distributions[f.Loader.Name()]; !reflect.DeepEqual(got, want) {
 		t.Errorf("Distributions() = %+v, want the %s row of config.Distributions, %+v", got, f.Loader.Name(), want)

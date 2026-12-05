@@ -132,7 +132,9 @@ func newApp(d Deps, updateCfg update.Config) *cli.App {
 	a.Add(release.Command(release.CommandDeps{Now: d.Now}))
 	a.Add(execcmd.Command(execcmd.Deps{}))
 	a.Add(publish.Command(publish.CommandDeps{}))
-	a.Add(repocmd.Command(repocmd.Deps{SigningKey: SigningKey()}))
+	pipeline := repocmd.Deps{SigningKey: SigningKey()}
+	a.Add(repocmd.Command(pipeline))
+	checkcmd.Register(pipelineDriftCheck(pipeline))
 	return a
 }
 
