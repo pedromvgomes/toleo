@@ -100,6 +100,17 @@ func TestVersion(t *testing.T) {
 	}
 }
 
+func TestCompletionWritesTheScriptOfEveryShellTheInstallScriptAsksFor(t *testing.T) {
+	for _, shell := range []string{"bash", "zsh", "fish"} {
+		t.Run(shell, func(t *testing.T) {
+			got := run(t, testDeps(t, newServer(t)), "completion", shell)
+			if got.code != 0 || got.stderr != "" || !strings.Contains(got.stdout, "toleo") {
+				t.Errorf("completion %s = %+v, want exit 0, an empty stderr and a script naming toleo", shell, got)
+			}
+		})
+	}
+}
+
 func TestUpdateCheckReportsTheNewerRelease(t *testing.T) {
 	got := run(t, testDeps(t, newServer(t)), "update", "--check")
 	if got.code != updatecmd.ExitUpdateAvailable {
