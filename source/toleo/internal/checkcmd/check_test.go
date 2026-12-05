@@ -228,12 +228,26 @@ func TestRegisteredChecksRunAndReportLikeBuiltIns(t *testing.T) {
 	if r.code != 0 || !strings.Contains(r.stdout, `"id": "custom"`) || !strings.Contains(r.stdout, `"id": "other"`) {
 		t.Errorf("exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
 	}
-	if seen == nil || seen.Release || seen.Workspace == nil || seen.Git == nil || seen.FS == nil {
+	if seen == nil || seen.Release || seen.Workspace == nil || seen.Git == nil || seen.FS == nil || seen.Dir == "" || seen.LookupEnv == nil {
 		t.Errorf("context %+v", seen)
 	}
 	r = runCheck(t, clean)
 	if r.code != 0 || !strings.Contains(r.stdout, "warning:\n  [other] careful\ninfo:\n  [custom] a: note\n") {
 		t.Errorf("human: exit %d, stdout %q", r.code, r.stdout)
+	}
+}
+
+func TestRegisteringACheckAgainReplacesItInPlace(t *testing.T) {
+	withRegistry(t)
+	finding := func(msg string) func(*Context) ([]Finding, error) {
+		return func(*Context) ([]Finding, error) { return []Finding{{Severity: Info, Message: msg}}, nil }
+	}
+	Register(Check{ID: "first", Run: finding("first")})
+	Register(Check{ID: "again", Run: finding("old")})
+	Register(Check{ID: "again", Run: finding("new")})
+	r := runCheck(t, clean)
+	if want := "info:\n  [first] first\n  [again] new\n"; !strings.Contains(r.stdout, want) {
+		t.Errorf("stdout %q does not contain %q", r.stdout, want)
 	}
 }
 

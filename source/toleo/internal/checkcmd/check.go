@@ -79,6 +79,10 @@ type Finding struct {
 
 // Context is what a check inspects.
 type Context struct {
+	// Dir is the directory FS is rooted at.
+	Dir string
+	// LookupEnv reads the environment of the invocation.
+	LookupEnv func(key string) (string, bool)
 	// FS is the repository's working tree.
 	FS fs.FS
 	// Config is the loaded configuration.
@@ -114,8 +118,16 @@ type Check struct {
 var registered []Check
 
 // Register adds c to the checks every run executes, after the built-in ones
-// and in the order registered.
+// and in the order registered. A check registered under the ID of one already
+// registered replaces it in place, so registering the same check twice runs it
+// once.
 func Register(c Check) {
+	for i, r := range registered {
+		if r.ID == c.ID {
+			registered[i] = c
+			return
+		}
+	}
 	registered = append(registered, c)
 }
 
@@ -156,7 +168,7 @@ func Command(d Deps) *spec.Command {
 			if newGit == nil {
 				newGit = func(dir string) git.Git { return git.New(dir) }
 			}
-			res, err := run(os.DirFS(dir), newGit(dir), ReleaseFlag.Get(inv), StrictFlag.Get(inv))
+			res, err := run(dir, inv.Env.LookupEnv, os.DirFS(dir), newGit(dir), ReleaseFlag.Get(inv), StrictFlag.Get(inv))
 			if err != nil {
 				return p.PrintError(Name, err)
 			}
@@ -181,7 +193,7 @@ func workDir(inv *spec.Invocation) string {
 }
 
 // run loads the repository and runs every check that applies.
-func run(fsys fs.FS, g git.Git, release, strict bool) (Result, error) {
+func run(dir string, lookupEnv func(string) (string, bool), fsys fs.FS, g git.Git, release, strict bool) (Result, error) {
 	cfg, err := config.Load(fsys)
 	if err != nil {
 		return Result{}, &output.Error{Code: CodeConfig, Message: err.Error()}
@@ -197,7 +209,7 @@ func run(fsys fs.FS, g git.Git, release, strict bool) (Result, error) {
 		return Result{}, &output.Error{Code: CodeGit, Message: err.Error()}
 	}
 	onBranch := err == nil && branch == cfg.Release.Branch
-	c := &Context{FS: fsys, Config: cfg, Workspace: ws, Git: g, Branch: branch, Release: release || onBranch, Strict: strict}
+	c := &Context{Dir: dir, LookupEnv: lookupEnv, FS: fsys, Config: cfg, Workspace: ws, Git: g, Branch: branch, Release: release || onBranch, Strict: strict}
 	res := Result{Checks: []Finding{}, OK: true}
 	for _, chk := range all() {
 		if chk.Release && !c.Release {

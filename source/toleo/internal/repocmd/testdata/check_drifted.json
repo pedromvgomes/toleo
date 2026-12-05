@@ -20,6 +20,11 @@
         "kind": "scaffold"
       },
       {
+        "path": ".github/workflows/toleo-validate.yml",
+        "status": "ok",
+        "kind": "scaffold"
+      },
+      {
         "path": ".github/workflows/toleo.yml",
         "status": "drifted",
         "kind": "managed"
