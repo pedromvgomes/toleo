@@ -137,11 +137,14 @@ func TestAttachedAssetsAreStoredReplacedAndRead(t *testing.T) {
 	if b, _ := f.Asset("v1", "my.file.tar.gz"); string(b) != "two" {
 		t.Fatalf("replaced asset = %q", b)
 	}
+	if len(f.assets) != 1 {
+		t.Fatalf("stored files after a replacement = %d, want only the replacement", len(f.assets))
+	}
 	if err := f.AttachAsset(*rel, "other", strings.NewReader("x"), "text/plain"); err != nil {
 		t.Fatal(err)
 	}
-	if rels := f.Releases(); len(rels) != 1 || len(rels[0].Assets) != 2 {
-		t.Fatalf("Releases = %+v", rels)
+	if rels := f.Releases(); len(rels) != 1 || len(rels[0].Assets) != 2 || rels[0].Assets[0].ID == rels[0].Assets[1].ID || len(f.assets) != 2 {
+		t.Fatalf("Releases = %+v, stored files = %d, want two assets with their own IDs", f.Releases(), len(f.assets))
 	}
 	if _, ok := f.Asset("v9", "a"); ok {
 		t.Fatal("Asset of an unknown tag found one")

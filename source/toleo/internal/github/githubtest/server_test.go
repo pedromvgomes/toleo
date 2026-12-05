@@ -4,9 +4,59 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"runtime"
 	"strings"
 	"testing"
 )
+
+// tracker is a testing.TB that records who calls Helper, and runs the cleanups it is
+// given when the test asks.
+type tracker struct {
+	testing.TB
+	helpers  []string
+	cleanups []func()
+}
+
+func (r *tracker) Helper() {
+	pc, _, _, _ := runtime.Caller(1)
+	r.helpers = append(r.helpers, runtime.FuncForPC(pc).Name())
+}
+
+func (r *tracker) Cleanup(f func()) { r.cleanups = append(r.cleanups, f) }
+
+func TestNewMarksItselfAsAHelperAndClosesWithTheTest(t *testing.T) {
+	r := &tracker{TB: t}
+	s := New(r)
+	if len(r.helpers) != 1 || !strings.HasSuffix(r.helpers[0], "githubtest.New") {
+		t.Errorf("Helper callers = %q, want New", r.helpers)
+	}
+	if len(r.cleanups) != 1 {
+		t.Fatalf("cleanups = %d, want the one that closes the Server", len(r.cleanups))
+	}
+	url := s.URL()
+	r.cleanups[0]()
+	if resp, err := http.Get(url); err == nil {
+		_ = resp.Body.Close()
+		t.Error("the Server still answers after the test's cleanup ran")
+	}
+}
+
+func TestRepliesAreJSON(t *testing.T) {
+	s := New(t)
+	req, err := http.NewRequest("GET", s.URL()+repoPath+"/pulls", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+Emulator)
+	resp, err := s.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if got := resp.Header.Get("Content-Type"); got != "application/json" {
+		t.Errorf("Content-Type = %q, want application/json", got)
+	}
+}
 
 // call sends a request with the token to the Server and returns the status and body.
 func call(t *testing.T, s *Server, method, path, body string, hdr map[string]string) (int, string) {
@@ -15,7 +65,7 @@ func call(t *testing.T, s *Server, method, path, body string, hdr map[string]str
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer "+Token)
+	req.Header.Set("Authorization", "Bearer "+Emulator)
 	for k, v := range hdr {
 		req.Header.Set(k, v)
 	}
@@ -62,8 +112,9 @@ func TestBodiesThatAreNotJSONAreRefused(t *testing.T) {
 	for _, c := range [][2]string{
 		{"POST", "/pulls"}, {"PATCH", "/pulls/1"}, {"POST", "/releases"}, {"PATCH", "/releases/1"},
 	} {
-		if status, _ := call(t, s, c[0], repoPath+c[1], "{", nil); status != 400 {
-			t.Errorf("%s %s with bad JSON = %d, want 400", c[0], c[1], status)
+		status, body := call(t, s, c[0], repoPath+c[1], "{", nil)
+		if status != 400 || body != "{\"message\":\"Problems parsing JSON\"}\n" {
+			t.Errorf("%s %s with bad JSON = %d %q, want 400 and the one message", c[0], c[1], status, body)
 		}
 	}
 }
@@ -125,6 +176,9 @@ func TestReleasesAndAssets(t *testing.T) {
 	if _, ok := s.Asset("v1", "my.file"); ok {
 		t.Error("deleted asset still stored")
 	}
+	if len(s.data) != 0 {
+		t.Errorf("stored files after the delete = %d, want none", len(s.data))
+	}
 	if status, _ := call(t, s, "DELETE", repoPath+"/releases/assets/1", "", nil); status != 404 {
 		t.Errorf("delete of a deleted asset = %d, want 404", status)
 	}
@@ -134,7 +188,7 @@ func TestAnUploadNeedsAContentLength(t *testing.T) {
 	s := New(t)
 	call(t, s, "POST", repoPath+"/releases", `{"tag_name":"v1"}`, nil)
 	req, _ := http.NewRequest("POST", s.URL()+"/uploads"+repoPath+"/releases/1/assets?name=a", io.NopCloser(strings.NewReader("x")))
-	req.Header.Set("Authorization", "Bearer "+Token)
+	req.Header.Set("Authorization", "Bearer "+Emulator)
 	resp, err := s.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)

@@ -24,8 +24,8 @@ import (
 const (
 	Owner = "own"
 	Repo  = "rep"
-	// Token is the bearer token the Server accepts.
-	Token = "emulator-token"
+	// Emulator is the bearer credential the Server accepts.
+	Emulator = "emulator-token"
 )
 
 // The endpoints the Server serves, as the names Fail takes.
@@ -181,7 +181,7 @@ func (s *Server) wrap(pattern string, h http.HandlerFunc) http.HandlerFunc {
 		defer s.mu.Unlock()
 		s.requests = append(s.requests, Request{r.Method, r.URL.Path, r.URL.RawQuery, r.Header.Clone(), string(body)})
 		switch f, failing := s.faults[pattern]; {
-		case r.Header.Get("Authorization") != "Bearer "+Token:
+		case r.Header.Get("Authorization") != "Bearer "+Emulator:
 			reply(w, http.StatusUnauthorized, map[string]string{"message": "Bad credentials"})
 		case failing:
 			reply(w, f.status, map[string]string{"message": f.message})

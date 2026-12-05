@@ -127,7 +127,7 @@ func stageAttachFinalize(t testing.TB, f forge.Forge) {
 	need(t, err, "FindRelease after FinalizeRelease")
 	expect(t, found.Final && found.Name == "Release 1.0.0" && found.Body == "notes",
 		"FindRelease after FinalizeRelease = %+v, want it final with its name and body", found)
-	want := []string{forge.AssetName("my file.zip"), "tool_linux.tar.gz"}
+	want := []string{"tool_linux.tar.gz", forge.AssetName("my file.zip")}
 	slices.Sort(want)
 	expect(t, slices.Equal(names(found), want), "assets = %v, want %v, each under its stored name", names(found), want)
 }

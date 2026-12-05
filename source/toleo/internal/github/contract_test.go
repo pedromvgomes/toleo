@@ -11,7 +11,7 @@ import (
 )
 
 func rest(srv *githubtest.Server) *github.REST {
-	return github.NewREST(github.Repo{Owner: githubtest.Owner, Name: githubtest.Repo}, githubtest.Token, srv.Client(), srv.URL())
+	return github.NewREST(github.Repo{Owner: githubtest.Owner, Name: githubtest.Repo}, githubtest.Emulator, srv.Client(), srv.URL())
 }
 
 func TestRESTPassesTheForgeContract(t *testing.T) {
