@@ -31,6 +31,7 @@ another is recorded as a new ADR that supersedes it.
 | [0023](0023-actions-repository-contract-and-first-releases.md) | The actions repository's contract with the tool, and the first releases | accepted, superseded in part by [0026](0026-the-release-pipeline-is-rendered-into-each-repository.md) |
 | [0024](0024-typescript-lockfiles-are-edited-not-regenerated.md) | TypeScript lockfiles are edited, not regenerated | accepted |
 | [0025](0025-a-go-module-distributed-as-assets-is-not-resolved-by-the-go-command.md) | A Go module distributed as assets is not resolved by the go command | accepted |
-| [0026](0026-the-release-pipeline-is-rendered-into-each-repository.md) | The release pipeline is rendered into each repository | accepted, superseded in part by [0028](0028-the-release-pipeline-is-a-job-chain-per-module-over-two-seams.md) |
+| [0026](0026-the-release-pipeline-is-rendered-into-each-repository.md) | The release pipeline is rendered into each repository | accepted, superseded in part by [0028](0028-the-release-pipeline-is-a-job-chain-per-module-over-two-seams.md) and [0029](0029-the-forge-follows-the-release-flow-and-toleo-builds-itself-from-source.md) |
 | [0027](0027-the-tool-is-named-toleo-and-lives-under-a-personal-account.md) | The tool is named `toleo` and lives under a personal account | accepted |
-| [0028](0028-the-release-pipeline-is-a-job-chain-per-module-over-two-seams.md) | The release pipeline is a job chain per module over two seams | accepted |
+| [0028](0028-the-release-pipeline-is-a-job-chain-per-module-over-two-seams.md) | The release pipeline is a job chain per module over two seams | accepted, superseded in part by [0029](0029-the-forge-follows-the-release-flow-and-toleo-builds-itself-from-source.md) |
+| [0029](0029-the-forge-follows-the-release-flow-and-toleo-builds-itself-from-source.md) | The forge follows the release flow, and toleo builds itself from source | accepted |
