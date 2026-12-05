@@ -37,8 +37,6 @@ so the reusable workflows are the only part of the pipeline that lives elsewhere
   included.
 - `float_major` does not float a v0. The rule that it does existed to give the actions repository a
   `v0` tag; the floating tag follows from v1.0.0 on, and never for a pre-release.
-- **First releases.** The tool's first release is made by hand with the release key. The next goes
-  through the pipeline.
 
 ## What this supersedes
 
@@ -58,10 +56,6 @@ so the reusable workflows are the only part of the pipeline that lives elsewhere
 - `language` is required and `distribution` is optional per module. The pair is checked against the
   in-code registry when the configuration loads, and an unsupported pair is an error naming the
   supported ones.
-- The hand release is a committed `workflow_dispatch` workflow, because `MINISIGN_KEY` lives in the
-  `release` environment. It builds with goreleaser, creates the tag and the Release and signs
-  `checksums.txt`. It is the recovery path for a broken released tool and the one exception to never
-  creating a tag by hand.
 
 ## Alternatives considered
 
