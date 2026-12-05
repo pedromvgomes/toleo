@@ -64,7 +64,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
 - `internal/workspace` builds the module graph from the configuration and each module's manifest:
   `Load` loads each module through the loader of its language and links modules of the same
   language by `Module.Name` (the module path for Go, a `/vN` suffix included), `Levels` orders them for release
-  and names the cycle when there is one, `Dependents` follows edges transitively, `Validate`
+  and names the cycle when there is one, `Dependents` and `Requirements` follow edges transitively (the dependents and the requirements of a
+  module, by directory), `Validate`
   checks `bump_on` against direct edges, `Module.Major` is the major the loader says the name pins
   (for Go 1, or the `/vN` suffix; 0 for a language whose names pin none), and `Scan` finds the
   `go.mod` files in a tree. A module whose language has no loader fails to load. It works
@@ -214,6 +215,12 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   any other tag is refused with `CodeAssets`. `--finalize` publishes the unfinished Releases (or
   those of `--tags`), creating a missing one published, then floats and verifies; the `published`
   field lists them, and it is idempotent.
+  `--module <dir>` (module.go) goes with `--assets` or `--finalize` only and excludes `--tags`: it
+  narrows `Result.Releases` to that module's planned release before `Plan`, so the tag step pushes
+  the one pending tag and `Finalize` and `Verify` see one module. It refuses with
+  `CodeRequirement` (`requirement-untagged`), in a dry run too, while a transitive requirement
+  (`workspace.Requirements`) that the plan releases has no tag; a module the plan does not release
+  is a successful run with nothing to do, and a path outside the workspace is `usage`.
   `--verify` (verify.go) proves each released version is what consumers get, through the `Verify`
   stage of its language (for Go in `internal/language/golang`): it resolves with
   `GOPROXY=direct`, polled with backoff until `--timeout`, and its hashes must equal the go.sum
