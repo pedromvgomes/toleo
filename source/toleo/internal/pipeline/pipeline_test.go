@@ -165,11 +165,11 @@ func TestSlug(t *testing.T) {
 	}
 }
 
-func TestFromWorkspaceChainsVanityPathModulesWithDifferingPrefixes(t *testing.T) {
+func TestFromWorkspaceChainsModulesByModulePathWhenItDiffersFromTheDirectory(t *testing.T) {
 	languagetest.Use(t, gomod.Loader{})
 	cfg := config.Config{Modules: []config.Module{
-		{Path: "go", TagPrefix: "go/"},
-		{Path: "runner", TagPrefix: "runner/"},
+		{Path: "go"},
+		{Path: "runner"},
 	}}
 	ws, err := workspace.Load(fstest.MapFS{
 		"go/go.mod":     gomodFile("go.example.dev/hatua"),

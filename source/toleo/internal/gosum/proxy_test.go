@@ -317,7 +317,7 @@ func TestSeededProxyServesTheGoCommand(t *testing.T) {
 func TestSeededProxyServesAVanityPathModuleToItsDependent(t *testing.T) {
 	goRun, ok := execGo()
 	if !ok {
-		t.Skip("no go binary on PATH")
+		t.Fatal("the go command is not on PATH")
 	}
 	const (
 		pathGo     = "hatua.dev/go"
