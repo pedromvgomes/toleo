@@ -24,6 +24,14 @@ The **Language** of a **Module** that is versioned only by its tags: it has no m
 How consumers obtain a **Module**: `registry`, `assets` or `tag`. It selects which verification applies.
 _Avoid_: Fetchable, artifact kind
 
+**Mirror**:
+A repository that holds one **Module**'s files at its root and is where consumers fetch that **Module** from; its tags carry no tag prefix.
+_Avoid_: Split repo, vanity repo
+
+**Language command**:
+A command only one **Language** has, run as `toleo <language> …`; the commands that release a repository are never one.
+_Avoid_: Plugin command, language flag
+
 **Pipeline**:
 The generated release workflow of a repository: a chain of jobs (build, tag, ship, announce) for each **Module**, gated by the release plan, in which a **Module** waits for the **Modules** it requires.
 
@@ -48,3 +56,5 @@ Resolution: **Module** is the general concept; write "Go module" when the Go uni
 > **Domain expert:** It is a **Module** of **Language** **Generic**: its tags are its version, its **Distribution** is `tag`, and no **Stage** runs.
 > **Dev:** And the tool's own binary, a Go module?
 > **Domain expert:** **Language** Go, **Distribution** `assets`: it is released as files on the Release, not through the registry.
+> **Dev:** And a Go module whose import path points at another repository?
+> **Domain expert:** That repository is its **Mirror**. The go command still resolves the module, so its **Distribution** is `registry`; the repository's ship step fills the **Mirror**, and `toleo go mirror export` is the **Language command** that gives it the files toleo hashed.
