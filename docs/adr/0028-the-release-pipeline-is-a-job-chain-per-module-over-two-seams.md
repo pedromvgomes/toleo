@@ -19,8 +19,8 @@ jobs and per-module `publish` are what the seams wrap, so rendering first means 
 - **A job chain per module, in one workflow.** `repo sync` renders build, tag, ship and announce jobs
   for each module, behind one plan job. A module's jobs run when the release plan lists it as pending
   or unfinished. Each job needs the same-stage jobs of all its requirements, transitively, and runs
-  when each result is success or skipped, so a failed requirement stops its dependents and a
-  requirement that is not in the plan does not. The trigger stays `.toleo/release.yaml`: one release
+  when its own previous stage succeeded and no result is a failure, so a failed requirement stops
+  its dependents and a requirement that is not in the plan, whose job is skipped, does not. The trigger stays `.toleo/release.yaml`: one release
   pull request releases several modules and the plan says which. One workflow-wide concurrency group
   queues runs without cancelling.
 - **One workflow, not one per module.** Workflows cannot wait on each other without `workflow_run`

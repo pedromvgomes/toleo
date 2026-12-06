@@ -316,7 +316,7 @@ requirement between two modules is drift until `repo sync`. It renders five file
 | `.github/workflows/toleo-ship.yml` | scaffold | The repository, as `toleo-build.yml`. |
 | `.github/workflows/toleo-validate.yml` | scaffold | The repository, as `toleo-build.yml`. A stage that validates nothing until it is filled in. |
 
-Each scaffold carries a `# toleo-scaffold-contract: 1` line naming the version of the contract
+Each scaffold carries a `# toleo-scaffold-contract: 2` line naming the version of the contract
 between `toleo.yml` and the scaffolds.
 
 `toleo.yml` runs on a pull request or a push to `pipeline.default_branch` that changes
