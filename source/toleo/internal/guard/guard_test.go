@@ -261,3 +261,55 @@ func TestCheckDoesNotJudgeTheMajorOfAModuleWhoseNamePinsNone(t *testing.T) {
 		t.Errorf("Check = %v, want no violations", got)
 	}
 }
+
+// loadVanity builds a workspace of hatua.dev/go in go/ and hatua.dev/runner in runner/, whose
+// module paths are vanity paths unrelated to their directories, tagged with the prefixes go/ and
+// runner/, with runner requiring go at the version given.
+func loadVanity(t *testing.T, goVersion string) workspace.Workspace {
+	t.Helper()
+	fsys := fstest.MapFS{
+		"go/go.mod":     {Data: []byte("module hatua.dev/go\n" + go1)},
+		"runner/go.mod": {Data: []byte("module hatua.dev/runner\n" + go1 + "require hatua.dev/go " + goVersion + "\n")},
+	}
+	cfg := config.Config{Modules: []config.Module{
+		{Path: "go", Language: config.LanguageGo, Distribution: config.DistributionRegistry, TagPrefix: "go/"},
+		{Path: "runner", Language: config.LanguageGo, Distribution: config.DistributionRegistry, TagPrefix: "runner/"},
+	}}
+	ws, err := workspace.Load(fsys, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return *ws
+}
+
+func TestCheckJudgesVanityPathsByDirectoryAndTagPrefix(t *testing.T) {
+	tests := []struct {
+		name      string
+		require   string
+		releasing map[string]string
+		tags      map[string][]string
+		want      []Violation
+	}{
+		{
+			name:      "require on the planned version of a vanity-path module passes",
+			require:   "v1.1.0",
+			releasing: map[string]string{"go": "v1.1.0", "runner": "v1.0.0"},
+			tags:      map[string][]string{"go": {"v1.0.0"}},
+		},
+		{
+			name:      "require on a version neither planned nor tagged fails unreleased-dependency",
+			require:   "v1.5.0",
+			releasing: map[string]string{"go": "v1.1.0", "runner": "v1.0.0"},
+			tags:      map[string][]string{"go": {"v1.0.0"}},
+			want:      []Violation{{UnreleasedDependency, "runner", "require hatua.dev/go v1.5.0"}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Check(loadVanity(t, tt.require), tt.releasing, tt.tags)
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("Check() = %#v\nwant %#v", got, tt.want)
+			}
+		})
+	}
+}
