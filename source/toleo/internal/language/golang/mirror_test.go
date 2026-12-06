@@ -313,6 +313,7 @@ func TestExportWithACommitRefusesACommitThatIsNotAReleaseCommit(t *testing.T) {
 	m := newMirrorRepo(t, mirrorOptions{})
 	_, out, err := m.exportAt(t, "a", "HEAD", output.Real{})
 	wantCode(t, err, CodePlan, "not a release commit", m.commit)
+	wantNoPlan(t, m.git, "HEAD")
 	if _, err := os.Stat(out); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("out exists: %v", err)
 	}
@@ -326,21 +327,25 @@ func TestExportWithACommitReportsItAsAFullRevision(t *testing.T) {
 	}
 }
 
-func TestExportWithACommitRefusesAShallowCheckoutThatEndsAtIt(t *testing.T) {
+func TestExportWithACommitRefusesACommitWhosePlanHistoryAShallowCheckoutCutsOff(t *testing.T) {
 	m := newMirrorRepo(t, mirrorOptions{})
 	clone := filepath.Join(t.TempDir(), "clone")
 	if out, err := exec.Command("git", "clone", "-q", "--depth", "2", "file://"+m.repo.Path(), clone).CombinedOutput(); err != nil {
 		t.Fatalf("git clone: %v: %s", err, out)
 	}
 	g := git.NewWithRunner(clone, git.RunGit)
-	_, _, _, err := releasePlan(g, m.commit)
-	wantCode(t, err, CodeGit, "oldest commit of a shallow checkout", "one more commit")
+	for _, rev := range []string{m.commit, "HEAD"} {
+		_, _, _, err := releasePlan(g, rev)
+		wantCode(t, err, CodeGit, "cut off by a shallow checkout", "--commit "+rev)
+		wantNoPlan(t, g, rev)
+	}
 }
 
 func TestExportWithACommitRefusesAnUnknownRevision(t *testing.T) {
 	m := newMirrorRepo(t, mirrorOptions{})
 	_, _, err := m.exportAt(t, "a", "nowhere", output.Real{})
 	wantCode(t, err, CodeGit, "resolve --commit nowhere")
+	wantNoPlan(t, m.git, "nowhere")
 }
 
 func TestExportWithACommitRefusesACommitWithoutAPlan(t *testing.T) {
@@ -413,13 +418,13 @@ func TestExportRefusesARepositoryWithoutAPlan(t *testing.T) {
 	m := newMirrorRepo(t, mirrorOptions{noPlan: true})
 	_, _, err := m.export(t, "a", output.Real{})
 	wantCode(t, err, CodePlan, "no "+planfile.FileName)
-	wantNoPlan(t, m.git)
+	wantNoPlan(t, m.git, "")
 }
 
-// wantNoPlan checks that releasePlan, which fails on g, returns no release commit.
-func wantNoPlan(t *testing.T, g git.Git) {
+// wantNoPlan checks that releasePlan, which fails on g for rev, returns no release commit.
+func wantNoPlan(t *testing.T, g git.Git, rev string) {
 	t.Helper()
-	commit, f, ws, err := releasePlan(g, "")
+	commit, f, ws, err := releasePlan(g, rev)
 	if err == nil || commit != "" || len(f.Releases) != 0 || ws != nil {
 		t.Errorf("releasePlan = %q, %+v, %v, %v; want only an error", commit, f, ws, err)
 	}
@@ -441,7 +446,7 @@ func TestExportRefusesAPlanThatDoesNotFitTheReleaseCommit(t *testing.T) {
 			m := newMirrorRepo(t, tt.o)
 			_, _, err := m.export(t, "a", output.Real{})
 			wantCode(t, err, CodePlan, tt.want)
-			wantNoPlan(t, m.git)
+			wantNoPlan(t, m.git, "")
 		})
 	}
 }
@@ -523,7 +528,7 @@ func TestExportFailsWhenGitFails(t *testing.T) {
 			wantCode(t, err, CodeGit, tt.want)
 			if tt.arg == ".toleo" || tt.arg == planfile.FileName || tt.arg == ".toleo.yaml" || tt.method == "LastCommitTouching" {
 				g.fail = failAfter(tt.method, tt.arg, tt.skip)
-				wantNoPlan(t, g)
+				wantNoPlan(t, g, "")
 			}
 		})
 	}

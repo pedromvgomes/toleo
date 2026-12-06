@@ -205,7 +205,7 @@ func releasePlan(g git.Git, commit string) (string, planfile.File, *workspace.Wo
 	var shallow *git.ShallowError
 	if commit != "" && errors.As(err, &shallow) {
 		return "", planfile.File{}, nil, &output.Error{Code: CodeGit, Message: fmt.Sprintf(
-			"--commit %s is the oldest commit of a shallow checkout, so whether it changed the plan cannot be read: fetch one more commit of history", commit)}
+			"the history that shows whether --commit %s changed the plan is cut off by a shallow checkout: fetch more history, at least one commit behind the release commit", commit)}
 	}
 	if err != nil {
 		return "", planfile.File{}, nil, &output.Error{Code: CodeGit, Message: fmt.Sprintf("find the release commit: %v", err)}
