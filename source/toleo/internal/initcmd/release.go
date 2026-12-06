@@ -28,11 +28,6 @@ import (
 var ReleaseFlag = spec.BoolFlag("release",
 	"set up the environment that builds modules as consumers will: no workspace, planned versions served by a local module proxy")
 
-// ProxyDirFlag is the --proxy-dir flag of --release: the directory seeded as
-// the module proxy of the planned versions.
-var ProxyDirFlag = spec.StringFlag("proxy-dir",
-	"the module proxy directory --release seeds; $RUNNER_TEMP/toleo-proxy when RUNNER_TEMP is set, a new temporary directory otherwise")
-
 // The modes of a --release run, as [ReleaseResult.Mode] reports them. They
 // differ from the modes of [Result], so a consumer of the JSON envelope tells
 // the two data shapes apart by the mode.
@@ -58,15 +53,16 @@ type ReleaseResult struct {
 	Mode string `json:"mode"`
 	// Env is the environment, by variable: GOWORK always, and GOFLAGS,
 	// GOPROXY and GONOSUMDB when the plan has planned versions. GOPROXY is
-	// absent in [ModeReleaseDryRun] without --proxy-dir or RUNNER_TEMP: the
-	// temporary proxy directory does not exist, so its value is unknown.
+	// absent in [ModeReleaseDryRun] without RUNNER_TEMP: the temporary proxy
+	// directory does not exist, so its value is unknown.
 	Env map[string]string `json:"env"`
 	// GitHubEnv is the file the environment is appended to, absent when
 	// GITHUB_ENV is unset.
 	GitHubEnv string `json:"github_env,omitempty"`
-	// ProxyDir is the module proxy directory, absent when nothing is planned.
-	// In [ModeReleaseDryRun] without --proxy-dir or RUNNER_TEMP it is the
-	// pattern of the temporary directory a run would create.
+	// ProxyDir is the module proxy directory, absent when nothing is planned:
+	// <RUNNER_TEMP>/toleo-proxy when RUNNER_TEMP is set, else a new temporary
+	// directory. In [ModeReleaseDryRun] without RUNNER_TEMP it is the pattern
+	// of the temporary directory a run would create.
 	ProxyDir string `json:"proxy_dir,omitempty"`
 	// Proxy are the planned versions the proxy serves, in plan order. It is
 	// empty, never null, when nothing is planned.
@@ -103,8 +99,6 @@ type releaseDeps struct {
 	mkdirTemp func(dir, pattern string) (string, error)
 	// tempDir is the directory mkdirTemp creates in when given "".
 	tempDir func() string
-	// abs makes a path absolute, as filepath.Abs does.
-	abs func(name string) (string, error)
 }
 
 // osReleaseDeps are the process boundaries of the operating system.
@@ -114,7 +108,6 @@ func osReleaseDeps() releaseDeps {
 		mkdirAll:  os.MkdirAll,
 		mkdirTemp: os.MkdirTemp,
 		tempDir:   os.TempDir,
-		abs:       filepath.Abs,
 	}
 }
 
@@ -122,9 +115,6 @@ func osReleaseDeps() releaseDeps {
 // invocation's working directory and prints the result.
 func runRelease(inv *spec.Invocation, d releaseDeps) error {
 	p := output.PrinterFor(inv)
-	if !ReleaseFlag.Get(inv) {
-		return p.PrintError(Name, &output.Error{Code: CodeUsage, Message: "--" + ProxyDirFlag.Name() + " needs --" + ReleaseFlag.Name()})
-	}
 	res, err := prepareRelease(inv, d, output.EffectsFor(inv))
 	if err != nil {
 		return p.PrintError(Name, err)
@@ -183,7 +173,7 @@ func prepareRelease(inv *spec.Invocation, d releaseDeps, eff output.Effects) (Re
 		}
 		vars, err := stages.Resolve(language.ResolveRequest{
 			FS: fsys, Config: cfg, Units: plannedUnits(ws, plan, g.Language), Root: root,
-			Getenv: getenv, TempDir: tempDir, Dir: ProxyDirFlag.Get(inv), Effects: eff, Deps: d.resolveDeps(),
+			Getenv: getenv, TempDir: tempDir, Effects: eff, Deps: d.resolveDeps(),
 			Serve: func(s language.Served, dir string) {
 				res.Proxy = append(res.Proxy, ProxyVersion{Module: s.Name, Version: s.Version, Dir: s.Dir, Files: s.Files})
 				res.ProxyDir = dir
@@ -226,7 +216,7 @@ func plannedUnits(ws *workspace.Workspace, plan planfile.File, lang string) []la
 
 // resolveDeps are the process boundaries a language's resolve stage reaches through.
 func (d releaseDeps) resolveDeps() language.ResolveDeps {
-	return language.ResolveDeps{Run: d.run, MkdirAll: d.mkdirAll, MkdirTemp: d.mkdirTemp, TempDir: d.tempDir, Abs: d.abs}
+	return language.ResolveDeps{Run: d.run, MkdirAll: d.mkdirAll, MkdirTemp: d.mkdirTemp, TempDir: d.tempDir}
 }
 
 // shellQuote returns s as a single-quoted POSIX shell word.

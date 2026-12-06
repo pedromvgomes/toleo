@@ -44,7 +44,6 @@ func resolveDeps(t *testing.T, run git.Runner) language.ResolveDeps {
 			return os.MkdirTemp(base, pattern)
 		},
 		TempDir: func() string { return base },
-		Abs:     filepath.Abs,
 	}
 }
 
@@ -54,11 +53,11 @@ type seen struct {
 	In                 string
 }
 
-func runResolve(t *testing.T, r *gittest.Repo, d language.ResolveDeps, env map[string]string, dir string, fx output.Effects, units []language.Unit) ([]language.EnvVar, []seen, error) {
+func runResolve(t *testing.T, r *gittest.Repo, d language.ResolveDeps, env map[string]string, fx output.Effects, units []language.Unit) ([]language.EnvVar, []seen, error) {
 	t.Helper()
 	var got []seen
 	vars, err := Stages{}.Resolve(language.ResolveRequest{
-		Config: config.Config{}, Units: units, Root: r.Path(), Dir: dir, Effects: fx, Deps: d,
+		Config: config.Config{}, Units: units, Root: r.Path(), Effects: fx, Deps: d,
 		Getenv:  func(k string) string { return env[k] },
 		TempDir: env[githubactions.TempDirVar],
 		Serve: func(s language.Served, in string) {
@@ -71,8 +70,10 @@ func runResolve(t *testing.T, r *gittest.Repo, d language.ResolveDeps, env map[s
 func TestResolveSeedsTheProxyAndSetsTheEnvironment(t *testing.T) {
 	r := resolveRepo(t)
 	d := resolveDeps(t, r.Runner())
-	proxy := filepath.Join(t.TempDir(), "proxy")
-	vars, got, err := runResolve(t, r, d, map[string]string{"GOPROXY": "https://corp.example,direct"}, proxy, output.Real{}, plannedA())
+	runnerTemp := t.TempDir()
+	proxy := filepath.Join(runnerTemp, "toleo-proxy")
+	env := map[string]string{"GOPROXY": "https://corp.example,direct", githubactions.TempDirVar: runnerTemp}
+	vars, got, err := runResolve(t, r, d, env, output.Real{}, plannedA())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +104,7 @@ func TestResolveServesNothingWhenNothingResolvesFromARegistry(t *testing.T) {
 	asset := plannedA()
 	asset[0].Distribution = config.DistributionAssets
 	for _, us := range [][]language.Unit{nil, asset} {
-		vars, got, err := runResolve(t, r, resolveDeps(t, r.Runner()), nil, "", output.Real{}, us)
+		vars, got, err := runResolve(t, r, resolveDeps(t, r.Runner()), nil, output.Real{}, us)
 		if err != nil || len(got) != 0 || !reflect.DeepEqual(vars, []language.EnvVar{{Key: "GOWORK", Value: "off"}}) {
 			t.Errorf("vars = %+v, served = %+v, err = %v; want GOWORK=off alone", vars, got, err)
 		}
@@ -116,25 +117,16 @@ func TestResolveChoosesTheProxyDirectory(t *testing.T) {
 	tests := []struct {
 		name      string
 		env       map[string]string
-		flag      string
 		wantDir   func(d language.ResolveDeps) string
 		wantProxy bool
 	}{
-		{"runner temp", map[string]string{githubactions.TempDirVar: runnerTemp}, "", func(language.ResolveDeps) string { return filepath.Join(runnerTemp, "toleo-proxy") }, true},
-		{"relative flag", nil, "rel-proxy", func(language.ResolveDeps) string { return filepath.Join(r.Path(), "rel-proxy") }, true},
-		{"new temporary directory", nil, "", nil, true},
+		{"runner temp", map[string]string{githubactions.TempDirVar: runnerTemp}, func(language.ResolveDeps) string { return filepath.Join(runnerTemp, "toleo-proxy") }, true},
+		{"new temporary directory", nil, nil, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			d := resolveDeps(t, r.Runner())
-			// The relative flag is resolved against the repository root.
-			d.Abs = func(name string) (string, error) {
-				if !filepath.IsAbs(name) {
-					name = filepath.Join(r.Path(), strings.TrimPrefix(name, r.Path()))
-				}
-				return name, nil
-			}
-			vars, got, err := runResolve(t, r, d, tt.env, tt.flag, output.Real{}, plannedA())
+			vars, got, err := runResolve(t, r, d, tt.env, output.Real{}, plannedA())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -161,7 +153,7 @@ func TestResolveInADryRunCreatesNothingAndSetsNoProxyForATemporaryDirectory(t *t
 	r := resolveRepo(t)
 	d := resolveDeps(t, r.Runner())
 	fx := output.NewDryRun(io.Discard)
-	vars, got, err := runResolve(t, r, d, nil, "", fx, plannedA())
+	vars, got, err := runResolve(t, r, d, nil, fx, plannedA())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,6 +168,26 @@ func TestResolveInADryRunCreatesNothingAndSetsNoProxyForATemporaryDirectory(t *t
 	}
 	if want := 2; len(fx.Descriptions()) != want {
 		t.Errorf("steps = %v, want %d", fx.Descriptions(), want)
+	}
+}
+
+func TestResolveInADryRunSetsTheProxyUnderTheRunnerTemp(t *testing.T) {
+	r := resolveRepo(t)
+	runnerTemp := t.TempDir()
+	fx := output.NewDryRun(io.Discard)
+	vars, got, err := runResolve(t, r, resolveDeps(t, r.Runner()), map[string]string{githubactions.TempDirVar: runnerTemp}, fx, plannedA())
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := filepath.Join(runnerTemp, "toleo-proxy")
+	if _, err := os.Stat(proxy); !os.IsNotExist(err) {
+		t.Errorf("a dry run created %s: %v", proxy, err)
+	}
+	if !slices.Contains(vars, language.EnvVar{Key: "GOPROXY", Value: fileURL(proxy) + "," + DefaultGOPROXY}) {
+		t.Errorf("vars = %+v, want GOPROXY in front of the default from %s", vars, proxy)
+	}
+	if len(got) != 1 || got[0].In != proxy {
+		t.Errorf("served = %+v, want it served from %s", got, proxy)
 	}
 }
 
@@ -196,8 +208,9 @@ func TestResolveFailures(t *testing.T) {
 		name  string
 		deps  func(t *testing.T) language.ResolveDeps
 		units []language.Unit
-		dir   string
-		want  string
+		// runnerTemp is the runner's temporary directory, empty for none.
+		runnerTemp string
+		want       string
 	}{
 		{"HEAD does not resolve", func(t *testing.T) language.ResolveDeps {
 			return resolveDeps(t, func(string, ...string) ([]byte, error) { return nil, boom })
@@ -217,11 +230,6 @@ func TestResolveFailures(t *testing.T) {
 			[]language.Unit{{Dir: "libs/z", Name: "example.com/z", Version: "v0.1.0"}}, "", "libs/z/go.mod"},
 		{"module path cannot be escaped", func(t *testing.T) language.ResolveDeps { return resolveDeps(t, r.Runner()) },
 			[]language.Unit{{Dir: "libs/a", Name: "example.com/a b", Version: "v0.1.0"}}, "", "proxy files of"},
-		{"directory cannot be made absolute", func(t *testing.T) language.ResolveDeps {
-			d := resolveDeps(t, r.Runner())
-			d.Abs = func(string) (string, error) { return "", boom }
-			return d
-		}, plannedA(), "relative", "proxy directory relative"},
 		{"directory holds a comma", func(t *testing.T) language.ResolveDeps { return resolveDeps(t, r.Runner()) },
 			plannedA(), "/tmp/a,b", "comma or a pipe"},
 		{"directory cannot be created", func(t *testing.T) language.ResolveDeps {
@@ -229,6 +237,11 @@ func TestResolveFailures(t *testing.T) {
 			d.MkdirAll = func(string, os.FileMode) error { return boom }
 			return d
 		}, plannedA(), "/tmp/never-created", "create proxy directory"},
+		{"temporary directory cannot be created", func(t *testing.T) language.ResolveDeps {
+			d := resolveDeps(t, r.Runner())
+			d.MkdirTemp = func(string, string) (string, error) { return "", boom }
+			return d
+		}, plannedA(), "", "create proxy directory"},
 		{"tree cannot be archived", func(t *testing.T) language.ResolveDeps {
 			return resolveDeps(t, failOn(r.Runner(), "archive"))
 		}, plannedA(), "", "git"},
@@ -240,7 +253,8 @@ func TestResolveFailures(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, _, err := runResolve(t, r, tt.deps(t), nil, tt.dir, output.Real{}, tt.units)
+			env := map[string]string{githubactions.TempDirVar: tt.runnerTemp}
+			_, _, err := runResolve(t, r, tt.deps(t), env, output.Real{}, tt.units)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("err = %v, want it to contain %q", err, tt.want)
 			}
@@ -251,7 +265,8 @@ func TestResolveFailures(t *testing.T) {
 func TestResolveFailsWhenTheCommandLineAndTheStepFail(t *testing.T) {
 	r := resolveRepo(t)
 	fx := failingEffects{}
-	_, _, err := runResolve(t, r, resolveDeps(t, r.Runner()), nil, filepath.Join(t.TempDir(), "p"), fx, plannedA())
+	env := map[string]string{githubactions.TempDirVar: t.TempDir()}
+	_, _, err := runResolve(t, r, resolveDeps(t, r.Runner()), env, fx, plannedA())
 	if err == nil || !strings.Contains(err.Error(), "create proxy directory") {
 		t.Errorf("err = %v", err)
 	}

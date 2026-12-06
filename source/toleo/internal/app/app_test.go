@@ -490,7 +490,7 @@ func TestTheAppLoadsAGenericModule(t *testing.T) {
 
 func TestTheAppRunsTheStagesOfAGenericModule(t *testing.T) {
 	dir := newGenericRepo(t)
-	got := runIn(t, testDeps(t, newServer(t)), dir, "init", "--release", "--proxy-dir", t.TempDir())
+	got := runIn(t, testDeps(t, newServer(t)), dir, "init", "--release")
 	if got.code != 0 && strings.Contains(got.stderr, "no stages registered") {
 		t.Errorf("init --release: exit %d, stderr %q", got.code, got.stderr)
 	}

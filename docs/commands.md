@@ -49,16 +49,16 @@ toleo init --dry-run --json
 consumers will, and writes none of the workspace files. It sets `GOWORK=off` and serves the
 planned versions of `.toleo/release.yaml` from a local module proxy, exporting `GOFLAGS`,
 `GOPROXY` and `GONOSUMDB`. The environment is appended to the file `GITHUB_ENV` names, or printed as
-`export` lines when it is unset.
+`export` lines when it is unset. The proxy is served from `<runner temp>/toleo-proxy` when the
+runner reports a temporary directory, else from a new temporary directory.
 
 ```sh
-toleo init --release --proxy-dir "$RUNNER_TEMP/toleo-proxy"
+toleo init --release
 ```
 
 | Flag | Meaning |
 |---|---|
 | `--release` | Set up the environment that builds modules as consumers will: no workspace, planned versions served by a local module proxy. |
-| `--proxy-dir` | The module proxy directory `--release` seeds. `$RUNNER_TEMP/toleo-proxy` when `RUNNER_TEMP` is set, a new temporary directory otherwise. |
 
 ## toleo graph
 
