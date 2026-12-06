@@ -57,4 +57,4 @@ Resolution: **Module** is the general concept; write "Go module" when the Go uni
 > **Dev:** And the tool's own binary, a Go module?
 > **Domain expert:** **Language** Go, **Distribution** `assets`: it is released as files on the Release, not through the registry.
 > **Dev:** And a Go module whose import path points at another repository?
-> **Domain expert:** That repository is its **Mirror**. The go command still resolves the module, so its **Distribution** is `registry`; the repository's ship step fills the **Mirror**, and `toleo go mirror export` is the **Language command** that gives it the files toleo hashed.
+> **Domain expert:** That repository is its **Mirror**. The go command still resolves the module, so its **Distribution** is `registry`; the repository's ship step fills the **Mirror**, and ADR 0031 names the **Language command** that gives it the files toleo hashed.

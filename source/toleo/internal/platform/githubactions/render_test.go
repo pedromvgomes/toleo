@@ -836,3 +836,12 @@ func TestYAMLScalarReadsBackAsTheSameString(t *testing.T) {
 		}
 	}
 }
+
+func TestAModuleWaitsForItsRequirementsAtEveryStageWhateverThePaths(t *testing.T) {
+	w := workflowOf(t, modules(mod("go", "go"), mod("runner", "runner", "go")))
+	for _, stage := range []string{"build", "tag", "ship", "announce"} {
+		if got := w.Jobs[stage+"-runner"].Needs; !slices.Contains(got, stage+"-go") {
+			t.Errorf("%s-runner needs %v, want it to include %s-go", stage, got, stage)
+		}
+	}
+}

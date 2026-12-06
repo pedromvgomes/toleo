@@ -308,8 +308,8 @@ rather than downloading a release.
 
 - The first release is v0.1.0, and it does not float: the floating major tag (`v1`) starts at
   v1.0.0, never for a v0.
-- `publish --verify` is vacuous for a `distribution: assets` module: the go command cannot resolve
-  it, so there is nothing to compare. Verify the archives and the signature by hand, downloading the
+- `publish --verify` is vacuous for a `distribution: assets` module: `assets` is a Go module the go
+  command does not resolve (`registry` is one it resolves, through a mirror or not), so there is nothing to compare. Verify the archives and the signature by hand, downloading the
   release's archive, `checksums.txt` and `checksums.txt.minisig`, with the command of the
   [README](../README.md#install):
 

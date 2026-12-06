@@ -20,6 +20,7 @@ import (
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/git/gittest"
+	"github.com/pedromvgomes/toleo/internal/gosum"
 	"github.com/pedromvgomes/toleo/internal/language"
 	"github.com/pedromvgomes/toleo/internal/language/golang"
 	"github.com/pedromvgomes/toleo/internal/language/languagetest"
@@ -336,6 +337,114 @@ func TestReleaseEnvironmentBuildsConsumerOfUntaggedVersion(t *testing.T) {
 	if out, err := goCmd(env, "build", "./..."); err != nil {
 		t.Fatalf("go build with %v: %v\n%s", env, err, out)
 	}
+}
+
+// TestReleaseEnvironmentBuildsAVanityPathConsumerUnderReadonly releases hatua.dev/go from go/,
+// tagged with the prefix go/, to hatua.dev/runner in runner/, whose go.mod and go.sum already
+// name the planned version as the release pull request leaves them. The seeded proxy serves it by
+// module path, so runner builds with GOWORK=off under -mod=readonly and its files stay as they are.
+func TestReleaseEnvironmentBuildsAVanityPathConsumerUnderReadonly(t *testing.T) {
+	goBin, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatalf("go binary: %v", err)
+	}
+	const goModRunner = "module hatua.dev/runner\n\ngo 1.22\n\nrequire hatua.dev/go v0.2.0\n"
+	r := gittest.NewRepo(t)
+	for name, content := range map[string]string{
+		config.FileName: "version: 1\nmodules:\n" +
+			"  - path: go\n    language: go\n    distribution: registry\n    tag_prefix: go/\n" +
+			"  - path: runner\n    language: go\n    distribution: registry\n    tag_prefix: runner/\n",
+		"go/go.mod":      "module hatua.dev/go\n\ngo 1.22\n",
+		"go/hatua.go":    "package hatua\n\n// Hello greets.\nfunc Hello() string { return \"hi\" }\n",
+		"runner/go.mod":  goModRunner,
+		"runner/main.go": "package main\n\nimport \"hatua.dev/go\"\n\nfunc main() { println(hatua.Hello()) }\n",
+	} {
+		r.Write(name, content)
+	}
+	r.Commit("feat: modules", ".")
+	r.Tag("go/v0.1.0")
+	goSum := goSumOf(t, r, "go", "hatua.dev/go", "v0.2.0")
+	r.Write("runner/go.sum", goSum)
+	r.Write(planfile.FileName, `version: 1
+releases:
+  - path: go
+    module: hatua.dev/go
+    previous: v0.1.0
+    version: v0.2.0
+    level: 0
+    tree: "1111111111111111111111111111111111111111"
+    reason: changed
+`)
+	r.Commit("chore: release", ".")
+
+	ghEnv := filepath.Join(t.TempDir(), "github_env")
+	vars := map[string]string{githubactions.EnvFileVar: ghEnv, "GOPROXY": "off"}
+	if got := executeRelease(t, r.Path(), vars, testDeps(t, r.Runner())); got.code != 0 {
+		t.Fatalf("exit %d: %s", got.code, got.stderr)
+	}
+
+	home := t.TempDir()
+	env := []string{
+		"PATH=" + os.Getenv("PATH"),
+		"HOME=" + home,
+		"TMPDIR=" + t.TempDir(),
+		"GOENV=off",
+		"GOTOOLCHAIN=local",
+		"GOPATH=" + filepath.Join(home, "gopath"),
+		"GOCACHE=" + filepath.Join(home, "cache"),
+		"GOMODCACHE=" + filepath.Join(home, "modcache"),
+	}
+	env = append(env, strings.Fields(readFile(t, ghEnv))...)
+	if !slices.Contains(env, "GOWORK=off") {
+		t.Fatalf("environment %v sets no GOWORK=off", env)
+	}
+	env = append(env, "GOFLAGS=-mod=readonly")
+	goCmd := func(args ...string) (string, error) {
+		cmd := exec.Command(goBin, args...)
+		cmd.Dir = filepath.Join(r.Path(), "runner")
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	t.Cleanup(func() { _, _ = goCmd("clean", "-modcache") })
+	if out, err := goCmd("build", "./..."); err != nil {
+		t.Fatalf("go build with %v: %v\n%s", env, err, out)
+	}
+	if got := readFile(t, filepath.Join(r.Path(), "runner", "go.mod")); got != goModRunner {
+		t.Errorf("runner/go.mod changed: %q", got)
+	}
+	if got := readFile(t, filepath.Join(r.Path(), "runner", "go.sum")); got != goSum {
+		t.Errorf("runner/go.sum changed: %q", got)
+	}
+}
+
+// goSumOf returns the two go.sum lines of modulePath at version, built from dir at HEAD.
+func goSumOf(t *testing.T, r *gittest.Repo, dir, modulePath, version string) string {
+	t.Helper()
+	tree, err := gosum.Archive(r.Path(), "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	zipPath := filepath.Join(t.TempDir(), "m.zip")
+	f, err := os.Create(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gosum.ModuleZip(tree, dir, modulePath, version, f); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	goMod, err := r.Git().ShowFile("HEAD", dir+"/go.mod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	zipHash, modHash, err := gosum.Hashes(zipPath, goMod)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(gosum.UpdateSums(nil, []gosum.Entry{{Module: modulePath, Version: version, ZipHash: zipHash, ModHash: modHash}}))
 }
 
 func TestReleaseWithoutPlanSetsOnlyGOWORK(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/language"
 )
 
@@ -70,5 +71,53 @@ func TestCheckJudgesEveryUnitWithoutAVersionAlone(t *testing.T) {
 	}
 	if len(got) != 3 {
 		t.Errorf("violations = %v, want b's require of a and c's requires of a and b", got)
+	}
+}
+
+func vanityTree(goVersion string) fstest.MapFS {
+	return fstest.MapFS{
+		"go/go.mod":     {Data: []byte("module hatua.dev/go\n\ngo 1.26\n")},
+		"runner/go.mod": {Data: []byte("module hatua.dev/runner\n\ngo 1.26\n\nrequire hatua.dev/go " + goVersion + "\n")},
+	}
+}
+
+func vanityConfig() config.Config {
+	return config.Config{Modules: []config.Module{
+		{Path: "go", Language: config.LanguageGo, Distribution: config.DistributionRegistry, TagPrefix: "go/"},
+		{Path: "runner", Language: config.LanguageGo, Distribution: config.DistributionRegistry, TagPrefix: "runner/"},
+	}}
+}
+
+func vanityUnits() []language.Unit {
+	mk := func(dir, name, version string, level int) language.Unit {
+		return language.Unit{Dir: dir, Name: name, Version: version, Level: level,
+			Language: config.LanguageGo, Distribution: config.DistributionRegistry}
+	}
+	return []language.Unit{mk("go", "hatua.dev/go", "v1.1.0", 0), mk("runner", "hatua.dev/runner", "v1.0.0", 1)}
+}
+
+func TestCheckJudgesVanityPathsByDirectoryAndTagPrefix(t *testing.T) {
+	tests := []struct {
+		name    string
+		require string
+		want    []string
+	}{
+		{name: "a require of the planned version passes", require: "v1.1.0"},
+		{name: "a require of a version neither planned nor tagged is unreleased", require: "v1.5.0", want: []string{"unreleased-dependency"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Stages{}.Check(language.CheckRequest{
+				FS: vanityTree(tt.require), Config: vanityConfig(), Units: vanityUnits(),
+				Tags: map[string][]string{"go": {"v1.0.0"}},
+			})
+			var ids []string
+			for _, v := range got {
+				ids = append(ids, v.ID)
+			}
+			if strings.Join(ids, " ") != strings.Join(tt.want, " ") {
+				t.Errorf("ids = %v, want %v (%+v)", ids, tt.want, got)
+			}
+		})
 	}
 }

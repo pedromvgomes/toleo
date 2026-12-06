@@ -1,6 +1,6 @@
 # 0031. A Go module served through a mirror is a registry module
 
-Status: accepted.
+Status: accepted. The first two decisions hold; the export command and the dependent-less check are not implemented yet.
 
 Date: 2026-12-06
 
@@ -25,13 +25,15 @@ files the go command finds, so the mirror must hold the files toleo hashed.
   contract is that the mirror, at each version, holds exactly the files of the module zip toleo
   hashed: the module directory at the release commit under the go command's zip rules, plus the
   repository root's `LICENSE` when the directory has none.
-- `toleo go mirror export --module <dir> --out <dir>` writes those files for the planned release at
+- Not implemented yet: `toleo go mirror export --module <dir> --out <dir>` writes those files for the planned release at
   the release commit. It refuses when the module directory's tree there differs from the `tree` the
   plan records, and reports the zip and `go.mod` `h1:` hashes. It is a Language command of Go
   (ADR 0030) and writes nothing but `--out`.
 - `announce` compares the hashes the go command downloads for each released Go module with the ones
-  toleo computes at the release commit. A module with no workspace dependent, whose hash no `go.sum`
-  records, is checked too, and so is a mirror that differs from what was exported.
+  toleo computes at the release commit. Not implemented yet: the comparison is against the `go.sum`
+  lines of workspace dependents only, so a module with no workspace dependent is not checked. The
+  decision is that such a module, whose hash no `go.sum` records, is checked too, and so is a mirror
+  that differs from what was exported.
 
 ## Alternatives considered
 
