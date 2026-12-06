@@ -75,10 +75,10 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
 - `internal/initcmd` is `toleo init`: it writes `.toleo.yaml` (listing every Go module) when the
   repository has none, writes the `go.work` joining the configured modules, and keeps `/go.work`
   and `/go.work.sum` in `.gitignore`. `--dry-run` prints what it would write, `--check` fails when
-  a file is out of date. It never writes `.agentic-toolkit.yaml`. `--release` (with `--proxy-dir`)
+  a file is out of date. It never writes `.agentic-toolkit.yaml`. `--release`
   writes none of that: it asks each language's `Resolve` stage for the environment (for Go
   `GOWORK=off`, and `GOFLAGS`, `GOPROXY` and `GONOSUMDB` with a file-based module proxy seeded with
-  the planned versions of `.toleo/release.yaml`) and emits it by appending to the file `GITHUB_ENV`
+  the planned versions of `.toleo/release.yaml`, at a location the Go `Resolve` stage chooses) and emits it by appending to the file `GITHUB_ENV`
   names, or as `export` lines when it is unset. The `go.work` holds Go modules only.
 - `internal/graphcmd` is `toleo graph`: a read-only view of the workspace built with
   `internal/workspace` — each module's path, `go` version, toolchain, tag prefix, level and direct
