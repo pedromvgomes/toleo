@@ -2,8 +2,8 @@ version: 1
 releases:
   - path: source/toleo
     module: github.com/pedromvgomes/toleo
-    previous: v0.1.0
-    version: v0.2.0
+    previous: v0.2.0
+    version: v0.3.0
     level: 0
-    tree: 8e29b378b20e80b2f615e857a3386c4651dba33f
+    tree: c607abc587e25b1edf65c89b28dfa02e272da9c6
     reason: changed

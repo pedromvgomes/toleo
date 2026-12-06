@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.3.0 - 2026-12-06
+
+### Breaking changes
+
+- **platform:** require a module's own previous stage to succeed before tag, ship and announce (#161) (6d3aafe)
+- **init:** remove --proxy-dir, the Go proxy location is chosen by the stage (#157) (9b2eb2d)
+
+### Features
+
+- **golang:** add toleo go mirror export and the language command groups (#160) (0bc2372)
+- **publish:** check the hashes of every released go module at announce (#159) (dca22df)
+
+### Other changes
+
+- **release:** prove a mirror-served go module releases like a registry module (#158) (325d1a9)
+
 ## v0.2.0 - 2026-12-05
 
 ### Features
