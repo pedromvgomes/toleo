@@ -30,7 +30,8 @@ Every `toleo` command below runs from the repository root.
   the package manager, and its distribution is `registry`, or `tag` for a `private` package. A `generic` module is a folder with no manifest, versioned by its tags alone: it
   requires nothing, so no `bump_on` can name it and `go.work` leaves it out, and no stage runs
   for it; its distribution is `tag` (the default) or `assets`. A directory with a `go.mod` that is not a released
-  module goes under `exclude:`. `toleo check` fails on a `go.mod` that is in neither list.
+  module goes under `exclude:`. For a Go module, `distribution: registry` means the go command resolves it
+  (through a mirror or not) and `assets` means it does not. `toleo check` fails on a `go.mod` that is in neither list.
 - Flags that take modules (`--bump`, `--skip`, `--migrate`, `--notes`, and `--module` of
   `toleo exec`) take these folders, comma-separated.
 - Run `toleo init` after cloning and after adding a module. It writes `go.work`, which uses

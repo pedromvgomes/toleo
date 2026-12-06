@@ -289,12 +289,14 @@ supported ones, such as `go: registry, assets`.
 | `typescript` | `registry`, or `tag` when `package.json` says `"private": true` | `registry`, `tag`, `assets` |
 
 `tag` publishes nothing beyond the tag and its GitHub Release; `assets` also attaches built files
-to the Release. `registry` is a Go module the go command resolves from its tag. `assets` is a Go module the go
-command does not resolve, such as one whose path is not its directory in the repository: nothing
-that needs its released versions to resolve from the network is done for it, so there are no
-`go.sum` lines in its dependents, no seeded proxy entry and no network verification, and its
-dependents' requires of it are left unbumped. A resolvable Go module declared `assets` loses its
-`go.sum` lines and verification.
+to the Release. `registry` is a Go module the go command resolves, from the proxy or through a
+mirror that serves it: its released versions resolve from the network, so its dependents carry
+`go.sum` lines for it, the seeded proxy serves it and `publish --verify` resolves it. `assets` is a
+Go module the go command does not resolve, whatever mirror it is behind: nothing that needs its
+released versions to resolve from the network is done for it, so there are no `go.sum` lines in its
+dependents, no seeded proxy entry and no network verification, and its dependents' requires of it
+are left unbumped. A resolvable Go module declared `assets` loses its `go.sum` lines and
+verification.
 
 A `typescript` package takes its default from its manifest: `tag` when `private` is `true`, since a
 private package is never published, and `registry` otherwise. Declaring `registry` for a private
