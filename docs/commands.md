@@ -374,6 +374,41 @@ toleo repo check --json
 |---|---|
 | `--json` | Print the result as a JSON document. |
 
+## toleo go
+
+Groups the commands only Go modules have. A release itself runs through the commands every language
+shares; these serve the steps around it that only Go needs. No other language has such a group: `toleo
+generic` and `toleo typescript` are unknown commands.
+
+## toleo go mirror
+
+Groups the commands of a Go module served through a mirror, a repository holding the module at its
+root that the module's import path points at. The mirror must hold, at each version, exactly the
+files whose hashes toleo recorded for the release.
+
+## toleo go mirror export
+
+Writes the files of a module's planned release into a directory, for the mirror to commit. They are
+the files of the module zip toleo hashed for the release in `.toleo/release.yaml`: the module
+directory at the release commit, the last commit that touched the plan, under the go command's zip
+rules, plus the repository root's `LICENSE` when the directory has none. The files are read through
+`git archive`, never from the working tree, and their modes are not carried. It refuses when the
+directory's tree at the release commit is not the one the plan recorded, or when `.gitattributes`
+makes the archived `go.mod` differ from the one git stores. A module the plan does not release
+writes nothing.
+
+```sh
+toleo go mirror export --module libs/foo --out ../foo-mirror
+toleo go mirror export --module libs/foo --out ../foo-mirror --dry-run
+```
+
+| Flag | Meaning |
+|---|---|
+| `--module` | The directory of the Go module to export, relative to the repository root. |
+| `--out` | The empty directory to write the module's files to, created when it does not exist. |
+| `--dry-run` | Write nothing and report the hashes. |
+| `--json` | Print the result as a JSON document. |
+
 ## toleo version
 
 Prints the version and build information.

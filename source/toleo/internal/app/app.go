@@ -124,6 +124,9 @@ func newApp(d Deps, updateCfg update.Config) *cli.App {
 	a.Add(statuscmd.Command())
 	language.RegisterLoader(gomod.Loader{})
 	language.RegisterStages(config.LanguageGo, golang.Stages{})
+	for _, cmd := range golang.Commands() {
+		a.Add(cmd)
+	}
 	language.RegisterLoader(generic.Loader{})
 	language.RegisterStages(config.LanguageGeneric, generic.Stages{})
 	language.RegisterLoader(typescript.Loader{})
