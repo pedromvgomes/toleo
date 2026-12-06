@@ -1,10 +1,14 @@
 package golang
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -16,44 +20,88 @@ import (
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/git/gittest"
+	"github.com/pedromvgomes/toleo/internal/gosum"
 	"github.com/pedromvgomes/toleo/internal/language"
 	"github.com/pedromvgomes/toleo/internal/output"
 )
 
-// The hashes the origin serves for example.com/a v0.2.0.
-const (
-	sumA    = "h1:zip-a="
-	modSumA = "h1:mod-a="
-)
+// releaseFiles are the files of the release commit of a and b at v0.2.0, b
+// requiring a, but b's go.sum.
+var releaseFiles = map[string]string{
+	"LICENSE":  "the license\n",
+	"a/go.mod": "module example.com/a\n\ngo 1.26\n",
+	"a/a.go":   "package a\n",
+	"b/go.mod": "module example.com/b\n\ngo 1.26\n\nrequire example.com/a v0.2.0\n",
+}
 
-// goSumB is b's go.sum at the release commit: the lines of a v0.2.0, and lines of other
-// versions and modules and a malformed line, which are never compared.
-const goSumB = "example.com/a v0.1.0 h1:old-zip=\n" +
-	"example.com/a v0.1.0/go.mod h1:old-mod=\n" +
-	"example.com/a v0.2.0 " + sumA + "\n" +
-	"example.com/a v0.2.0/go.mod " + modSumA + "\n" +
-	"example.com/other v0.2.0 h1:other=\n" +
-	"not a go.sum line at all\n"
+// goSumB is b's go.sum with a's hashes at v0.2.0, and lines of other versions
+// and modules and a malformed line, which are never compared.
+func goSumB(a [2]string) string {
+	return "example.com/a v0.1.0 h1:old-zip=\n" +
+		"example.com/a v0.1.0/go.mod h1:old-mod=\n" +
+		"example.com/a v0.2.0 " + a[0] + "\n" +
+		"example.com/a v0.2.0/go.mod " + a[1] + "\n" +
+		"example.com/other v0.2.0 h1:other=\n" +
+		"not a go.sum line at all\n"
+}
 
-// verifyFixture is the release of a and b at v0.2.0, b requiring a, at one commit.
+// moduleSums returns the go.sum hashes of module at version, whose directory
+// dir of the tree files holds, built from those files without git.
+func moduleSums(t *testing.T, files map[string]string, dir, module, version string) [2]string {
+	t.Helper()
+	fsys := fstest.MapFS{}
+	for p, data := range files {
+		fsys[p] = &fstest.MapFile{Data: []byte(data)}
+	}
+	var zip bytes.Buffer
+	if err := gosum.ModuleZip(fsys, dir, module, version, &zip); err != nil {
+		t.Fatal(err)
+	}
+	zipPath := filepath.Join(t.TempDir(), "module.zip")
+	if err := os.WriteFile(zipPath, zip.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	zipHash, modHash, err := gosum.Hashes(zipPath, []byte(files[path.Join(dir, "go.mod")]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return [2]string{zipHash, modHash}
+}
+
+// verifyFixture is the release of a and b at v0.2.0, b requiring a, at one
+// commit of a real repository with a root LICENSE.
 type verifyFixture struct {
-	git    *gittest.Fake
+	repo   *gittest.Repo
+	git    git.Git
 	commit string
 	fsys   fstest.MapFS
 	cfg    config.Config
+	// a and b are the hashes of a and b at v0.2.0 at the release commit.
+	a, b [2]string
 }
 
-func newVerifyFixture(goSum string) verifyFixture {
-	g := gittest.NewFake()
-	commit := g.AddCommit("feat: release", "")
-	g.SetFile(commit, "b/go.sum", []byte(goSum))
+// newVerifyFixture commits releaseFiles with the b/go.sum goSum gives for a's
+// hashes.
+func newVerifyFixture(t *testing.T, goSum func(a [2]string) string) verifyFixture {
+	t.Helper()
+	files := maps.Clone(releaseFiles)
+	a := moduleSums(t, files, "a", "example.com/a", "v0.2.0")
+	files["b/go.sum"] = goSum(a)
+	r := gittest.NewRepo(t)
+	for p, data := range files {
+		r.Write(p, data)
+	}
+	commit := r.Commit("feat: release", ".")
 	fsys := fstest.MapFS{
-		"a/go.mod": {Data: []byte("module example.com/a\n\ngo 1.26\n")},
-		"b/go.mod": {Data: []byte("module example.com/b\n\ngo 1.26\n\nrequire example.com/a v0.2.0\n")},
+		"a/go.mod": {Data: []byte(files["a/go.mod"])},
+		"b/go.mod": {Data: []byte(files["b/go.mod"])},
 	}
 	cfg := treeConfig()
 	cfg.Modules = cfg.Modules[:2]
-	return verifyFixture{git: g, commit: commit, fsys: fsys, cfg: cfg}
+	return verifyFixture{
+		repo: r, git: r.Git(), commit: commit, fsys: fsys, cfg: cfg,
+		a: a, b: moduleSums(t, files, "b", "example.com/b", "v0.2.0"),
+	}
 }
 
 func (f verifyFixture) target(dir string) language.Target {
@@ -68,6 +116,11 @@ func (f verifyFixture) target(dir string) language.Target {
 
 func (f verifyFixture) targets() []language.Target {
 	return []language.Target{f.target("a"), f.target("b")}
+}
+
+// served serves a and b with their hashes at the release commit.
+func (f verifyFixture) served() func(language.Cmd) ([]byte, error) {
+	return served(map[string][2]string{"example.com/a@v0.2.0": f.a, "example.com/b@v0.2.0": f.b})
 }
 
 // fakeClock is a clock whose Sleep advances Now and records the wait.
@@ -120,15 +173,11 @@ func served(hashes map[string][2]string) func(language.Cmd) ([]byte, error) {
 	}
 }
 
-var bothServed = served(map[string][2]string{
-	"example.com/a@v0.2.0": {sumA, modSumA},
-	"example.com/b@v0.2.0": {"h1:zip-b=", "h1:mod-b="},
-})
-
 func (f verifyFixture) deps(t *testing.T, run *fakeGo, clock *fakeClock) language.VerifyDeps {
 	t.Helper()
 	return language.VerifyDeps{
 		Git:     f.git,
+		RunGit:  f.repo.Runner(),
 		Run:     run.run,
 		Now:     clock.Now,
 		Sleep:   clock.Sleep,
@@ -136,8 +185,11 @@ func (f verifyFixture) deps(t *testing.T, run *fakeGo, clock *fakeClock) languag
 	}
 }
 
-func verify(t *testing.T, d language.VerifyDeps, targets []language.Target, o language.VerifyOptions) ([]language.Verified, error) {
+// verify verifies targets of f's repository, which o.Dir names when it names
+// none.
+func (f verifyFixture) verify(t *testing.T, d language.VerifyDeps, targets []language.Target, o language.VerifyOptions) ([]language.Verified, error) {
 	t.Helper()
+	o.Dir = cmp.Or(o.Dir, f.repo.Path())
 	return Stages{}.Verify(t.Context(), language.VerifyRequest{Targets: targets, Options: o, Deps: d})
 }
 
@@ -155,15 +207,15 @@ func wantCode(t *testing.T, err error, code string, parts ...string) {
 }
 
 func TestVerifyDownloadsEveryTargetFromItsOriginAndComparesTheHashes(t *testing.T) {
-	f := newVerifyFixture(goSumB)
-	run := &fakeGo{respond: bothServed}
-	got, err := verify(t, f.deps(t, run, newClock()), f.targets(), language.VerifyOptions{})
+	f := newVerifyFixture(t, goSumB)
+	run := &fakeGo{respond: f.served()}
+	got, err := f.verify(t, f.deps(t, run, newClock()), f.targets(), language.VerifyOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []language.Verified{
-		{Tag: "a/v0.2.0", Sum: sumA, GoModSum: modSumA, Matches: true},
-		{Tag: "b/v0.2.0", Sum: "h1:zip-b=", GoModSum: "h1:mod-b=", Matches: true},
+		{Tag: "a/v0.2.0", Sum: f.a[0], GoModSum: f.a[1], Matches: true},
+		{Tag: "b/v0.2.0", Sum: f.b[0], GoModSum: f.b[1], Matches: true},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("verified = %+v, want %+v", got, want)
@@ -182,30 +234,153 @@ func TestVerifyDownloadsEveryTargetFromItsOriginAndComparesTheHashes(t *testing.
 	}
 }
 
-func TestVerifyDescribesEachDifferingGoSumLine(t *testing.T) {
-	f := newVerifyFixture(goSumB)
+func TestVerifyDescribesEachDifferingHashAndGoSumLine(t *testing.T) {
+	f := newVerifyFixture(t, goSumB)
 	run := &fakeGo{respond: served(map[string][2]string{
 		"example.com/a@v0.2.0": {"h1:other-zip=", "h1:other-mod="},
-		"example.com/b@v0.2.0": {"h1:zip-b=", "h1:mod-b="},
+		"example.com/b@v0.2.0": f.b,
 	})}
-	got, err := verify(t, f.deps(t, run, newClock()), f.targets(), language.VerifyOptions{Build: false})
+	got, err := f.verify(t, f.deps(t, run, newClock()), f.targets(), language.VerifyOptions{Build: false})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got[0].Matches || len(got[0].Problems) != 2 || !got[1].Matches {
+	if got[0].Matches || len(got[0].Problems) != 4 || !got[1].Matches {
 		t.Fatalf("verified = %+v", got)
 	}
-	for _, p := range got[0].Problems {
+	want := []string{
+		"example.com/a v0.2.0: the release commit " + f.commit + " gives " + f.a[0] + ", the origin serves h1:other-zip=",
+		"example.com/a v0.2.0/go.mod: the release commit " + f.commit + " gives " + f.a[1] + ", the origin serves h1:other-mod=",
+	}
+	if !slices.Equal(got[0].Problems[:2], want) {
+		t.Errorf("problems = %q, want %q first", got[0].Problems, want)
+	}
+	for _, p := range got[0].Problems[2:] {
 		if !strings.Contains(p, "b/go.sum") || !strings.Contains(p, "the origin serves h1:other-") {
 			t.Errorf("problem = %q", p)
 		}
 	}
 }
 
+func TestVerifyComparesWithTheHashesOfTheReleaseCommitOnce(t *testing.T) {
+	forged := [2]string{"h1:forged-zip=", "h1:forged-mod="}
+	f := newVerifyFixture(t, func([2]string) string { return goSumB(forged) })
+	clock := newClock()
+	run := &fakeGo{respond: served(map[string][2]string{
+		"example.com/a@v0.2.0": forged,
+		"example.com/b@v0.2.0": {f.b[0], "h1:forged-mod="},
+	})}
+	got, err := f.verify(t, f.deps(t, run, clock), f.targets(), language.VerifyOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].Matches || len(got[0].Problems) != 2 {
+		t.Errorf("a = %+v, want the two hashes its go.sum line agrees with to differ from the release commit", got[0])
+	}
+	if got[1].Matches || len(got[1].Problems) != 1 || !strings.Contains(got[1].Problems[0], "example.com/b v0.2.0/go.mod: the release commit") {
+		t.Errorf("b = %+v, want its go.mod hash to differ although no module depends on it", got[1])
+	}
+	if len(run.calls) != 2 || len(clock.slept) != 0 {
+		t.Errorf("runs = %+v, waits = %v; want one download each and no retry", run.calls, clock.slept)
+	}
+}
+
+func TestVerifyComputesTheHashesOfARootModule(t *testing.T) {
+	files := map[string]string{"go.mod": "module example.com/r\n\ngo 1.26\n", "r.go": "package r\n", "LICENSE": "the license\n"}
+	r := gittest.NewRepo(t)
+	for p, data := range files {
+		r.Write(p, data)
+	}
+	commit := r.Commit("feat: release", ".")
+	cfg := config.Config{Modules: []config.Module{{Path: ".", Language: config.LanguageGo, Distribution: config.DistributionRegistry}}}
+	target := language.Target{
+		Unit:   language.Unit{Dir: ".", Name: "example.com/r", Version: "v1.0.0", Language: config.LanguageGo, Distribution: config.DistributionRegistry},
+		Tag:    "v1.0.0",
+		Commit: commit,
+		FS:     git.FS(r.Git(), commit),
+		Config: cfg,
+	}
+	want := moduleSums(t, files, ".", "example.com/r", "v1.0.0")
+	f := verifyFixture{repo: r, git: r.Git()}
+	run := &fakeGo{respond: served(map[string][2]string{"example.com/r@v1.0.0": want})}
+	got, err := f.verify(t, f.deps(t, run, newClock()), []language.Target{target}, language.VerifyOptions{})
+	if err != nil || len(got) != 1 || !got[0].Matches {
+		t.Errorf("verified = %+v, %v; want the root module to match %v", got, err, want)
+	}
+}
+
+// failingGit is a git whose ListTree fails, and whose ShowFile fails for a
+// go.mod when goMod is set.
+type failingGit struct {
+	git.Git
+	goMod bool
+}
+
+func (f failingGit) ListTree(rev, dir string) ([]string, error) {
+	if f.goMod {
+		return f.Git.ListTree(rev, dir)
+	}
+	return nil, errors.New("tree missing")
+}
+
+func (f failingGit) ShowFile(rev, name string) ([]byte, error) {
+	if f.goMod && strings.HasSuffix(name, "go.mod") {
+		return nil, errors.New("blob missing")
+	}
+	return f.Git.ShowFile(rev, name)
+}
+
+func TestVerifyFailsWhenTheReleaseCommitCannotBeHashed(t *testing.T) {
+	tests := map[string]struct {
+		edit  func(f verifyFixture, d *language.VerifyDeps, target *language.Target)
+		code  string
+		parts []string
+	}{
+		"no listing": {
+			edit:  func(f verifyFixture, d *language.VerifyDeps, _ *language.Target) { d.Git = failingGit{Git: f.git} },
+			code:  language.CodeGit,
+			parts: []string{"list LICENSE", "tree missing"},
+		},
+		"no go.mod": {
+			edit: func(f verifyFixture, d *language.VerifyDeps, _ *language.Target) {
+				d.Git = failingGit{Git: f.git, goMod: true}
+			},
+			code:  language.CodeGit,
+			parts: []string{"read a/go.mod", "blob missing"},
+		},
+		"no archive": {
+			edit: func(_ verifyFixture, d *language.VerifyDeps, _ *language.Target) {
+				d.RunGit = func(string, ...string) ([]byte, error) { return nil, errors.New("git gone") }
+			},
+			code:  language.CodeGit,
+			parts: []string{"archive a at", "git gone"},
+		},
+		"no module zip": {
+			edit: func(_ verifyFixture, _ *language.VerifyDeps, target *language.Target) {
+				target.Name = "example.com/a/v2"
+			},
+			code:  language.CodeVerify,
+			parts: []string{"compute the hashes of example.com/a/v2@v0.2.0"},
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			f := newVerifyFixture(t, goSumB)
+			run := &fakeGo{respond: func(language.Cmd) ([]byte, error) {
+				return json.Marshal(map[string]string{"Sum": f.a[0], "GoModSum": f.a[1]})
+			}}
+			d := f.deps(t, run, newClock())
+			target := f.target("a")
+			tt.edit(f, &d, &target)
+			_, err := f.verify(t, d, []language.Target{target}, language.VerifyOptions{})
+			wantCode(t, err, tt.code, tt.parts...)
+		})
+	}
+}
+
 func TestVerifyBuildsNothingWhenATargetDiffers(t *testing.T) {
-	f := newVerifyFixture(goSumB)
-	run := &fakeGo{respond: served(map[string][2]string{"example.com/a@v0.2.0": {"x", "y"}, "example.com/b@v0.2.0": {"h1:zip-b=", "h1:mod-b="}})}
-	if _, err := verify(t, f.deps(t, run, newClock()), f.targets(), language.VerifyOptions{Build: true, Dir: t.TempDir()}); err != nil {
+	f := newVerifyFixture(t, goSumB)
+	run := &fakeGo{respond: served(map[string][2]string{"example.com/a@v0.2.0": {"x", "y"}, "example.com/b@v0.2.0": f.b})}
+	if _, err := f.verify(t, f.deps(t, run, newClock()), f.targets(), language.VerifyOptions{Build: true}); err != nil {
 		t.Fatal(err)
 	}
 	if len(run.calls) != 2 {
@@ -214,7 +389,7 @@ func TestVerifyBuildsNothingWhenATargetDiffers(t *testing.T) {
 }
 
 func TestVerifyRetriesUntilTheVersionResolves(t *testing.T) {
-	f := newVerifyFixture(goSumB)
+	f := newVerifyFixture(t, goSumB)
 	clock := newClock()
 	fails := 2
 	run := &fakeGo{respond: func(c language.Cmd) ([]byte, error) {
@@ -222,9 +397,9 @@ func TestVerifyRetriesUntilTheVersionResolves(t *testing.T) {
 			fails--
 			return []byte(`{"Error":"not found yet"}`), errors.New("exit status 1")
 		}
-		return bothServed(c)
+		return f.served()(c)
 	}}
-	if _, err := verify(t, f.deps(t, run, clock), f.targets()[:1], language.VerifyOptions{}); err != nil {
+	if _, err := f.verify(t, f.deps(t, run, clock), f.targets()[:1], language.VerifyOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if want := []time.Duration{language.InitialBackoff, 2 * language.InitialBackoff}; !slices.Equal(clock.slept, want) {
@@ -241,10 +416,10 @@ func TestVerifyFailsOnceTheTimeoutPasses(t *testing.T) {
 		"the failure of the run":     {"", "exit status 1"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newVerifyFixture(goSumB)
+			f := newVerifyFixture(t, goSumB)
 			clock := newClock()
 			run := &fakeGo{respond: func(language.Cmd) ([]byte, error) { return []byte(tt.stdout), errors.New("exit status 1") }}
-			_, err := verify(t, f.deps(t, run, clock), f.targets()[:1], language.VerifyOptions{Timeout: 7 * time.Second})
+			_, err := f.verify(t, f.deps(t, run, clock), f.targets()[:1], language.VerifyOptions{Timeout: 7 * time.Second})
 			wantCode(t, err, language.CodeUnresolved, "example.com/a@v0.2.0", "a/v0.2.0", "7s", tt.want)
 		})
 	}
@@ -252,9 +427,9 @@ func TestVerifyFailsOnceTheTimeoutPasses(t *testing.T) {
 
 func TestVerifyFailsWhenTheDownloadReportsNoHashes(t *testing.T) {
 	for _, stdout := range []string{`{"Sum":"h1:x="}`, `not json`, `{"GoModSum":"h1:y="}`} {
-		f := newVerifyFixture(goSumB)
+		f := newVerifyFixture(t, goSumB)
 		run := &fakeGo{respond: func(language.Cmd) ([]byte, error) { return []byte(stdout), nil }}
-		_, err := verify(t, f.deps(t, run, newClock()), f.targets(), language.VerifyOptions{})
+		_, err := f.verify(t, f.deps(t, run, newClock()), f.targets(), language.VerifyOptions{})
 		wantCode(t, err, language.CodeVerify, "reported no hashes", "example.com/a@v0.2.0")
 	}
 }
@@ -265,11 +440,11 @@ func TestVerifyFailsWithoutATemporaryModule(t *testing.T) {
 		"no go.mod":    func() (string, error) { return filepath.Join(t.TempDir(), "missing"), nil },
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newVerifyFixture(goSumB)
-			run := &fakeGo{respond: bothServed}
+			f := newVerifyFixture(t, goSumB)
+			run := &fakeGo{respond: f.served()}
 			d := f.deps(t, run, newClock())
 			d.TempDir = tempDir
-			_, err := verify(t, d, f.targets(), language.VerifyOptions{})
+			_, err := f.verify(t, d, f.targets(), language.VerifyOptions{})
 			wantCode(t, err, language.CodeVerify, "temporary module")
 			if len(run.calls) != 0 {
 				t.Errorf("go runs = %+v, want none", run.calls)
@@ -281,42 +456,51 @@ func TestVerifyFailsWithoutATemporaryModule(t *testing.T) {
 // failingGoSum is a git that cannot read any go.sum.
 type failingGoSum struct{ git.Git }
 
-func (failingGoSum) ShowFile(string, string) ([]byte, error) {
-	return nil, errors.New("object missing")
+func (f failingGoSum) ShowFile(rev, name string) ([]byte, error) {
+	if strings.HasSuffix(name, "go.sum") {
+		return nil, errors.New("object missing")
+	}
+	return f.Git.ShowFile(rev, name)
 }
 
 func TestVerifyFailsOnAnUnreadableGoSum(t *testing.T) {
-	f := newVerifyFixture(goSumB)
-	d := f.deps(t, &fakeGo{respond: bothServed}, newClock())
+	f := newVerifyFixture(t, goSumB)
+	d := f.deps(t, &fakeGo{respond: f.served()}, newClock())
 	d.Git = failingGoSum{f.git}
-	_, err := verify(t, d, f.targets(), language.VerifyOptions{})
+	_, err := f.verify(t, d, f.targets(), language.VerifyOptions{})
 	wantCode(t, err, language.CodeGit, "b/go.sum", f.commit, "object missing")
 }
 
 func TestVerifyFailsOnAWorkspaceItCannotLoad(t *testing.T) {
-	f := newVerifyFixture(goSumB)
-	run := &fakeGo{respond: bothServed}
+	f := newVerifyFixture(t, goSumB)
+	run := &fakeGo{respond: f.served()}
 	target := f.target("a")
 	target.FS = fstest.MapFS{}
-	_, err := verify(t, f.deps(t, run, newClock()), []language.Target{target}, language.VerifyOptions{})
+	_, err := f.verify(t, f.deps(t, run, newClock()), []language.Target{target}, language.VerifyOptions{})
 	if err == nil || !strings.Contains(err.Error(), "load the workspace at "+f.commit) {
 		t.Errorf("err = %v", err)
 	}
 }
 
 func TestVerifyLeavesOutModulesDistributedAsAssets(t *testing.T) {
-	f := newVerifyFixture(goSumB)
-	run := &fakeGo{respond: bothServed}
+	f := newVerifyFixture(t, goSumB)
+	run := &fakeGo{respond: f.served()}
 	asset := f.target("a")
 	asset.Distribution = config.DistributionAssets
-	got, err := verify(t, f.deps(t, run, newClock()), []language.Target{asset}, language.VerifyOptions{Build: true})
-	if err != nil || len(got) != 0 || len(run.calls) != 0 {
-		t.Errorf("verified = %+v, %v, runs = %+v; want nothing", got, err, run.calls)
+	d := f.deps(t, run, newClock())
+	var gitRuns [][]string
+	d.RunGit = func(dir string, args ...string) ([]byte, error) {
+		gitRuns = append(gitRuns, args)
+		return f.repo.Runner()(dir, args...)
+	}
+	got, err := f.verify(t, d, []language.Target{asset}, language.VerifyOptions{Build: true})
+	if err != nil || len(got) != 0 || len(run.calls) != 0 || len(gitRuns) != 0 {
+		t.Errorf("verified = %+v, %v, runs = %+v, git runs = %q; want nothing", got, err, run.calls, gitRuns)
 	}
 }
 
 func TestVerifyBuildsTheReleasedDependentsWithAnEmptyModuleCache(t *testing.T) {
-	f := newVerifyFixture(goSumB)
+	f := newVerifyFixture(t, goSumB)
 	var caches []string
 	run := &fakeGo{respond: func(c language.Cmd) ([]byte, error) {
 		if c.Args[0] == "build" {
@@ -327,10 +511,10 @@ func TestVerifyBuildsTheReleasedDependentsWithAnEmptyModuleCache(t *testing.T) {
 			}
 			return nil, nil
 		}
-		return bothServed(c)
+		return f.served()(c)
 	}}
-	dir := t.TempDir()
-	got, err := verify(t, f.deps(t, run, newClock()), f.targets(), language.VerifyOptions{Build: true, Dir: dir})
+	dir := f.repo.Path()
+	got, err := f.verify(t, f.deps(t, run, newClock()), f.targets(), language.VerifyOptions{Build: true, Dir: dir})
 	if err != nil || len(got) != 2 {
 		t.Fatalf("verified = %+v, %v", got, err)
 	}
@@ -354,33 +538,33 @@ func TestVerifyBuildsTheReleasedDependentsWithAnEmptyModuleCache(t *testing.T) {
 }
 
 func TestVerifyBuildFailures(t *testing.T) {
-	f := newVerifyFixture(goSumB)
+	f := newVerifyFixture(t, goSumB)
 	run := &fakeGo{respond: func(c language.Cmd) ([]byte, error) {
 		if c.Args[0] == "build" {
 			return nil, errors.New("undefined: x")
 		}
-		return bothServed(c)
+		return f.served()(c)
 	}}
-	_, err := verify(t, f.deps(t, run, newClock()), f.targets(), language.VerifyOptions{Build: true, Dir: t.TempDir()})
+	_, err := f.verify(t, f.deps(t, run, newClock()), f.targets(), language.VerifyOptions{Build: true})
 	wantCode(t, err, language.CodeBuild, "b does not build", "undefined: x")
 
 	calls := 0
-	d := f.deps(t, &fakeGo{respond: bothServed}, newClock())
+	d := f.deps(t, &fakeGo{respond: f.served()}, newClock())
 	d.TempDir = func() (string, error) {
 		if calls++; calls == 2 {
 			return "", errors.New("disk full")
 		}
 		return os.MkdirTemp(t.TempDir(), "verify-")
 	}
-	_, err = verify(t, d, f.targets(), language.VerifyOptions{Build: true, Dir: t.TempDir()})
+	_, err = f.verify(t, d, f.targets(), language.VerifyOptions{Build: true})
 	wantCode(t, err, language.CodeVerify, "module cache", "disk full")
 }
 
 func TestVerifyBuildRefusesATargetOffHead(t *testing.T) {
-	f := newVerifyFixture(goSumB)
-	f.git.AddCommit("feat: later", "")
-	run := &fakeGo{respond: bothServed}
-	_, err := verify(t, f.deps(t, run, newClock()), f.targets(), language.VerifyOptions{Build: true})
+	f := newVerifyFixture(t, goSumB)
+	f.repo.Commit("feat: later")
+	run := &fakeGo{respond: f.served()}
+	_, err := f.verify(t, f.deps(t, run, newClock()), f.targets(), language.VerifyOptions{Build: true})
 	wantCode(t, err, language.CodeUsage, "--build builds the working tree")
 	if len(run.calls) != 0 {
 		t.Errorf("runs = %+v, want none before the refusal", run.calls)
@@ -388,9 +572,9 @@ func TestVerifyBuildRefusesATargetOffHead(t *testing.T) {
 }
 
 func TestVerifyBoundsEveryRunByTheTimeout(t *testing.T) {
-	f := newVerifyFixture(goSumB)
-	run := &fakeGo{respond: bothServed}
-	if _, err := verify(t, f.deps(t, run, newClock()), f.targets(), language.VerifyOptions{Timeout: time.Hour, Build: true, Dir: t.TempDir()}); err != nil {
+	f := newVerifyFixture(t, goSumB)
+	run := &fakeGo{respond: f.served()}
+	if _, err := f.verify(t, f.deps(t, run, newClock()), f.targets(), language.VerifyOptions{Timeout: time.Hour, Build: true}); err != nil {
 		t.Fatal(err)
 	}
 	for i, left := range run.left {
@@ -401,11 +585,11 @@ func TestVerifyBoundsEveryRunByTheTimeout(t *testing.T) {
 }
 
 func TestVerifySharesTheWorkspaceOfACommit(t *testing.T) {
-	f := newVerifyFixture(goSumB)
+	f := newVerifyFixture(t, goSumB)
 	counted := &countingFS{MapFS: f.fsys}
 	a, b := f.target("a"), f.target("b")
 	a.FS, b.FS = counted, counted
-	if _, err := verify(t, f.deps(t, &fakeGo{respond: bothServed}, newClock()), []language.Target{a, b}, language.VerifyOptions{}); err != nil {
+	if _, err := f.verify(t, f.deps(t, &fakeGo{respond: f.served()}, newClock()), []language.Target{a, b}, language.VerifyOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if counted.reads != 2 {

@@ -198,11 +198,11 @@ type Verified struct {
 	// GitHead is the commit the registry records the version was built from,
 	// empty when it records none.
 	GitHead string `json:"git_head,omitempty"`
-	// Matches is true when the version is what its release commit says: every
-	// lock line holds its hashes, or the registry's commit is the release
-	// commit.
+	// Matches is true when the version is what its release commit says: its
+	// hashes are the ones the release commit gives and every lock line holds
+	// them, or the registry's commit is the release commit.
 	Matches bool `json:"matches"`
-	// Problems describe each lock line that differs.
+	// Problems describe each hash and each lock line that differs.
 	Problems []string `json:"-"`
 }
 
@@ -263,6 +263,9 @@ type HTTPClient interface {
 type VerifyDeps struct {
 	// Git is the repository's git.
 	Git git.Git
+	// RunGit runs the git binary. A language whose hashes are computed from
+	// a release commit archives it through RunGit in [VerifyOptions.Dir].
+	RunGit git.Runner
 	// Run runs the language's tool.
 	Run CmdRunner
 	// Now is the current time and Sleep waits; together they pace the
@@ -288,7 +291,7 @@ type VerifyOptions struct {
 	// every target matches.
 	Build bool
 	// Dir is the repository root in the working tree, where the released
-	// dependents are built.
+	// dependents are built and git archives the release commits.
 	Dir string
 }
 

@@ -121,16 +121,24 @@ func (s *session) updateSums(u language.Unit) (*language.Change, error) {
 // entry returns the go.sum hashes of u's planned version as the go command
 // computes them from the commit snap holds.
 func entry(snap language.Snapshot, u language.Unit) (gosum.Entry, error) {
-	var zip bytes.Buffer
-	if err := gosum.ModuleZip(snap.Archive(), u.Dir, u.Name, u.Version, &zip); err != nil {
-		return gosum.Entry{}, err
-	}
-	zipPath, err := snap.WriteScratch("module.zip", zip.Bytes())
+	// The archive is eol-converted, so go.mod is read as the commit stores it.
+	goMod, err := snap.ReadFile(path.Join(u.Dir, "go.mod"))
 	if err != nil {
 		return gosum.Entry{}, err
 	}
-	// The archive is eol-converted, so go.mod is read as the commit stores it.
-	goMod, err := snap.ReadFile(path.Join(u.Dir, "go.mod"))
+	return moduleHashes(snap.Archive(), goMod, u, snap.WriteScratch)
+}
+
+// moduleHashes returns the go.sum hashes of u's version as the go command
+// computes them from its commit. tree is the repository tree as git archives
+// the commit, and goMod is u's go.mod as the commit stores it. The module zip
+// is written with writeScratch, which returns the path of the file it wrote.
+func moduleHashes(tree fs.FS, goMod []byte, u language.Unit, writeScratch func(name string, data []byte) (string, error)) (gosum.Entry, error) {
+	var zip bytes.Buffer
+	if err := gosum.ModuleZip(tree, u.Dir, u.Name, u.Version, &zip); err != nil {
+		return gosum.Entry{}, err
+	}
+	zipPath, err := writeScratch("module.zip", zip.Bytes())
 	if err != nil {
 		return gosum.Entry{}, err
 	}

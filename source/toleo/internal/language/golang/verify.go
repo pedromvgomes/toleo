@@ -14,6 +14,7 @@ import (
 
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/git"
+	"github.com/pedromvgomes/toleo/internal/gosum"
 	"github.com/pedromvgomes/toleo/internal/language"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/workspace"
@@ -33,7 +34,11 @@ type download struct {
 }
 
 // Verify proves that every target resolved from a registry is what a consumer
-// of it gets. Each is downloaded with `go mod download -json` from its origin
+// of it gets. A target of a module distributed as assets is left out before
+// anything runs: the go command does not resolve it from a registry, so it is
+// neither verified nor built.
+//
+// Each target is downloaded with `go mod download -json` from its origin
 // alone (GOPROXY=direct), skipping the checksum database for it, in a
 // temporary module outside any workspace and with an empty module cache, so
 // nothing local stands in for the network. A version that does not resolve is
@@ -46,11 +51,18 @@ type download struct {
 // resolves ends at most one download, the lesser of [language.MinDownload]
 // and the timeout, after it.
 //
-// The hashes the download reports are compared with the go.sum lines of the
-// version in every workspace module that depends on the target, read at the
-// target's release commit. A dependent whose go.sum has no line for the
-// version is not compared. A differing hash makes the target not match and
-// is described in its Problems.
+// Once a download resolves, the hashes of the version are computed from its
+// release commit as the go command computes them: the module's directory and
+// the root LICENSE are archived with git in Options.Dir, the module zip is
+// built from that archive, and go.mod is hashed as git stores it. A
+// downloaded hash that differs from the computed one makes the target not
+// match, whether or not any module depends on it; a mismatch is a release
+// that differs from its commit, not one still propagating, so it is never
+// retried. The downloaded hashes are also compared with the go.sum lines of
+// the version in every workspace module that depends on the target, read at
+// the release commit; a dependent whose go.sum has no line for the version is
+// not compared, and a differing line makes the target not match. Each
+// difference is described in the target's Problems.
 //
 // With Options.Build, once every target matches, every target that requires
 // another target is built with `go build ./...` in its directory of the
@@ -61,9 +73,6 @@ type download struct {
 // [language.CodeUsage] and before any download, a target whose commit is not
 // the HEAD of the working tree: building today's code against the dependency
 // graph of an older tag would report on a release that was never made.
-//
-// A target of a module distributed as assets is left out: the go command does
-// not resolve it from a registry, so it is neither verified nor built.
 //
 // Every go run stops when ctx is done.
 func (Stages) Verify(ctx context.Context, req language.VerifyRequest) ([]language.Verified, error) {
@@ -107,10 +116,16 @@ func (Stages) Verify(ctx context.Context, req language.VerifyRequest) ([]languag
 		if err != nil {
 			return nil, err
 		}
-		problems, err := compare(d.Git, ws, t, got)
+		own, err := computed(d, o.Dir, root, t)
 		if err != nil {
 			return nil, err
 		}
+		problems := differs(t, own, got)
+		lines, err := compare(d.Git, ws, t, got)
+		if err != nil {
+			return nil, err
+		}
+		problems = append(problems, lines...)
 		out = append(out, language.Verified{
 			Tag: t.Tag, Sum: got.Sum, GoModSum: got.GoModSum, Matches: len(problems) == 0, Problems: problems,
 		})
@@ -171,6 +186,57 @@ func reason(stdout []byte, err error) string {
 		return got.Error
 	}
 	return err.Error()
+}
+
+// computed returns the go.sum hashes of t's version as the go command
+// computes them from its release commit. The commit is archived with git in
+// dir, the repository root, holding only t's directory and the root LICENSE
+// the go command adds to a module that has none; the module zip is written in
+// scratch.
+func computed(d language.VerifyDeps, dir, scratch string, t language.Target) (gosum.Entry, error) {
+	var paths []string
+	if t.Dir != "." {
+		paths = []string{t.Dir}
+		license, err := d.Git.ListTree(t.Commit, "LICENSE")
+		if err != nil {
+			return gosum.Entry{}, &output.Error{Code: language.CodeGit, Message: fmt.Sprintf("list LICENSE at %s: %v", t.Commit, err)}
+		}
+		if slices.Contains(license, "LICENSE") {
+			paths = append(paths, "LICENSE")
+		}
+	}
+	name := path.Join(t.Dir, "go.mod")
+	goMod, err := d.Git.ShowFile(t.Commit, name)
+	if err != nil {
+		return gosum.Entry{}, &output.Error{Code: language.CodeGit, Message: fmt.Sprintf("read %s at %s: %v", name, t.Commit, err)}
+	}
+	tree, err := gosum.ArchiveWithRunner(d.RunGit, dir, t.Commit, paths...)
+	if err != nil {
+		return gosum.Entry{}, &output.Error{Code: language.CodeGit, Message: fmt.Sprintf("archive %s at %s: %v", t.Dir, t.Commit, err)}
+	}
+	e, err := moduleHashes(tree, goMod, t.Unit, func(name string, data []byte) (string, error) {
+		p := filepath.Join(scratch, name)
+		return p, os.WriteFile(p, data, 0o600)
+	})
+	if err != nil {
+		return gosum.Entry{}, &output.Error{Code: language.CodeVerify, Message: fmt.Sprintf("compute the hashes of %s@%s: %v", t.Name, t.Version, err)}
+	}
+	return e, nil
+}
+
+// differs describes each hash of t's version the origin serves that differs
+// from the one its release commit gives.
+func differs(t language.Target, own gosum.Entry, got download) []string {
+	var problems []string
+	for _, h := range []struct{ key, want, got string }{
+		{t.Version, own.ZipHash, got.Sum},
+		{t.Version + "/go.mod", own.ModHash, got.GoModSum},
+	} {
+		if h.got != h.want {
+			problems = append(problems, fmt.Sprintf("%s %s: the release commit %s gives %s, the origin serves %s", t.Name, h.key, t.Commit, h.want, h.got))
+		}
+	}
+	return problems
 }
 
 // compare describes every go.sum line of t's version in a workspace dependent

@@ -325,7 +325,7 @@ func optionsOf(inv *spec.Invocation) (options, error) {
 // verifyDeps are the seams of d that [Verify] reaches through, with g as its
 // git and getenv as its environment.
 func verifyDeps(d CommandDeps, g git.Git, getenv func(string) string) VerifyDeps {
-	return VerifyDeps{Git: g, Run: d.Go, Now: d.Now, Sleep: d.Sleep, TempDir: d.TempDir, HTTP: d.HTTP, Getenv: getenv}
+	return VerifyDeps{Git: g, RunGit: d.Run, Run: d.Go, Now: d.Now, Sleep: d.Sleep, TempDir: d.TempDir, HTTP: d.HTTP, Getenv: getenv}
 }
 
 // envOf reads the environment of inv.
