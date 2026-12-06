@@ -36,8 +36,8 @@ const (
 //
 // The planned versions are built from HEAD: the zip from its tree as git
 // archives it, the .mod from its go.mod blob and the .info time from its
-// commit time. The proxy directory is req.Dir, else <req.TempDir>/toleo-proxy,
-// else a new temporary directory.
+// commit time. The proxy directory is <req.TempDir>/toleo-proxy, else a new
+// temporary directory.
 func (Stages) Resolve(req language.ResolveRequest) ([]language.EnvVar, error) {
 	vars := []language.EnvVar{{Key: "GOWORK", Value: "off"}}
 	units := resolvable(req.Units)
@@ -66,10 +66,7 @@ func (Stages) Resolve(req language.ResolveRequest) ([]language.EnvVar, error) {
 	}
 
 	getenv := req.Getenv
-	target, err := proxyDir(req.Deps, req.Dir, req.Root, req.TempDir)
-	if err != nil {
-		return nil, err
-	}
+	target := proxyDir(req.Deps, req.TempDir)
 	dir := target.dir
 	if strings.ContainsAny(dir, ",|") {
 		return nil, &output.Error{Code: language.CodeUsage, Message: fmt.Sprintf("proxy directory %s: a comma or a pipe cannot appear in a GOPROXY entry", dir)}
@@ -98,7 +95,7 @@ func (Stages) Resolve(req language.ResolveRequest) ([]language.EnvVar, error) {
 
 	slices.Sort(mods)
 	vars = append(vars, language.EnvVar{Key: "GOFLAGS", Value: "-mod=mod"})
-	if created || req.Dir != "" || req.TempDir != "" {
+	if created || req.TempDir != "" {
 		vars = append(vars, language.EnvVar{Key: "GOPROXY", Value: fileURL(dir) + "," + cmp.Or(getenv("GOPROXY"), DefaultGOPROXY)})
 	}
 	return append(vars, language.EnvVar{Key: "GONOSUMDB", Value: strings.Join(slices.Compact(mods), ",")}), nil
@@ -134,30 +131,18 @@ type proxyTarget struct {
 	create func() (string, error)
 }
 
-// proxyDir returns the proxy directory. It is flag when that is set, resolved
-// against workDir, then <runnerTemp>/toleo-proxy when runnerTemp is set, and
-// otherwise a new temporary directory, reported before its creation by its
-// pattern.
-func proxyDir(d language.ResolveDeps, flag, workDir, runnerTemp string) (proxyTarget, error) {
-	var dir string
-	switch {
-	case flag != "":
-		dir = flag
-		if !filepath.IsAbs(dir) {
-			var err error
-			if dir, err = d.Abs(filepath.Join(workDir, dir)); err != nil {
-				return proxyTarget{}, fmt.Errorf("proxy directory %s: %w", flag, err)
-			}
-		}
-	case runnerTemp != "":
-		dir = filepath.Join(runnerTemp, proxyDirName)
-	default:
+// proxyDir returns the proxy directory: <runnerTemp>/toleo-proxy when
+// runnerTemp is set, and otherwise a new temporary directory, reported before
+// its creation by its pattern.
+func proxyDir(d language.ResolveDeps, runnerTemp string) proxyTarget {
+	if runnerTemp == "" {
 		return proxyTarget{
 			dir:    filepath.Join(d.TempDir(), proxyDirName+"-*"),
 			create: func() (string, error) { return d.MkdirTemp("", proxyDirName+"-") },
-		}, nil
+		}
 	}
-	return proxyTarget{dir: dir, create: func() (string, error) { return dir, d.MkdirAll(dir, 0o750) }}, nil
+	dir := filepath.Join(runnerTemp, proxyDirName)
+	return proxyTarget{dir: dir, create: func() (string, error) { return dir, d.MkdirAll(dir, 0o750) }}
 }
 
 // proxyFiles returns the files a file-based module proxy serves the module

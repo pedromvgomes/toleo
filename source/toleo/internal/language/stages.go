@@ -128,8 +128,6 @@ type ResolveDeps struct {
 	MkdirTemp func(dir, pattern string) (string, error)
 	// TempDir is the directory MkdirTemp creates in when given "".
 	TempDir func() string
-	// Abs makes a path absolute, as filepath.Abs does.
-	Abs func(name string) (string, error)
 }
 
 // Served is one planned version a language's environment serves to the build.
@@ -159,9 +157,6 @@ type ResolveRequest struct {
 	Getenv func(string) string
 	// TempDir is the CI runner's temporary directory, empty when the run has none.
 	TempDir string
-	// Dir is where the planned versions are served from, as given on the
-	// command line, empty when it was not given.
-	Dir string
 	// Effects performs the steps that change anything, so a dry run changes
 	// nothing.
 	Effects output.Effects

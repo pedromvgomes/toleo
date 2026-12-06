@@ -99,8 +99,6 @@ type releaseDeps struct {
 	mkdirTemp func(dir, pattern string) (string, error)
 	// tempDir is the directory mkdirTemp creates in when given "".
 	tempDir func() string
-	// abs makes a path absolute, as filepath.Abs does.
-	abs func(name string) (string, error)
 }
 
 // osReleaseDeps are the process boundaries of the operating system.
@@ -110,7 +108,6 @@ func osReleaseDeps() releaseDeps {
 		mkdirAll:  os.MkdirAll,
 		mkdirTemp: os.MkdirTemp,
 		tempDir:   os.TempDir,
-		abs:       filepath.Abs,
 	}
 }
 
@@ -219,7 +216,7 @@ func plannedUnits(ws *workspace.Workspace, plan planfile.File, lang string) []la
 
 // resolveDeps are the process boundaries a language's resolve stage reaches through.
 func (d releaseDeps) resolveDeps() language.ResolveDeps {
-	return language.ResolveDeps{Run: d.run, MkdirAll: d.mkdirAll, MkdirTemp: d.mkdirTemp, TempDir: d.tempDir, Abs: d.abs}
+	return language.ResolveDeps{Run: d.run, MkdirAll: d.mkdirAll, MkdirTemp: d.mkdirTemp, TempDir: d.tempDir}
 }
 
 // shellQuote returns s as a single-quoted POSIX shell word.
