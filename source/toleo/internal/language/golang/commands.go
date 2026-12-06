@@ -60,7 +60,7 @@ func exportCommand(run git.Runner) *spec.Command {
 			"at the release commit is not the one the plan recorded, or when .gitattributes makes\n" +
 			"the archived go.mod differ from the one git stores. A module the plan does not\n" +
 			"release writes nothing, unless --commit names the release commit, which then must\n" +
-			"release it. With --dry-run, write nothing and report the hashes.",
+			"be one and release it. With --dry-run, write nothing and report the hashes.",
 		Flags: []spec.Flag{ModuleFlag, OutFlag, CommitFlag, output.DryRunFlag, output.JSONFlag},
 		Run: func(_ context.Context, inv *spec.Invocation) error {
 			p := output.PrinterFor(inv)

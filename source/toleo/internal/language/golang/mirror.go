@@ -3,7 +3,6 @@ package golang
 import (
 	"archive/zip"
 	"bytes"
-	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -182,10 +181,19 @@ func emptyOut(out string) error {
 
 // releasePlan returns the release commit, the plan it holds, and the
 // workspace at it, the plan checked against the workspace. The release commit
-// is commit when it is not empty, else the last commit that touched the plan
-// at HEAD.
+// is the last commit that touched the plan at HEAD, or at commit when it is
+// not empty; commit must itself be that commit, so a later commit that leaves
+// the plan alone, and changes a file the module zip takes from outside the
+// module, is refused. It is returned as a full revision.
 func releasePlan(g git.Git, commit string) (string, planfile.File, *workspace.Workspace, error) {
-	rev := cmp.Or(commit, "HEAD")
+	rev := "HEAD"
+	if commit != "" {
+		resolved, err := g.ResolveRev(commit)
+		if err != nil {
+			return "", planfile.File{}, nil, &output.Error{Code: CodeGit, Message: fmt.Sprintf("resolve --commit %s: %v", commit, err)}
+		}
+		rev = resolved
+	}
 	files, err := g.ListTree(rev, path.Dir(planfile.FileName))
 	if err != nil {
 		return "", planfile.File{}, nil, &output.Error{Code: CodeGit, Message: fmt.Sprintf("look for %s at %s: %v", planfile.FileName, rev, err)}
@@ -193,11 +201,15 @@ func releasePlan(g git.Git, commit string) (string, planfile.File, *workspace.Wo
 	if !slices.Contains(files, planfile.FileName) {
 		return "", planfile.File{}, nil, &output.Error{Code: CodePlan, Message: fmt.Sprintf("%s has no %s: there is no release to export", rev, planfile.FileName)}
 	}
-	if commit == "" {
-		if commit, err = g.LastCommitTouching(planfile.FileName, "HEAD"); err != nil {
-			return "", planfile.File{}, nil, &output.Error{Code: CodeGit, Message: fmt.Sprintf("find the release commit: %v", err)}
-		}
+	last, err := g.LastCommitTouching(planfile.FileName, rev)
+	if err != nil {
+		return "", planfile.File{}, nil, &output.Error{Code: CodeGit, Message: fmt.Sprintf("find the release commit: %v", err)}
 	}
+	if commit != "" && last != rev {
+		return "", planfile.File{}, nil, &output.Error{Code: CodePlan, Message: fmt.Sprintf(
+			"--commit %s is not a release commit: the plan was last changed at %s", commit, last)}
+	}
+	commit = last
 	read := func(name string) ([]byte, error) {
 		data, err := g.ShowFile(commit, name)
 		if err != nil {

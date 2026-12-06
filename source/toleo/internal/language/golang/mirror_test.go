@@ -308,6 +308,29 @@ func TestExportWithACommitRefusesAPlanThatDoesNotReleaseTheModule(t *testing.T) 
 	}
 }
 
+func TestExportWithACommitRefusesACommitThatIsNotAReleaseCommit(t *testing.T) {
+	m := newMirrorRepo(t, mirrorOptions{})
+	_, out, err := m.exportAt(t, "a", "HEAD", output.Real{})
+	wantCode(t, err, CodePlan, "not a release commit", m.commit)
+	if _, err := os.Stat(out); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("out exists: %v", err)
+	}
+}
+
+func TestExportWithACommitReportsItAsAFullRevision(t *testing.T) {
+	m := newMirrorRepo(t, mirrorOptions{})
+	rep, _, err := m.exportAt(t, "a", m.commit[:10], output.Real{})
+	if err != nil || rep.Commit != m.commit {
+		t.Errorf("report = %+v, %v; want commit %s", rep, err, m.commit)
+	}
+}
+
+func TestExportWithACommitRefusesAnUnknownRevision(t *testing.T) {
+	m := newMirrorRepo(t, mirrorOptions{})
+	_, _, err := m.exportAt(t, "a", "nowhere", output.Real{})
+	wantCode(t, err, CodeGit, "resolve --commit nowhere")
+}
+
 func TestExportWithACommitRefusesACommitWithoutAPlan(t *testing.T) {
 	m := newMirrorRepo(t, mirrorOptions{})
 	first := m.repo.Run("rev-list", "--max-parents=0", "HEAD")
@@ -378,6 +401,16 @@ func TestExportRefusesARepositoryWithoutAPlan(t *testing.T) {
 	m := newMirrorRepo(t, mirrorOptions{noPlan: true})
 	_, _, err := m.export(t, "a", output.Real{})
 	wantCode(t, err, CodePlan, "no "+planfile.FileName)
+	wantNoPlan(t, m.git)
+}
+
+// wantNoPlan checks that releasePlan, which fails on g, returns no release commit.
+func wantNoPlan(t *testing.T, g git.Git) {
+	t.Helper()
+	commit, f, ws, err := releasePlan(g, "")
+	if err == nil || commit != "" || len(f.Releases) != 0 || ws != nil {
+		t.Errorf("releasePlan = %q, %+v, %v, %v; want only an error", commit, f, ws, err)
+	}
 }
 
 func TestExportRefusesAPlanThatDoesNotFitTheReleaseCommit(t *testing.T) {
@@ -396,6 +429,7 @@ func TestExportRefusesAPlanThatDoesNotFitTheReleaseCommit(t *testing.T) {
 			m := newMirrorRepo(t, tt.o)
 			_, _, err := m.export(t, "a", output.Real{})
 			wantCode(t, err, CodePlan, tt.want)
+			wantNoPlan(t, m.git)
 		})
 	}
 }
@@ -411,6 +445,13 @@ func (b brokenGit) ListTree(rev, dir string) ([]string, error) {
 		return nil, errors.New("ls-tree failed")
 	}
 	return b.Git.ListTree(rev, dir)
+}
+
+func (b brokenGit) ResolveRev(rev string) (string, error) {
+	if b.fail("ResolveRev", rev) {
+		return "", errors.New("rev-parse failed")
+	}
+	return b.Git.ResolveRev(rev)
 }
 
 func (b brokenGit) LastCommitTouching(name, rev string) (string, error) {
@@ -448,24 +489,30 @@ func failAfter(method, arg string, skip int) func(string, string) bool {
 
 func TestExportFailsWhenGitFails(t *testing.T) {
 	tests := map[string]struct {
-		fail func(string, string) bool
-		want string
+		method, arg string
+		skip        int
+		want        string
 	}{
-		"plan cannot be looked for":      {failAfter("ListTree", ".toleo", 0), "look for"},
-		"release commit cannot be found": {failAfter("LastCommitTouching", planfile.FileName, 0), "find the release commit"},
-		"plan cannot be read":            {failAfter("ShowFile", planfile.FileName, 0), "read " + planfile.FileName},
-		"configuration cannot be read":   {failAfter("ShowFile", ".toleo.yaml", 0), "read .toleo.yaml"},
-		"tree cannot be read":            {failAfter("TreeHash", "a", 0), "read the tree of a"},
+		"plan cannot be looked for":      {"ListTree", ".toleo", 0, "look for"},
+		"release commit cannot be found": {"LastCommitTouching", planfile.FileName, 0, "find the release commit"},
+		"plan cannot be read":            {"ShowFile", planfile.FileName, 0, "read " + planfile.FileName},
+		"configuration cannot be read":   {"ShowFile", ".toleo.yaml", 0, "read .toleo.yaml"},
+		"tree cannot be read":            {"TreeHash", "a", 0, "read the tree of a"},
 		// The workspace reads a/go.mod once before the module zip does.
-		"go.mod cannot be read":   {failAfter("ShowFile", "a/go.mod", 1), "read a/go.mod"},
-		"LICENSE cannot be found": {failAfter("ListTree", "LICENSE", 0), "list LICENSE"},
+		"go.mod cannot be read":   {"ShowFile", "a/go.mod", 1, "read a/go.mod"},
+		"LICENSE cannot be found": {"ListTree", "LICENSE", 0, "list LICENSE"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			m := newMirrorRepo(t, mirrorOptions{})
 			out := filepath.Join(t.TempDir(), "out")
-			_, err := export(brokenGit{Git: m.git, fail: tt.fail}, m.repo.Runner(), exportOptions{Dir: m.repo.Path(), Module: "a", Out: out, Effects: output.Real{}})
+			g := brokenGit{Git: m.git, fail: failAfter(tt.method, tt.arg, tt.skip)}
+			_, err := export(g, m.repo.Runner(), exportOptions{Dir: m.repo.Path(), Module: "a", Out: out, Effects: output.Real{}})
 			wantCode(t, err, CodeGit, tt.want)
+			if tt.arg == ".toleo" || tt.arg == planfile.FileName || tt.arg == ".toleo.yaml" || tt.method == "LastCommitTouching" {
+				g.fail = failAfter(tt.method, tt.arg, tt.skip)
+				wantNoPlan(t, g)
+			}
 		})
 	}
 }
@@ -721,5 +768,14 @@ func TestExportCommandRunsInTheCurrentDirectoryWithoutAWorkDir(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "out")
 	if res := runExport(t, "", "--module", "a", "--out", out); res.code != 0 {
 		t.Errorf("exit %d: %q %q", res.code, res.stdout, res.stderr)
+	}
+}
+
+func TestWorkDirIsTheInvocationsOrTheCurrentDirectory(t *testing.T) {
+	for dir, want := range map[string]string{"": ".", "/repo": "/repo"} {
+		inv := &spec.Invocation{Env: &spec.Env{WorkDir: dir}}
+		if got := workDir(inv); got != want {
+			t.Errorf("workDir with WorkDir %q = %q, want %q", dir, got, want)
+		}
 	}
 }
