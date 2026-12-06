@@ -157,13 +157,14 @@ func TestReleaseSeedsProxyWithPlannedVersions(t *testing.T) {
 	if err := os.WriteFile(ghEnv, []byte("EARLIER=1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	vars := map[string]string{githubactions.EnvFileVar: ghEnv, "GOPROXY": "https://corp.example,direct"}
-	got := executeRelease(t, r.Path(), vars, testDeps(t, r.Runner()), "--proxy-dir", "proxy")
+	runnerTemp := t.TempDir()
+	vars := map[string]string{githubactions.EnvFileVar: ghEnv, githubactions.TempDirVar: runnerTemp, "GOPROXY": "https://corp.example,direct"}
+	got := executeRelease(t, r.Path(), vars, testDeps(t, r.Runner()))
 	if got.code != 0 {
 		t.Fatalf("exit %d: %s", got.code, got.stderr)
 	}
 
-	proxy := filepath.Join(r.Path(), "proxy")
+	proxy := filepath.Join(runnerTemp, "toleo-proxy")
 	for _, f := range proxyFilesOfA {
 		if _, err := os.Stat(filepath.Join(proxy, filepath.FromSlash(f))); err != nil {
 			t.Errorf("proxy file %s: %v", f, err)
@@ -199,9 +200,11 @@ func TestReleaseSeedsProxyWithPlannedVersions(t *testing.T) {
 
 func TestReleaseSeedingTwiceKeepsTheProxy(t *testing.T) {
 	r := releaseRepo(t, true)
-	proxy := filepath.Join(t.TempDir(), "proxy")
+	runnerTemp := t.TempDir()
+	proxy := filepath.Join(runnerTemp, "toleo-proxy")
+	vars := map[string]string{githubactions.TempDirVar: runnerTemp}
 	for range 2 {
-		if got := executeRelease(t, r.Path(), nil, testDeps(t, r.Runner()), "--proxy-dir", proxy); got.code != 0 {
+		if got := executeRelease(t, r.Path(), vars, testDeps(t, r.Runner())); got.code != 0 {
 			t.Fatalf("exit %d: %s", got.code, got.stderr)
 		}
 	}
@@ -276,7 +279,7 @@ releases:
     reason: changed
 `+strings.TrimPrefix(releasePlan, "version: 1\nreleases:\n"))
 	r.Commit("feat: release b", ".")
-	got := executeRelease(t, r.Path(), nil, testDeps(t, r.Runner()), "--json", "--proxy-dir", "proxy")
+	got := executeRelease(t, r.Path(), nil, testDeps(t, r.Runner()), "--json")
 	if got.code != 0 {
 		t.Fatalf("exit %d: %s", got.code, got.stderr)
 	}
@@ -347,7 +350,7 @@ func TestReleaseWithoutPlanSetsOnlyGOWORK(t *testing.T) {
 	}
 
 	vars[githubactions.EnvFileVar] = ghEnv
-	got = executeRelease(t, r.Path(), vars, testDeps(t, r.Runner()), "--json", "--proxy-dir", "proxy")
+	got = executeRelease(t, r.Path(), vars, testDeps(t, r.Runner()), "--json")
 	if got.code != 0 {
 		t.Fatalf("exit %d: %s", got.code, got.stderr)
 	}
@@ -358,10 +361,8 @@ func TestReleaseWithoutPlanSetsOnlyGOWORK(t *testing.T) {
 	if got := readFile(t, ghEnv); got != "GOWORK=off\n" {
 		t.Errorf("GITHUB_ENV = %q", got)
 	}
-	for _, dir := range []string{filepath.Join(runnerTemp, "toleo-proxy"), filepath.Join(r.Path(), "proxy")} {
-		if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("%s exists: %v", dir, err)
-		}
+	if _, err := os.Stat(filepath.Join(runnerTemp, "toleo-proxy")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("proxy directory exists: %v", err)
 	}
 }
 
@@ -450,31 +451,6 @@ func TestReleaseDryRunReportsTemporaryDirectoryPattern(t *testing.T) {
 	}
 }
 
-func TestReleaseDryRunWithProxyDirReportsGOPROXYWithoutRunnerTemp(t *testing.T) {
-	r := releaseRepo(t, true)
-	proxy := filepath.Join(t.TempDir(), "proxy")
-	goproxy := "file://" + filepath.ToSlash(proxy) + "," + golang.DefaultGOPROXY
-
-	got := executeRelease(t, r.Path(), nil, testDeps(t, r.Runner()), "--dry-run", "--json", "--proxy-dir", proxy)
-	if got.code != 0 {
-		t.Fatalf("exit %d: %s", got.code, got.stderr)
-	}
-	if data := releaseData(t, got.stdout); data.ProxyDir != proxy || data.Env["GOPROXY"] != goproxy {
-		t.Errorf("data = %+v, want GOPROXY %q", data, goproxy)
-	}
-
-	got = executeRelease(t, r.Path(), nil, testDeps(t, r.Runner()), "--dry-run", "--proxy-dir", proxy)
-	if got.code != 0 {
-		t.Fatalf("exit %d: %s", got.code, got.stderr)
-	}
-	if want := "export GOPROXY='" + goproxy + "'\n"; !strings.Contains(got.stdout, want) {
-		t.Errorf("stdout lacks %q:\n%s", want, got.stdout)
-	}
-	if _, err := os.Stat(proxy); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("%s exists: %v", proxy, err)
-	}
-}
-
 func TestReleaseCommandUsesTheOperatingSystem(t *testing.T) {
 	r := releaseRepo(t, false)
 	got := execute(t, &spec.Env{WorkDir: r.Path()}, "--release")
@@ -485,12 +461,18 @@ func TestReleaseCommandUsesTheOperatingSystem(t *testing.T) {
 
 func TestReleaseRejectsFlagCombinations(t *testing.T) {
 	r := releaseRepo(t, false)
-	got := execute(t, &spec.Env{WorkDir: r.Path()}, "--proxy-dir", "p", "--json")
-	if got.code == 0 || errorCode(t, got.stdout) != CodeUsage {
-		t.Errorf("--proxy-dir alone: %+v", got)
-	}
 	if got := execute(t, &spec.Env{WorkDir: r.Path()}, "--release", "--check"); got.code == 0 {
 		t.Errorf("--release --check: %+v", got)
+	}
+}
+
+func TestInitRejectsAProxyDirFlag(t *testing.T) {
+	r := releaseRepo(t, true)
+	for _, args := range [][]string{{"--release", "--proxy-dir", "x"}, {"--proxy-dir", "x"}} {
+		got := execute(t, &spec.Env{WorkDir: r.Path()}, args...)
+		if got.code == 0 || !strings.Contains(got.stdout+got.stderr, "proxy-dir") {
+			t.Errorf("%v: %+v", args, got)
+		}
 	}
 }
 
@@ -519,7 +501,6 @@ func TestReleaseFailures(t *testing.T) {
 		setup func(*gittest.Repo)
 		deps  func(releaseDeps) releaseDeps
 		vars  map[string]string
-		args  []string
 		code  string
 	}{
 		{name: "no configuration", setup: func(r *gittest.Repo) { _ = os.Remove(filepath.Join(r.Path(), config.FileName)) }, code: output.CodeInternal},
@@ -548,18 +529,14 @@ func TestReleaseFailures(t *testing.T) {
 		{name: "failing archive", deps: func(d releaseDeps) releaseDeps {
 			d.run = failingRunner(d.run, argIs(4, "archive"), "")
 			return d
-		}, args: []string{"--proxy-dir", "proxy"}, code: output.CodeInternal},
-		{name: "unresolvable proxy directory", deps: func(d releaseDeps) releaseDeps {
-			d.abs = func(string) (string, error) { return "", errors.New("no working directory") }
-			return d
-		}, args: []string{"--proxy-dir", "proxy"}, code: output.CodeInternal},
-		{name: "proxy directory with a comma", args: []string{"--proxy-dir", "a,b"}, code: CodeUsage},
+		}, code: output.CodeInternal},
+		{name: "runner temporary directory with a comma", vars: map[string]string{githubactions.TempDirVar: "a,b"}, code: CodeUsage},
 		{name: "uncreatable proxy directory", deps: func(d releaseDeps) releaseDeps {
 			d.mkdirTemp = func(string, string) (string, error) { return "", errors.New("disk full") }
 			return d
 		}, code: output.CodeInternal},
-		{name: "GOPROXY with a line break", vars: map[string]string{"GOPROXY": "a\nb", githubactions.EnvFileVar: "env"}, args: []string{"--proxy-dir", "proxy"}, code: output.CodeInternal},
-		{name: "unwritable GITHUB_ENV", vars: map[string]string{githubactions.EnvFileVar: "/dev/null/env"}, args: []string{"--proxy-dir", "proxy"}, code: output.CodeInternal},
+		{name: "GOPROXY with a line break", vars: map[string]string{"GOPROXY": "a\nb", githubactions.EnvFileVar: "env"}, code: output.CodeInternal},
+		{name: "unwritable GITHUB_ENV", vars: map[string]string{githubactions.EnvFileVar: "/dev/null/env"}, code: output.CodeInternal},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -571,7 +548,7 @@ func TestReleaseFailures(t *testing.T) {
 			if tt.deps != nil {
 				d = tt.deps(d)
 			}
-			got := executeRelease(t, r.Path(), tt.vars, d, append([]string{"--json"}, tt.args...)...)
+			got := executeRelease(t, r.Path(), tt.vars, d, "--json")
 			if got.code == 0 {
 				t.Fatalf("exit 0: %s", got.stdout)
 			}

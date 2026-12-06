@@ -158,14 +158,14 @@ func Command() *spec.Command {
 			"of .toleo/release.yaml served by a local module proxy. The environment is appended\n" +
 			"to the file GITHUB_ENV names, or printed as export lines when it is unset.",
 		Flags: []spec.Flag{
-			output.JSONFlag, output.DryRunFlag, CheckFlag, ReleaseFlag, ProxyDirFlag,
+			output.JSONFlag, output.DryRunFlag, CheckFlag, ReleaseFlag,
 		},
 		FlagGroups: []spec.FlagGroup{
 			{Kind: spec.MutuallyExclusive, Flags: []string{output.DryRunFlag.Name(), CheckFlag.Name()}},
 			{Kind: spec.MutuallyExclusive, Flags: []string{ReleaseFlag.Name(), CheckFlag.Name()}},
 		},
 		Run: func(ctx context.Context, inv *spec.Invocation) error {
-			if ReleaseFlag.Get(inv) || ProxyDirFlag.IsSet(inv) {
+			if ReleaseFlag.Get(inv) {
 				return runRelease(inv, osReleaseDeps())
 			}
 			return run(inv, DirFS(inv.Env.WorkDir))
