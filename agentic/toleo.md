@@ -33,7 +33,7 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   major, the default distribution, the Go-only `GoVersion` and `Replaces` and the `Toolchain{Name,
   Version}` its stages need (Go reports `go` at the go directive's version; TypeScript and generic
   report none, and `languagetest.Run` checks a loader's `Fixture.Toolchain`). `RegisterLoader`
-  replaces any loader of the same name. It imports only `config`. `internal/language/gomod` is the Go
+  replaces any loader of the same name. It imports only `config`, `git` and `output`. `internal/language/gomod` is the Go
   loader (a leaf: it imports `language` and `x/mod`, so in-package tests of the stage packages can
   register it), and `internal/language/languagetest` has the loader contract suite (`Run`), `Use`,
   which registers loaders (and the stages of a loader that is also `Stages`) for one test, and a stub
@@ -48,7 +48,7 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   `internal/language/golang` is the Go stages: it holds what moved out of `release` (go.sum
   sealing), `initcmd` (the seeded proxy and `GOFLAGS`, `GOPROXY`, `GONOSUMDB`), `publish` (resolving
   and building released versions) and `guard` (the guardrails as `Check`); `gosum`, `modrewrite`,
-  `major` and `guard` stay where they are, and `golang` reaches them. `internal/language/generic` is
+  `major` and `guard` stay where they are, and `golang` reaches them. A `Commands` language also contributes a command group, mounted by `internal/app` under `toleo <language>`: only Go has one, `toleo go`, whose `mirror export --module <dir> --out <dir>` (`mirror.go`, `commands.go`) writes the files of a module's planned release, the ones `gosum` hashed (the module directory at the release commit through `git archive`, plus the root `LICENSE` when the directory has none), for the module's mirror repository; it refuses with `plan`, `git`, `usage` or `drift`. `internal/language/generic` is
   the `generic` language, a folder with no manifest: its loader names the module after its directory
   and returns no requirements, no manifest and major 0 (every major admitted, never a migration),
   with `tag` as the default distribution and `assets` the other, and every stage returns nothing.
@@ -182,7 +182,7 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   credential: `GH_TOKEN` and `GITHUB_TOKEN` stay in `github`. `internal/platform/githubactions` is the
   one implementation, built per command run from `inv.Env.LookupEnv` (`New`), gated on nothing and
   the only place `GITHUB_ENV`, `GITHUB_SERVER_URL`, `GITHUB_RUN_ID`, `GITHUB_REPOSITORY` and
-  `RUNNER_TEMP` are read. `language` imports only `config`, so `ResolveRequest` carries the runner
+  `RUNNER_TEMP` are read. `language` imports only `config`, `git` and `output`, so `ResolveRequest` carries the runner
   temporary directory as `TempDir`. `internal/platform/platformtest` has the in-memory `Fake`
   (`NewFake(Scene)`) and `Run`, the contract suite every implementation passes. The package also
   holds `Renderer`, `Render(pipeline.Model, RenderInput{SigningKey, Repository}) ([]File, error)`,
