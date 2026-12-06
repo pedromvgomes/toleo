@@ -10,7 +10,7 @@ A successful command prints:
 
 ```json
 {
-  "schema": 9,
+  "schema": 10,
   "command": "graph",
   "data": {}
 }
@@ -26,7 +26,7 @@ A failed command prints an error envelope in place of `data` and exits non-zero:
 
 ```json
 {
-  "schema": 9,
+  "schema": 10,
   "command": "publish",
   "error": {
     "message": "tag libs/foo/v1.2.3 already exists on another commit",
