@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -190,20 +191,13 @@ func reason(stdout []byte, err error) string {
 
 // computed returns the go.sum hashes of t's version as the go command
 // computes them from its release commit. The commit is archived with git in
-// dir, the repository root, holding only t's directory and the root LICENSE
-// the go command adds to a module that has none; the module zip is written in
-// scratch.
+// dir, the repository root, holding only t's directory; the root LICENSE the
+// go command adds to a module that has none is read as the commit stores it,
+// and the module zip is written in scratch.
 func computed(d language.VerifyDeps, dir, scratch string, t language.Target) (gosum.Entry, error) {
 	var paths []string
 	if t.Dir != "." {
 		paths = []string{t.Dir}
-		license, err := d.Git.ListTree(t.Commit, "LICENSE")
-		if err != nil {
-			return gosum.Entry{}, &output.Error{Code: language.CodeGit, Message: fmt.Sprintf("list LICENSE at %s: %v", t.Commit, err)}
-		}
-		if slices.Contains(license, "LICENSE") {
-			paths = append(paths, "LICENSE")
-		}
 	}
 	name := path.Join(t.Dir, "go.mod")
 	goMod, err := d.Git.ShowFile(t.Commit, name)
@@ -214,7 +208,15 @@ func computed(d language.VerifyDeps, dir, scratch string, t language.Target) (go
 	if err != nil {
 		return gosum.Entry{}, &output.Error{Code: language.CodeGit, Message: fmt.Sprintf("archive %s at %s: %v", t.Dir, t.Commit, err)}
 	}
-	e, err := moduleHashes(tree, goMod, t.Unit, func(name string, data []byte) (string, error) {
+	var license []byte
+	if t.Dir != "." {
+		if _, err := fs.Stat(tree, path.Join(t.Dir, "LICENSE")); err != nil {
+			if license, err = rootLicenseAt(d.Git, t.Commit); err != nil {
+				return gosum.Entry{}, err
+			}
+		}
+	}
+	e, err := moduleHashes(tree, goMod, license, t.Unit, func(name string, data []byte) (string, error) {
 		p := filepath.Join(scratch, name)
 		return p, os.WriteFile(p, data, 0o600)
 	})
@@ -222,6 +224,23 @@ func computed(d language.VerifyDeps, dir, scratch string, t language.Target) (go
 		return gosum.Entry{}, &output.Error{Code: language.CodeVerify, Message: fmt.Sprintf("compute the hashes of %s@%s: %v", t.Name, t.Version, err)}
 	}
 	return e, nil
+}
+
+// rootLicenseAt returns the root LICENSE as commit stores it, nil when the
+// commit has none.
+func rootLicenseAt(g git.Git, commit string) ([]byte, error) {
+	files, err := g.ListTree(commit, "LICENSE")
+	if err != nil {
+		return nil, &output.Error{Code: language.CodeGit, Message: fmt.Sprintf("list LICENSE at %s: %v", commit, err)}
+	}
+	if !slices.Contains(files, "LICENSE") {
+		return nil, nil
+	}
+	data, err := g.ShowFile(commit, "LICENSE")
+	if err != nil {
+		return nil, &output.Error{Code: language.CodeGit, Message: fmt.Sprintf("read LICENSE at %s: %v", commit, err)}
+	}
+	return data, nil
 }
 
 // differs describes each hash of t's version the origin serves that differs

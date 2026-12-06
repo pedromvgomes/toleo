@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"testing/fstest"
 
 	"golang.org/x/mod/module"
 
@@ -126,15 +127,22 @@ func entry(snap language.Snapshot, u language.Unit) (gosum.Entry, error) {
 	if err != nil {
 		return gosum.Entry{}, err
 	}
-	return moduleHashes(snap.Archive(), goMod, u, snap.WriteScratch)
+	license, _ := snap.ReadFile("LICENSE")
+	return moduleHashes(snap.Archive(), goMod, license, u, snap.WriteScratch)
 }
 
 // moduleHashes returns the go.sum hashes of u's version as the go command
 // computes them from its commit. tree is the repository tree as git archives
-// the commit, and goMod is u's go.mod as the commit stores it. The module zip
-// is written with writeScratch, which returns the path of the file it wrote.
-func moduleHashes(tree fs.FS, goMod []byte, u language.Unit, writeScratch func(name string, data []byte) (string, error)) (gosum.Entry, error) {
+// the commit, goMod is u's go.mod and license the repository's root LICENSE
+// (nil for none), both as the commit stores them: the go command reads a
+// module's fallback LICENSE as the raw blob, so the archive's eol-converted
+// copy is not used. The module zip is written with writeScratch, which returns
+// the path of the file it wrote.
+func moduleHashes(tree fs.FS, goMod, license []byte, u language.Unit, writeScratch func(name string, data []byte) (string, error)) (gosum.Entry, error) {
 	var zip bytes.Buffer
+	if license != nil {
+		tree = rootLicense{FS: tree, file: fstest.MapFS{"LICENSE": {Data: license}}}
+	}
 	if err := gosum.ModuleZip(tree, u.Dir, u.Name, u.Version, &zip); err != nil {
 		return gosum.Entry{}, err
 	}
@@ -147,4 +155,17 @@ func moduleHashes(tree fs.FS, goMod []byte, u language.Unit, writeScratch func(n
 		return gosum.Entry{}, err
 	}
 	return gosum.Entry{Module: u.Name, Version: u.Version, ZipHash: zipHash, ModHash: modHash}, nil
+}
+
+// rootLicense is a tree whose root LICENSE is file's, not the tree's own.
+type rootLicense struct {
+	fs.FS
+	file fs.FS
+}
+
+func (r rootLicense) Open(name string) (fs.File, error) {
+	if name == "LICENSE" {
+		return r.file.Open(name)
+	}
+	return r.FS.Open(name)
 }

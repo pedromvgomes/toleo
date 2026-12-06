@@ -308,15 +308,51 @@ func TestVerifyComputesTheHashesOfARootModule(t *testing.T) {
 	}
 }
 
+func TestVerifyHashesTheRootLICENSEAsTheCommitStoresIt(t *testing.T) {
+	for name, license := range map[string]string{"converted by attributes": "the license\n", "absent": ""} {
+		t.Run(name, func(t *testing.T) { verifyRootLICENSE(t, license) })
+	}
+}
+
+func verifyRootLICENSE(t *testing.T, license string) {
+	t.Helper()
+	files := map[string]string{"m/go.mod": "module example.com/m\n\ngo 1.26\n", "m/m.go": "package m\n"}
+	if license != "" {
+		files["LICENSE"] = license
+	}
+	r := gittest.NewRepo(t)
+	for p, data := range files {
+		r.Write(p, data)
+	}
+	r.Write(".gitattributes", "LICENSE text eol=crlf\n")
+	commit := r.Commit("feat: release", ".")
+	cfg := config.Config{Modules: []config.Module{{Path: "m", Language: config.LanguageGo, Distribution: config.DistributionRegistry}}}
+	target := language.Target{
+		Unit:   language.Unit{Dir: "m", Name: "example.com/m", Version: "v0.1.0", Language: config.LanguageGo, Distribution: config.DistributionRegistry},
+		Tag:    "m/v0.1.0",
+		Commit: commit,
+		FS:     git.FS(r.Git(), commit),
+		Config: cfg,
+	}
+	want := moduleSums(t, files, "m", "example.com/m", "v0.1.0")
+	f := verifyFixture{repo: r, git: r.Git()}
+	run := &fakeGo{respond: served(map[string][2]string{"example.com/m@v0.1.0": want})}
+	got, err := f.verify(t, f.deps(t, run, newClock()), []language.Target{target}, language.VerifyOptions{})
+	if err != nil || len(got) != 1 || !got[0].Matches {
+		t.Errorf("verified = %+v, %v; want the hashes of the raw LICENSE, %v", got, err, want)
+	}
+}
+
 // failingGit is a git whose ListTree fails, and whose ShowFile fails for a
 // go.mod when goMod is set.
 type failingGit struct {
 	git.Git
-	goMod bool
+	goMod   bool
+	license bool
 }
 
 func (f failingGit) ListTree(rev, dir string) ([]string, error) {
-	if f.goMod {
+	if f.goMod || f.license {
 		return f.Git.ListTree(rev, dir)
 	}
 	return nil, errors.New("tree missing")
@@ -325,6 +361,9 @@ func (f failingGit) ListTree(rev, dir string) ([]string, error) {
 func (f failingGit) ShowFile(rev, name string) ([]byte, error) {
 	if f.goMod && strings.HasSuffix(name, "go.mod") {
 		return nil, errors.New("blob missing")
+	}
+	if f.license && name == "LICENSE" {
+		return nil, errors.New("license blob missing")
 	}
 	return f.Git.ShowFile(rev, name)
 }
@@ -339,6 +378,13 @@ func TestVerifyFailsWhenTheReleaseCommitCannotBeHashed(t *testing.T) {
 			edit:  func(f verifyFixture, d *language.VerifyDeps, _ *language.Target) { d.Git = failingGit{Git: f.git} },
 			code:  language.CodeGit,
 			parts: []string{"list LICENSE", "tree missing"},
+		},
+		"no LICENSE blob": {
+			edit: func(f verifyFixture, d *language.VerifyDeps, _ *language.Target) {
+				d.Git = failingGit{Git: f.git, license: true}
+			},
+			code:  language.CodeGit,
+			parts: []string{"read LICENSE", "license blob missing"},
 		},
 		"no go.mod": {
 			edit: func(f verifyFixture, d *language.VerifyDeps, _ *language.Target) {
