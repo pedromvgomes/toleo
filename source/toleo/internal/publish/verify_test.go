@@ -309,6 +309,53 @@ func TestVerifyReportsATamperedGoSumLineWithBothHashes(t *testing.T) {
 	}
 }
 
+func TestVerifyFailsAtOnceOnAMismatchOfAModuleNothingDependsOn(t *testing.T) {
+	r := newReleased(t, goSumB)
+	run := &fakeGo{respond: served(map[string][2]string{
+		"example.com/a@v0.2.0": r.a,
+		"example.com/b@v0.2.0": {"h1:served-zip=", r.b[1]},
+	})}
+	clock := newClock()
+	v, err := r.verify(t, r.deps(t, run, clock), r.targets(t), VerifyOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.OK || !v.Verified[0].Matches || v.Verified[1].Matches {
+		t.Fatalf("verification = %+v, want libs/b alone mismatched", v)
+	}
+	wantCode(t, v.Err(), CodeMismatch, "example.com/b v0.2.0", r.merged, r.b[0], "h1:served-zip=")
+	if len(clock.slept) != 0 || len(run.downloads()) != 2 {
+		t.Errorf("waits = %v, downloads = %d, want no wait and one download each", clock.slept, len(run.downloads()))
+	}
+	var b strings.Builder
+	if err := v.human(&b); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), "mismatch libs/b/v0.2.0: ") {
+		t.Errorf("human output = %q, want the tag of the mismatch", b.String())
+	}
+}
+
+func TestVerifyArchivesNothingForModulesDistributedAsAssets(t *testing.T) {
+	r := newReleased(t, goSumB)
+	targets := r.targets(t)
+	for _, tg := range targets {
+		tg.Workspace.Module(tg.Path).Config.Distribution = config.DistributionAssets
+	}
+	var gitRuns [][]string
+	d := r.deps(t, &fakeGo{respond: r.served()}, newClock())
+	d.RunGit = func(dir string, args ...string) ([]byte, error) {
+		gitRuns = append(gitRuns, args)
+		return r.repo.Runner()(dir, args...)
+	}
+	if _, err := r.verify(t, d, targets, VerifyOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(gitRuns) != 0 {
+		t.Errorf("git runs = %q, want none", gitRuns)
+	}
+}
+
 func TestVerifyRetriesWithExponentialBackoffUntilTheVersionResolves(t *testing.T) {
 	r := newReleased(t, goSumB)
 	failures := 3
