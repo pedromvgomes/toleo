@@ -18,6 +18,8 @@ const ExportName = "go mirror export"
 var (
 	// ModuleFlag names the directory of the module to export.
 	ModuleFlag = spec.StringFlag("module", "the directory of the Go module to export, relative to the repository root")
+	// CommitFlag names the release commit.
+	CommitFlag = spec.StringFlag("commit", "the release commit to export from, instead of the last commit that touched the plan")
 	// OutFlag names the directory the module's files are written to.
 	OutFlag = spec.StringFlag("out", "the empty directory to write the module's files to, created when it does not exist")
 )
@@ -52,13 +54,14 @@ func exportCommand(run git.Runner) *spec.Command {
 		Summary: "Write the files of a module's planned release for its mirror",
 		Description: "Write into --out the files of the module zip toleo hashed for the module's release\n" +
 			"in .toleo/release.yaml: the module directory at the release commit, the last commit\n" +
-			"that touched the plan, under the go command's zip rules, plus the repository root's\n" +
+			"that touched the plan (or --commit), under the go command's zip rules, plus the repository root's\n" +
 			"LICENSE when the directory has none. Files are read through git archive, never from\n" +
 			"the working tree, and their modes are not carried. Refuse when the directory's tree\n" +
 			"at the release commit is not the one the plan recorded, or when .gitattributes makes\n" +
 			"the archived go.mod differ from the one git stores. A module the plan does not\n" +
-			"release writes nothing. With --dry-run, write nothing and report the hashes.",
-		Flags: []spec.Flag{ModuleFlag, OutFlag, output.DryRunFlag, output.JSONFlag},
+			"release writes nothing, unless --commit names the release commit, which then must\n" +
+			"release it. With --dry-run, write nothing and report the hashes.",
+		Flags: []spec.Flag{ModuleFlag, OutFlag, CommitFlag, output.DryRunFlag, output.JSONFlag},
 		Run: func(_ context.Context, inv *spec.Invocation) error {
 			p := output.PrinterFor(inv)
 			dir := workDir(inv)
@@ -68,7 +71,7 @@ func exportCommand(run git.Runner) *spec.Command {
 			}
 			eff := output.EffectsFor(inv)
 			rep, err := export(git.NewWithRunner(dir, run), run, exportOptions{
-				Dir: dir, Module: ModuleFlag.Get(inv), Out: out, Effects: eff,
+				Dir: dir, Module: ModuleFlag.Get(inv), Out: out, Commit: CommitFlag.Get(inv), Effects: eff,
 			})
 			if err != nil {
 				return p.PrintError(ExportName, err)

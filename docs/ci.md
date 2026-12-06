@@ -195,6 +195,9 @@ contract:
 - **No `.gitattributes`.** The exported bytes are reproduced without the monorepo's
   `.gitattributes`, and a `go.mod` the attributes convert is refused with `drift`.
 - **No modes.** File modes are not carried.
+- **Release commit.** Pass the `commit` of the `pending` or `unfinished` entry as `--commit`. Without
+  it the command exports the last release in the plan at `HEAD`, which is not the one a retried ship
+  job is for once a later release has merged.
 - **Needs.** The ship job needs toleo installed and the release commit's objects (a checkout deep
   enough to reach it), but no Go toolchain.
 

@@ -3,6 +3,7 @@ package golang
 import (
 	"archive/zip"
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -76,6 +77,9 @@ type exportOptions struct {
 	// Out is the directory the files are written to, which is empty or does
 	// not exist.
 	Out string
+	// Commit is the release commit, a revision. When empty, the release commit
+	// is the last commit reachable from HEAD that touched the plan.
+	Commit string
 	// Effects writes the files, or in a dry run reports the write.
 	Effects output.Effects
 }
@@ -83,9 +87,11 @@ type exportOptions struct {
 // export writes into o.Out the files of the module zip of the planned release
 // of the module in o.Module, and returns the go.sum hashes of the version.
 //
-// The release commit is the last commit reachable from HEAD that touched the
-// plan; neither HEAD nor a branch has to be it, since a mirror is pushed after
-// the release is tagged. Everything is read from git at that commit: the plan,
+// The release commit is o.Commit when it is given, else the last commit
+// reachable from HEAD that touched the plan; neither HEAD nor a branch has to
+// be it, since a mirror is pushed after the release is tagged. Only o.Commit
+// reaches a release a later one has overwritten in the plan, as a ship step
+// retried after another release merged needs. Everything is read from git at that commit: the plan,
 // the configuration, the workspace, and the module's files, archived with git
 // as the go command archives them. The module directory's tree there must be
 // the tree the plan recorded, whether or not the version is tagged yet, and
@@ -96,7 +102,9 @@ type exportOptions struct {
 // The zip is unpacked into o.Out without its "<module>@<version>/" prefix
 // and without file modes. A write that fails part way removes every file and
 // directory export created. A module the plan does not release is no error:
-// nothing is written and Released is false.
+// nothing is written and Released is false, unless o.Commit names the release
+// commit: a plan that does not release the module there is a [CodePlan] error,
+// since the caller asked for that release.
 func export(g git.Git, run git.Runner, o exportOptions) (Export, error) {
 	if o.Module == "" || o.Out == "" {
 		return Export{}, &output.Error{Code: CodeUsage, Message: "--module and --out are both required"}
@@ -109,7 +117,7 @@ func export(g git.Git, run git.Runner, o exportOptions) (Export, error) {
 	if err := emptyOut(o.Out); err != nil {
 		return Export{}, err
 	}
-	commit, f, ws, err := releasePlan(g)
+	commit, f, ws, err := releasePlan(g, o.Commit)
 	if err != nil {
 		return Export{}, err
 	}
@@ -127,6 +135,9 @@ func export(g git.Git, run git.Runner, o exportOptions) (Export, error) {
 	rep := Export{Path: m.Dir, Module: m.Name, Commit: commit, Out: o.Out, DryRun: dry}
 	i := slices.IndexFunc(f.Releases, func(r planfile.Release) bool { return r.Path == m.Dir })
 	if i < 0 {
+		if o.Commit != "" {
+			return Export{}, &output.Error{Code: CodePlan, Message: fmt.Sprintf("%s at %s does not release %s", planfile.FileName, commit, m.Dir)}
+		}
 		return rep, nil
 	}
 	r := f.Releases[i]
@@ -170,18 +181,22 @@ func emptyOut(out string) error {
 }
 
 // releasePlan returns the release commit, the plan it holds, and the
-// workspace at it, the plan checked against the workspace.
-func releasePlan(g git.Git) (string, planfile.File, *workspace.Workspace, error) {
-	files, err := g.ListTree("HEAD", path.Dir(planfile.FileName))
+// workspace at it, the plan checked against the workspace. The release commit
+// is commit when it is not empty, else the last commit that touched the plan
+// at HEAD.
+func releasePlan(g git.Git, commit string) (string, planfile.File, *workspace.Workspace, error) {
+	rev := cmp.Or(commit, "HEAD")
+	files, err := g.ListTree(rev, path.Dir(planfile.FileName))
 	if err != nil {
-		return "", planfile.File{}, nil, &output.Error{Code: CodeGit, Message: fmt.Sprintf("look for %s at HEAD: %v", planfile.FileName, err)}
+		return "", planfile.File{}, nil, &output.Error{Code: CodeGit, Message: fmt.Sprintf("look for %s at %s: %v", planfile.FileName, rev, err)}
 	}
 	if !slices.Contains(files, planfile.FileName) {
-		return "", planfile.File{}, nil, &output.Error{Code: CodePlan, Message: fmt.Sprintf("HEAD has no %s: there is no release to export", planfile.FileName)}
+		return "", planfile.File{}, nil, &output.Error{Code: CodePlan, Message: fmt.Sprintf("%s has no %s: there is no release to export", rev, planfile.FileName)}
 	}
-	commit, err := g.LastCommitTouching(planfile.FileName, "HEAD")
-	if err != nil {
-		return "", planfile.File{}, nil, &output.Error{Code: CodeGit, Message: fmt.Sprintf("find the release commit: %v", err)}
+	if commit == "" {
+		if commit, err = g.LastCommitTouching(planfile.FileName, "HEAD"); err != nil {
+			return "", planfile.File{}, nil, &output.Error{Code: CodeGit, Message: fmt.Sprintf("find the release commit: %v", err)}
+		}
 	}
 	read := func(name string) ([]byte, error) {
 		data, err := g.ShowFile(commit, name)

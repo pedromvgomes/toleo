@@ -117,8 +117,15 @@ func newMirrorRepo(t *testing.T, o mirrorOptions) mirrorRepo {
 // export exports module into out, a directory that does not exist yet.
 func (m mirrorRepo) export(t *testing.T, module string, eff output.Effects) (Export, string, error) {
 	t.Helper()
+	return m.exportAt(t, module, "", eff)
+}
+
+// exportAt is export from the release commit rev, "" for the last commit
+// that touched the plan.
+func (m mirrorRepo) exportAt(t *testing.T, module, rev string, eff output.Effects) (Export, string, error) {
+	t.Helper()
 	out := filepath.Join(t.TempDir(), "mirror")
-	rep, err := export(m.git, m.repo.Runner(), exportOptions{Dir: m.repo.Path(), Module: module, Out: out, Effects: eff})
+	rep, err := export(m.git, m.repo.Runner(), exportOptions{Dir: m.repo.Path(), Module: module, Out: out, Commit: rev, Effects: eff})
 	return rep, out, err
 }
 
@@ -263,6 +270,49 @@ func TestExportOfAModuleThePlanDoesNotReleaseWritesNothing(t *testing.T) {
 	if _, err := os.Stat(out); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("out exists: %v", err)
 	}
+}
+
+// laterRelease commits a plan that releases only b, as a release that merged
+// after the one in m.commit does.
+func (m mirrorRepo) laterRelease(t *testing.T) {
+	t.Helper()
+	m.repo.Write(planfile.FileName, "version: 1\nreleases:\n"+
+		"  - path: b\n    module: example.com/b\n    version: v0.3.0\n    level: 0\n    tree: "+m.repo.Run("rev-parse", "HEAD:b")+"\n    reason: changed\n")
+	m.repo.Commit("chore(release): b", ".")
+}
+
+func TestExportWithACommitReadsThatReleaseAfterALaterOneMerged(t *testing.T) {
+	m := newMirrorRepo(t, mirrorOptions{})
+	m.laterRelease(t)
+	rep, out, err := m.exportAt(t, "a", m.commit, output.Real{})
+	if err != nil || !rep.Released || rep.Commit != m.commit || rep.Version != "v0.2.0" || len(readTree(t, out)) == 0 {
+		t.Errorf("report = %+v, %v; want a written from %s", rep, err, m.commit)
+	}
+}
+
+func TestExportWithoutACommitReadsTheLatestRelease(t *testing.T) {
+	m := newMirrorRepo(t, mirrorOptions{})
+	m.laterRelease(t)
+	rep, _, err := m.export(t, "a", output.Real{})
+	if err != nil || rep.Released {
+		t.Errorf("report = %+v, %v; want nothing exported for a module the latest plan does not release", rep, err)
+	}
+}
+
+func TestExportWithACommitRefusesAPlanThatDoesNotReleaseTheModule(t *testing.T) {
+	m := newMirrorRepo(t, mirrorOptions{})
+	_, out, err := m.exportAt(t, "e", m.commit, output.Real{})
+	wantCode(t, err, CodePlan, "does not release e")
+	if _, err := os.Stat(out); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("out exists: %v", err)
+	}
+}
+
+func TestExportWithACommitRefusesACommitWithoutAPlan(t *testing.T) {
+	m := newMirrorRepo(t, mirrorOptions{})
+	first := m.repo.Run("rev-list", "--max-parents=0", "HEAD")
+	_, _, err := m.exportAt(t, "a", strings.TrimSpace(first), output.Real{})
+	wantCode(t, err, CodePlan, "no "+planfile.FileName)
 }
 
 func TestExportDryRunWritesNothingAndReportsTheHashes(t *testing.T) {

@@ -395,7 +395,9 @@ rules, plus the repository root's `LICENSE` when the directory has none. The fil
 `git archive`, never from the working tree, and their modes are not carried. It refuses when the
 directory's tree at the release commit is not the one the plan recorded, or when `.gitattributes`
 makes the archived `go.mod` differ from the one git stores. A module the plan does not release
-writes nothing.
+writes nothing. `--commit` names the release commit instead, which a ship step retried after a later
+release merged needs, since the plan at `HEAD` is then the later release's; a plan at that commit
+that does not release the module is then the `plan` error.
 
 ```sh
 toleo go mirror export --module libs/foo --out ../foo-mirror
@@ -406,6 +408,7 @@ toleo go mirror export --module libs/foo --out ../foo-mirror --dry-run
 |---|---|
 | `--module` | The directory of the Go module to export, relative to the repository root. |
 | `--out` | The empty directory to write the module's files to, created when it does not exist. |
+| `--commit` | The release commit to export from, instead of the last commit that touched the plan. |
 | `--dry-run` | Write nothing and report the hashes. |
 | `--json` | Print the result as a JSON document. |
 
