@@ -198,8 +198,9 @@ contract:
 - **Release commit.** Pass the `commit` of the `pending` or `unfinished` entry as `--commit`. Without
   it the command exports the last release in the plan at `HEAD`, which is not the one a retried ship
   job is for once a later release has merged.
-- **Needs.** The ship job needs toleo installed and the release commit's objects (a checkout deep
-  enough to reach it), but no Go toolchain.
+- **Needs.** The ship job needs toleo installed and the release commit's objects, with one commit
+  of history behind it (a checkout of at least depth 2 at the release commit: with `--commit`, a
+  release commit that is the oldest commit of a shallow checkout is refused), but no Go toolchain.
 
 ### The validate scaffold
 

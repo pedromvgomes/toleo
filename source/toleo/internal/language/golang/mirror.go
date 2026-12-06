@@ -202,6 +202,11 @@ func releasePlan(g git.Git, commit string) (string, planfile.File, *workspace.Wo
 		return "", planfile.File{}, nil, &output.Error{Code: CodePlan, Message: fmt.Sprintf("%s has no %s: there is no release to export", rev, planfile.FileName)}
 	}
 	last, err := g.LastCommitTouching(planfile.FileName, rev)
+	var shallow *git.ShallowError
+	if commit != "" && errors.As(err, &shallow) {
+		return "", planfile.File{}, nil, &output.Error{Code: CodeGit, Message: fmt.Sprintf(
+			"--commit %s is the oldest commit of a shallow checkout, so whether it changed the plan cannot be read: fetch one more commit of history", commit)}
+	}
 	if err != nil {
 		return "", planfile.File{}, nil, &output.Error{Code: CodeGit, Message: fmt.Sprintf("find the release commit: %v", err)}
 	}

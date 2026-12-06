@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -323,6 +324,17 @@ func TestExportWithACommitReportsItAsAFullRevision(t *testing.T) {
 	if err != nil || rep.Commit != m.commit {
 		t.Errorf("report = %+v, %v; want commit %s", rep, err, m.commit)
 	}
+}
+
+func TestExportWithACommitRefusesAShallowCheckoutThatEndsAtIt(t *testing.T) {
+	m := newMirrorRepo(t, mirrorOptions{})
+	clone := filepath.Join(t.TempDir(), "clone")
+	if out, err := exec.Command("git", "clone", "-q", "--depth", "2", "file://"+m.repo.Path(), clone).CombinedOutput(); err != nil {
+		t.Fatalf("git clone: %v: %s", err, out)
+	}
+	g := git.NewWithRunner(clone, git.RunGit)
+	_, _, _, err := releasePlan(g, m.commit)
+	wantCode(t, err, CodeGit, "oldest commit of a shallow checkout", "one more commit")
 }
 
 func TestExportWithACommitRefusesAnUnknownRevision(t *testing.T) {

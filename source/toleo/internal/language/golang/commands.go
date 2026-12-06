@@ -19,7 +19,7 @@ var (
 	// ModuleFlag names the directory of the module to export.
 	ModuleFlag = spec.StringFlag("module", "the directory of the Go module to export, relative to the repository root")
 	// CommitFlag names the release commit.
-	CommitFlag = spec.StringFlag("commit", "the release commit to export from, instead of the last commit that touched the plan")
+	CommitFlag = spec.StringFlag("commit", "the release commit to export from, instead of the last commit that touched the plan; it must be one")
 	// OutFlag names the directory the module's files are written to.
 	OutFlag = spec.StringFlag("out", "the empty directory to write the module's files to, created when it does not exist")
 )
