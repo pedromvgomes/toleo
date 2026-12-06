@@ -10,7 +10,7 @@ A successful command prints:
 
 ```json
 {
-  "schema": 9,
+  "schema": 10,
   "command": "graph",
   "data": {}
 }
@@ -18,7 +18,7 @@ A successful command prints:
 
 | Field | Type | Meaning |
 |---|---|---|
-| `schema` | integer | The version of the JSON interface. Currently `9`. |
+| `schema` | integer | The version of the JSON interface. Currently `10`. |
 | `command` | string | The command's name: `init`, `graph`, `status`, `check`, `verify`, `release`, `exec`, `publish`, `repo sync` or `repo check`. |
 | `data` | object | The command's result, described per command below. |
 
@@ -26,7 +26,7 @@ A failed command prints an error envelope in place of `data` and exits non-zero:
 
 ```json
 {
-  "schema": 9,
+  "schema": 10,
   "command": "publish",
   "error": {
     "message": "tag libs/foo/v1.2.3 already exists on another commit",
@@ -298,7 +298,7 @@ Each verified version has `tag`, `language` (the module's language, `go` or `typ
 
 | Language | Fields | `matches` is true when |
 |---|---|---|
-| `go` | `sum` (the hash of the module zip) and `gomod_sum` (the hash of the `go.mod`) | every `go.sum` line of the version in a workspace dependent at the release commit holds these hashes |
+| `go` | `sum` (the hash of the module zip) and `gomod_sum` (the hash of the `go.mod`) | the hashes the go command downloads equal the ones computed from the release commit, and every `go.sum` line of the version in a workspace dependent at the release commit holds them; a module with no workspace dependent is checked against the release commit alone |
 | `typescript` | `registry` (the registry that serves the version) and, when the registry records one, `git_head` (the commit it was built from) | the registry serves the version and records no `git_head` or the release commit; it has no `sum` or `gomod_sum` |
 
 Only the modules whose distribution is `registry` are verified; a `tag` or `assets` module is not

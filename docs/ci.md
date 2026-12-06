@@ -79,7 +79,7 @@ The finding is for a release pull request that edits `.toleo.yaml` or a module w
 A language reports the toolchain its stages need, and `toleo graph --json` carries it as
 `toolchain` for each module. The GitHub renderer maps the name to a setup step: `go` is a pinned
 `actions/setup-go`. Only the `announce` job of a module with a toolchain gets the step, since
-`publish --verify` is the one toleo step that runs the language's own command. The version is not
+`publish --verify` is the one toleo step that runs the language's own command. For a Go module it compares the hashes the go command downloads with those toleo computes from the release commit, so a module no other module depends on is checked too. The version is not
 rendered into the workflow. A step before the setup reads it when the job runs, from
 `toleo graph --json`, with the module's path passed through `env:`, so a change of the `go`
 directive is no drift. A toolchain the renderer has no setup for fails `repo sync` and `repo check`

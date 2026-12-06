@@ -216,8 +216,10 @@ A module that sets `float_major` then has its floating major tag moved to the re
 
 With `--verify`, it then proves that every version the run released is what consumers get, for each
 module whose distribution is `registry`. A Go module resolves from its origin, retried until
-`--timeout`, with `go.sum` hashes equal to those its release commit records in its workspace
-dependents. A TypeScript package is looked up on its registry, the `publishConfig.registry` of its
+`--timeout`, with `go.sum` hashes equal to those computed from its release commit (its directory and the root
+`LICENSE`, zipped as the go command does), and to the lines its release commit records in its
+workspace dependents; a module with no dependent is checked against the release commit alone. A mismatch is not
+retried. A TypeScript package is looked up on its registry, the `publishConfig.registry` of its
 `package.json` or else `https://registry.npmjs.org`, retried until `--timeout`; it passes when the
 registry serves the version and, if the registry records a `gitHead` for it, `gitHead` is the release
 commit. `NPM_TOKEN`, when set, is sent as a bearer token to the one registry `NPM_REGISTRY` names, else npmjs.org, over `https` or to a loopback host only, and a registry that
@@ -291,7 +293,7 @@ toleo publish --assets dist --module services/b
 | `--assets` | Tag the pending versions and attach the files of `<dir>/<tag>/` to each pending or unfinished tag's draft Release, publishing none. |
 | `--finalize` | Publish the Release of every tag whose Release is a draft or missing, or of `--tags`, then move the floating tags. |
 | `--module` | With `--assets` or `--finalize`, publish only the planned release of the module in this directory, once the planned releases it requires are tagged. |
-| `--verify` | Verify that every version this run released is on its registry and matches its release: the `go.sum` lines of a Go module, the commit of a TypeScript package. |
+| `--verify` | Verify that every version this run released is on its registry and matches its release: the hashes computed from the release commit for a Go module, the commit of a TypeScript package. |
 | `--build` | When verifying, also build every released dependent with a clean module cache. Needs HEAD checked out at the release commit of every tag. |
 | `--verify-only` | Publish nothing and verify the versions of `--tags`. |
 | `--tags` | The tags `--verify-only` verifies or `--finalize` publishes, separated by commas. |

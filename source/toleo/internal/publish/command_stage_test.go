@@ -411,12 +411,12 @@ func TestPublishFinalizeVerifiesWhatItPublished(t *testing.T) {
 	if got := f.run(t, "--assets", t.TempDir()); got.code != 0 {
 		t.Fatalf("--assets = %+v", got)
 	}
-	run := &fakeGo{respond: releasedServed}
+	run := &fakeGo{respond: f.served()}
 	got := execute(t, f.verifyDeps(t, run, newClock()), f.repo.Path(), nil, "--finalize", "--verify", "--build", "--json")
 	if got.code != 0 {
 		t.Fatalf("run = %+v", got)
 	}
-	golden(t, "finalize-verify.json", got.stdout)
+	golden(t, "finalize-verify.json", f.placeholders(got.stdout))
 	if downloads := run.downloads(); len(downloads) != 2 || downloads[0].Args[3] != "example.com/a@v0.2.0" {
 		t.Errorf("downloads = %+v, want the two published versions", downloads)
 	}
@@ -427,7 +427,7 @@ func TestPublishFinalizeBuildRefusesBeforePublishingWhenHeadIsNotTheReleaseCommi
 	if got := f.run(t, "--assets", t.TempDir()); got.code != 0 {
 		t.Fatalf("--assets = %+v", got)
 	}
-	run := &fakeGo{respond: releasedServed}
+	run := &fakeGo{respond: f.served()}
 	got := execute(t, f.verifyDeps(t, run, newClock()), f.repo.Path(), nil, "--finalize", "--verify", "--build", "--json")
 	if got.code == 0 || !strings.Contains(got.stdout, `"code": "usage"`) || !strings.Contains(got.stdout, f.merged) {
 		t.Errorf("run = %+v, want the usage error naming the release commit", got)
