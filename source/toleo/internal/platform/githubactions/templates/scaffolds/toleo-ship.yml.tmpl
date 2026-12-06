@@ -20,6 +20,9 @@
 #   file declares no `permissions:` of its own, so that grant is what its jobs get: to publish
 #   with `id-token: write` or upload to a Release with `contents: write`, add the permission to
 #   pipeline.stages.ship and run `toleo repo sync`.
+# - A step that exports a Go module for its mirror, `toleo go mirror export`, passes the `commit` of
+#   the module's `pending` or `unfinished` entry as `--commit`, so a run repeated after a later
+#   release merged still exports the release it is for.
 # - It is idempotent. A run that fails is finished by running toleo.yml again, which ships every
 #   unfinished release again, so a step that already succeeded must succeed again.
 # - It may attach more files to a draft Release, as `gh release upload <tag> <file> --clobber`,

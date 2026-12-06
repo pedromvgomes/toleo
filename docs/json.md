@@ -318,6 +318,26 @@ commit that merged the plan, which the tag points to or is to point to. Both lis
 empty, not null, when there is nothing to do. A token that cannot see draft Releases reads a draft
 as missing, which is unfinished all the same.
 
+## `go mirror export`
+
+Error codes: `usage` (a missing flag, an `--out` that is not an empty directory, or a module that is
+not a Go module of the workspace served from a registry, or sits at the root), `git`, `plan` (the
+release plan is missing, does not parse or does not agree with the workspace at the release commit)
+and `drift` (the module's tree at the release commit is not the one the plan hashed, or the archive
+converts its `go.mod`).
+
+| Field | Type | Meaning |
+|---|---|---|
+| `path` | string | The module directory, relative to the repository root. |
+| `module` | string | The module path. |
+| `version` | string | The planned version, empty when `released` is false. |
+| `commit` | string | The release commit the files are read at. |
+| `out` | string | The directory the files are written to. |
+| `released` | boolean | True when the plan releases the module. When false, nothing is written and the hash fields are empty. |
+| `dry_run` | boolean | True under `--dry-run`, when nothing was written. |
+| `sum` | string | The `go.sum` line of the module zip, `<module> <version> h1:...`, empty when `released` is false. |
+| `gomod_sum` | string | The `go.sum` line of its `go.mod`, `<module> <version>/go.mod h1:...`, empty when `released` is false. |
+
 ## `repo check`
 
 Error codes: `config`, `workspace` (a manifest that cannot be loaded, or two modules whose paths give one job id), `repository` (neither the CI platform nor the `origin` remote names the repository), `drift` (a file is drifted, missing or outdated; `data` is printed first).

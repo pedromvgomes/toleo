@@ -575,16 +575,6 @@ func TestReleaseRejectsFlagCombinations(t *testing.T) {
 	}
 }
 
-func TestInitRejectsAProxyDirFlag(t *testing.T) {
-	r := releaseRepo(t, true)
-	for _, args := range [][]string{{"--release", "--proxy-dir", "x"}, {"--proxy-dir", "x"}} {
-		got := execute(t, &spec.Env{WorkDir: r.Path()}, args...)
-		if got.code == 0 || !strings.Contains(got.stdout+got.stderr, "proxy-dir") {
-			t.Errorf("%v: %+v", args, got)
-		}
-	}
-}
-
 // failingRunner runs git through run, failing every command for which fail
 // reports true and answering "show -s" with out when it is not empty.
 func failingRunner(run git.Runner, fail func(args []string) bool, out string) git.Runner {

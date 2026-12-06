@@ -348,7 +348,7 @@ func TestCheckRunsTheWorkspaceChecks(t *testing.T) {
 
 func TestHelpListsEveryCommand(t *testing.T) {
 	got := run(t, testDeps(t, newServer(t)), "--help")
-	for _, name := range []string{"version", "update", "init", "graph", "status", "check", "verify", "release", "exec", "publish", "repo"} {
+	for _, name := range []string{"version", "update", "init", "graph", "status", "check", "verify", "release", "exec", "publish", "repo", "go"} {
 		if !strings.Contains(got.stdout, "\n  "+name+" ") {
 			t.Errorf("help lacks %q:\n%s", name, got.stdout)
 		}
@@ -519,5 +519,17 @@ func TestTheAppLoadsATypeScriptPackageAndRunsItsStages(t *testing.T) {
 	}
 	if _, ok := language.StagesFor(config.LanguageTypeScript); !ok {
 		t.Error("the App registers no stages for typescript")
+	}
+}
+
+func TestOnlyGoHasACommandGroup(t *testing.T) {
+	d := testDeps(t, newServer(t))
+	if got := run(t, d, "go", "mirror", "export", "--help"); got.code != 0 {
+		t.Errorf("go mirror export --help exit code = %d, stderr %q; want 0", got.code, got.stderr)
+	}
+	for _, name := range []string{"generic", "typescript"} {
+		if got := run(t, d, name); got.code == 0 {
+			t.Errorf("toleo %s exit code = 0, want an unknown command; stdout %q", name, got.stdout)
+		}
 	}
 }

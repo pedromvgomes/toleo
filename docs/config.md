@@ -302,6 +302,23 @@ A `typescript` package takes its default from its manifest: `tag` when `private`
 private package is never published, and `registry` otherwise. Declaring `registry` for a private
 package is an error.
 
+### A Go module behind a mirror
+
+A mirror is a repository that holds one module at its root, which the module's import path points
+at. Its contract with the monorepo:
+
+- At each version the mirror holds exactly the files `toleo go mirror export` writes, which are the
+  files of the module zip toleo hashed for the release. Anything else in a mirror's tree makes the
+  go command's hashes differ from the `go.sum` lines toleo recorded.
+- The module's directory is exported at the release commit, plus the repository root's `LICENSE`
+  when the directory has no `LICENSE` of its own.
+- The bytes are reproduced without the monorepo's `.gitattributes`, since the mirror does not have
+  it. A `go.mod` that the attributes convert (for instance a line-ending or filter attribute) is
+  refused with `drift`, because the mirror would hold other bytes than the ones hashed.
+- File modes are not carried: the go command's zip does not record them.
+
+See [`toleo go mirror export`](commands.md#toleo-go-mirror-export).
+
 ## Errors
 
 A problem is reported with the line it is on. Examples of messages:

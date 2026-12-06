@@ -183,6 +183,25 @@ contract:
 - **Idempotent.** A run that fails is finished by running the workflow again, which ships every
   unfinished release again, so a step that already succeeded must succeed again.
 
+#### A mirror in the ship step
+
+A Go module served through a mirror ships by running `toleo go mirror export --module <dir> --out
+<dir>` in the ship scaffold and committing and tagging the result in the mirror repository. The
+contract:
+
+- **Exact files.** At each version the mirror holds exactly the exported files, no more: the module
+  directory at the release commit, plus the repository root's `LICENSE` when the directory has
+  none.
+- **No `.gitattributes`.** The exported bytes are reproduced without the monorepo's
+  `.gitattributes`, and a `go.mod` the attributes convert is refused with `drift`.
+- **No modes.** File modes are not carried.
+- **Release commit.** Pass the `commit` of the `pending` or `unfinished` entry as `--commit`. Without
+  it the command exports the last release in the plan at `HEAD`, which is not the one a retried ship
+  job is for once a later release has merged.
+- **Needs.** The ship job needs toleo installed and the release commit's objects, with one commit
+  of history behind it (a checkout of at least depth 2 at the release commit: with `--commit`, a
+  release commit that is the oldest commit of a shallow checkout is refused), but no Go toolchain.
+
 ### The validate scaffold
 
 `toleo-validate.yml` keeps `on: workflow_call` and declares no inputs. `toleo.yml` calls it once for

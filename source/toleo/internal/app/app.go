@@ -93,7 +93,7 @@ func Production() Deps {
 	return Deps{Build: buildinfo.Read()}
 }
 
-// New returns toleo's App, holding "version", "update", "completion", "init", "graph", "status", "check", "verify", "release", "exec", "publish" and "repo", with
+// New returns toleo's App, holding "version", "update", "completion", "init", "graph", "status", "check", "verify", "release", "exec", "publish", "repo" and "go", with
 // the background update check around every command not annotated
 // [spec.SkipUpdateCheck]. A development build, whose version is not a release,
 // starts no background check, and "update" refuses it.
@@ -124,6 +124,9 @@ func newApp(d Deps, updateCfg update.Config) *cli.App {
 	a.Add(statuscmd.Command())
 	language.RegisterLoader(gomod.Loader{})
 	language.RegisterStages(config.LanguageGo, golang.Stages{})
+	for _, cmd := range golang.Commands() {
+		a.Add(cmd)
+	}
 	language.RegisterLoader(generic.Loader{})
 	language.RegisterStages(config.LanguageGeneric, generic.Stages{})
 	language.RegisterLoader(typescript.Loader{})
