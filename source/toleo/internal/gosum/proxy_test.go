@@ -308,3 +308,73 @@ func TestSeededProxyServesTheGoCommand(t *testing.T) {
 		}
 	}
 }
+
+// TestSeededProxyServesAVanityPathModuleToItsDependent releases hatua.dev/go from go/, a
+// directory unrelated to its module path that the monorepo tags as go/vX.Y.Z, and builds
+// hatua.dev/runner in runner/ against it with GOWORK=off under -mod=readonly. The proxy is
+// keyed by module path and version alone, so neither the directory nor the tag prefix reaches
+// what the go command downloads, and the go.sum lines UpdateSums writes are the ones it checks.
+func TestSeededProxyServesAVanityPathModuleToItsDependent(t *testing.T) {
+	goRun, ok := execGo()
+	if !ok {
+		t.Skip("no go binary on PATH")
+	}
+	const (
+		pathGo     = "hatua.dev/go"
+		pathRunner = "hatua.dev/runner"
+		mainRunner = "package main\n\nimport \"hatua.dev/go\"\n\nfunc main() { println(hatua.Hello()) }\n"
+	)
+	goModRunner := "module " + pathRunner + "\n\ngo 1.22\n\nrequire " + pathGo + " v0.2.0\n"
+	r := gittest.NewRepo(t)
+	r.Write("go/go.mod", "module "+pathGo+"\n\ngo 1.22\n")
+	r.Write("go/hatua.go", "package hatua\n\nfunc Hello() string { return \"hi\" }\n")
+	r.Write("runner/go.mod", goModRunner)
+	r.Write("runner/main.go", mainRunner)
+	r.Commit("feat: modules", ".")
+	r.Tag("go/v0.1.0")
+	r.Tag("runner/v0.1.0")
+
+	fsys, err := Archive(r.Path(), "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	goModGo, err := r.Git().ShowFile("HEAD", "go/go.mod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := t.TempDir()
+	if err := SeedProxy(proxy, []Planned{{Path: pathGo, Version: "v0.2.0", Dir: "go", Time: commitTime, GoMod: goModGo}}, fsys); err != nil {
+		t.Fatal(err)
+	}
+	zipHash, modHash, err := Hashes(filepath.Join(proxy, "hatua.dev", "go", "@v", "v0.2.0.zip"), goModGo)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runner := filepath.Join(t.TempDir(), "runner")
+	mkdir(t, runner)
+	goSum := UpdateSums(nil, []Entry{{Module: pathGo, Version: "v0.2.0", ZipHash: zipHash, ModHash: modHash}})
+	for name, data := range map[string]string{"go.mod": goModRunner, "go.sum": string(goSum), "main.go": mainRunner} {
+		if err := os.WriteFile(filepath.Join(runner, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var env []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GIT_") {
+			env = append(env, kv)
+		}
+	}
+	env = append(env, "GOFLAGS=-mod=readonly -modcacherw", "GOENV=off", "GOTOOLCHAIN=local", "GOWORK=off",
+		"GOSUMDB=off", "GOPRIVATE=", "GONOPROXY=", "GONOSUMDB=", "GOINSECURE=",
+		"GOPROXY=file://"+filepath.ToSlash(proxy), "GOMODCACHE="+t.TempDir())
+	if out, err := goRun(runner, env, "build", "./..."); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	if g := readFile(t, runner, "go.mod"); g != goModRunner {
+		t.Errorf("go.mod changed: %q", g)
+	}
+	if g := readFile(t, runner, "go.sum"); g != string(goSum) {
+		t.Errorf("go.sum changed: %q", g)
+	}
+}
