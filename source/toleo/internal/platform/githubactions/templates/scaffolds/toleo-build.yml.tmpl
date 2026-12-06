@@ -28,6 +28,9 @@
 #   stops the release before any tag exists. A build that declares no output, or whose output is
 #   not a JSON array, is refused the same way. `upload-artifact` skips hidden files by default,
 #   so a dotfile listed here never arrives.
+# - It concludes `success` for every module the plan lists, a module it has nothing to build for
+#   included. The tag stage runs only after the module's build succeeded, so a build whose jobs
+#   all skip stops the module's release as a failed build would.
 #
 # The steps of a build, for one release commit:
 #

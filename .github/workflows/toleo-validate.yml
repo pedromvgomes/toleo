@@ -1,7 +1,7 @@
 # toleo-validate — this file is yours.
 # toleo created it once and will never modify or delete it again.
 #
-# toleo-scaffold-contract: 1
+# toleo-scaffold-contract: 2
 #
 # The validate stage of the toleo pipeline: this repository's own checks of a release. toleo.yml
 # calls it once for each release pull request, after the pull request passed `toleo check

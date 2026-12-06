@@ -11,9 +11,12 @@ import (
 const ManagedMarker = "Managed by toleo"
 
 // ScaffoldContract is the version of the contract between the managed files and the scaffolds
-// they call: the inputs the scaffolds receive and what they must do with them. A scaffold names
-// the version it was written for with [ContractLine].
-const ScaffoldContract = 1
+// they call: the inputs the scaffolds receive and what they must do with them. The build and ship
+// scaffolds conclude `success` for every module the plan lists, those with nothing to do
+// included: the stage after them runs only on its predecessor's success, so a scaffold that skips
+// stops the module's release as a failure would. A scaffold names the version it was written for
+// with [ContractLine].
+const ScaffoldContract = 2
 
 const contractKey = "toleo-scaffold-contract"
 

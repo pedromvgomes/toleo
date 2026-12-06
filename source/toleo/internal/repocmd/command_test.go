@@ -678,7 +678,7 @@ func TestAScaffoldThatNamesAnotherContractIsOutdatedAndCheckNamesIt(t *testing.T
 		dir := synced(t)
 		write(t, dir, shipPath, content.body)
 		r := runIn(t, dir, "check")
-		for _, want := range []string{"1 of 5 file(s) need changing", shipPath, content.have, "contract 1", "by hand"} {
+		for _, want := range []string{"1 of 5 file(s) need changing", shipPath, content.have, "contract 2", "by hand"} {
 			if r.code == 0 || !strings.Contains(r.stderr, want) {
 				t.Errorf("%s: exit %d, stderr %q does not contain %q", name, r.code, r.stderr, want)
 			}

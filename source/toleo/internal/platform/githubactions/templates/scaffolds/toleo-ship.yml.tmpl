@@ -25,6 +25,9 @@
 #   release merged still exports the release it is for.
 # - It is idempotent. A run that fails is finished by running toleo.yml again, which ships every
 #   unfinished release again, so a step that already succeeded must succeed again.
+# - It concludes `success` for every module the plan lists, a module it has nothing to ship for
+#   included. The announce stage runs only after the module's ship succeeded, so a ship whose jobs
+#   all skip stops the module's release as a failed ship would.
 # - It may attach more files to a draft Release, as `gh release upload <tag> <file> --clobber`,
 #   which needs `contents: write` in pipeline.stages.ship.
 name: toleo-ship
