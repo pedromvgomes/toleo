@@ -164,3 +164,26 @@ func TestSlug(t *testing.T) {
 		}
 	}
 }
+
+func TestFromWorkspaceChainsVanityPathModulesWithDifferingPrefixes(t *testing.T) {
+	languagetest.Use(t, gomod.Loader{})
+	cfg := config.Config{Modules: []config.Module{
+		{Path: "go", TagPrefix: "go/"},
+		{Path: "runner", TagPrefix: "runner/"},
+	}}
+	ws, err := workspace.Load(fstest.MapFS{
+		"go/go.mod":     gomodFile("go.example.dev/hatua"),
+		"runner/go.mod": gomodFile("go.example.dev/hatua/runner", "go.example.dev/hatua"),
+	}, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := FromWorkspace(cfg, ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{"go": {}, "runner": {"go"}}
+	if got := requires(m); !reflect.DeepEqual(got, want) {
+		t.Errorf("requires = %v, want %v", got, want)
+	}
+}
