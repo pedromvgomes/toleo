@@ -43,20 +43,23 @@ the code `workspace`.
 
 Each job of a module waits for `plan`, for the module's previous stage, and for the job of the same
 stage of every module it requires, transitively. It runs when the plan lists the module, when the
-module's own previous stage ended `success`, and when no job it waits for failed. `build` has no
-previous stage. A requirement's job may be skipped, since the plan does not list that module. The
-`if:` of `tag-libs-a`:
+module's own previous stage ended `success`, when the job of every requirement the plan lists ended
+`success` at that stage, and when no job it waits for failed. `build` has no previous stage. A
+requirement the plan does not list has its jobs skipped, and that skip does not stop its
+dependents. The `if:` of `tag-libs-b`, where `libs/b` requires `libs/a`:
 
 ```yaml
-if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-libs-a.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'libs/a') }}
+if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-libs-b.result == 'success' && (needs.tag-libs-a.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'libs/a')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'libs/b') }}
 ```
 
 The `plan` term keeps the jobs out of a pull request run, where `plan` is skipped and has no
-outputs. So a failed requirement stops its dependents and nothing else, and a requirement the plan does not
-list does not stop them: the status function keeps a skipped requirement from skipping its
-dependents. A module's own previous stage that was skipped or failed stops the module's later
-stages, so a scaffold that skips is read as an upstream failure. A release can stop part way, with some modules tagged and others not; the next run
-finishes it, below.
+outputs. The status function keeps a skipped job from skipping the jobs that wait for it, so the
+gate itself decides what a skip means. A requirement the plan lists must have succeeded at the same
+stage, so a requirement whose stage failed or was skipped stops its dependents at that stage; one
+the plan does not list may be skipped. A failed job stops only the jobs that wait for it. A
+module's own previous stage that was skipped or failed stops the module's later stages, so a
+scaffold that skips is read as an upstream failure. A release can stop part way, with some modules
+tagged and others not; the next run finishes it, below.
 
 The `plan` job reads `toleo publish --plan --json` and writes the outputs `modules` (the paths
 pending or unfinished) and `pending-<id>` and `unfinished-<id>` for each module, which the module's

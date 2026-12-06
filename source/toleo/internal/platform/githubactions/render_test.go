@@ -247,6 +247,10 @@ func TestEveryModuleHasAChainWaitingForItsRequirements(t *testing.T) {
 	model := diamond()
 	w := workflowOf(t, model)
 	stages := []string{"build", "tag", "ship", "announce"}
+	paths := map[string]string{}
+	for _, m := range model.Modules {
+		paths[m.ID] = m.Path
+	}
 	for _, m := range model.Modules {
 		for i, stage := range stages {
 			j, ok := w.Jobs[stage+"-"+m.ID]
@@ -266,6 +270,9 @@ func TestEveryModuleHasAChainWaitingForItsRequirements(t *testing.T) {
 			own := ""
 			if i > 0 {
 				own = "needs." + stages[i-1] + "-" + m.ID + ".result == 'success' && "
+			}
+			for _, r := range m.Requires {
+				own += "(needs." + stage + "-" + r + ".result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), '" + paths[r] + "')) && "
 			}
 			wantIf := "${{ !cancelled() && needs.plan.result == 'success' && " + own + "!contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), '" + m.Path + "') }}"
 			if j.If != wantIf {
