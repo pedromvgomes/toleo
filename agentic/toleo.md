@@ -256,8 +256,10 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   is a successful run with nothing to do, and a path outside the workspace is `usage`.
   `--verify` (verify.go) proves each released version is what consumers get, through the `Verify`
   stage of its language (for Go in `internal/language/golang`): it resolves with
-  `GOPROXY=direct`, polled with backoff until `--timeout`, and its hashes must equal the go.sum
-  lines its release commit records in the workspace dependents. For TypeScript
+  `GOPROXY=direct`, polled with backoff until `--timeout`, and its downloaded hashes must equal
+  the ones computed from its release commit (the module directory and the root LICENSE, zipped as
+  the go command does) and the go.sum lines the commit records in the workspace dependents, so a
+  module with no dependent is checked too; a mismatch is never retried. For TypeScript
   (`internal/language/typescript`) a `registry` package is looked up on its registry
   (`publishConfig.registry`, else npmjs.org) with the same backoff, `NPM_TOKEN` sent as a bearer
   token to `NPM_REGISTRY` (default npmjs.org) only, and passes when its `gitHead`, if the registry records one, is the release commit; the
