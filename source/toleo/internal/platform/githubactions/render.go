@@ -103,7 +103,10 @@ type entry struct {
 type moduleData struct {
 	ID            string
 	Path          string
-	Gate          string
+	BuildGate     string
+	TagGate       string
+	ShipGate      string
+	AnnounceGate  string
 	BuildNeeds    string
 	TagNeeds      string
 	ShipNeeds     string
@@ -157,6 +160,10 @@ type chain struct {
 func buildData(model pipeline.Model, in platform.RenderInput) (templateData, error) {
 	chains := make([]chain, len(model.Modules))
 	mods := make([]moduleData, len(model.Modules))
+	paths := map[string]string{}
+	for _, m := range model.Modules {
+		paths[m.ID] = m.Path
+	}
 	for i, m := range model.Modules {
 		chains[i] = chain{ID: m.ID, Path: m.Path}
 		var setup *toolchainSetup
@@ -167,11 +174,28 @@ func buildData(model pipeline.Model, in platform.RenderInput) (templateData, err
 			}
 			setup = &s
 		}
-		gate := "${{ !cancelled() && needs.plan.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), " + exprString(m.Path) + ") }}"
+		// gate is the condition of a stage: the plan succeeded, for every stage after build the
+		// module's previous stage succeeded, every requirement the plan lists succeeded at the
+		// same stage, no needed job failed, and the plan lists the module. A requirement the plan
+		// does not list is skipped at every stage, which is indistinguishable from one whose stage
+		// was skipped by its own gate, so the plan decides which of the two a skip is.
+		gate := func(prev, stage string) string {
+			own := ""
+			if prev != "" {
+				own = "needs." + prev + "-" + m.ID + ".result == 'success' && "
+			}
+			for _, r := range m.Requires {
+				own += "(needs." + stage + "-" + r + ".result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), " + exprString(paths[r]) + ")) && "
+			}
+			return "${{ !cancelled() && needs.plan.result == 'success' && " + own + "!contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), " + exprString(m.Path) + ") }}"
+		}
 		mods[i] = moduleData{
 			ID:            m.ID,
 			Path:          yamlScalar(m.Path),
-			Gate:          yamlScalar(gate),
+			BuildGate:     yamlScalar(gate("", "build")),
+			TagGate:       yamlScalar(gate("build", "tag")),
+			ShipGate:      yamlScalar(gate("tag", "ship")),
+			AnnounceGate:  yamlScalar(gate("ship", "announce")),
 			BuildNeeds:    needs(m, "", "build"),
 			TagNeeds:      needs(m, "build-"+m.ID, "tag"),
 			ShipNeeds:     needs(m, "tag-"+m.ID, "ship"),

@@ -42,18 +42,24 @@ characters one hyphen, and `root` for `.`. Two paths that slug to one id fail `t
 the code `workspace`.
 
 Each job of a module waits for `plan`, for the module's previous stage, and for the job of the same
-stage of every module it requires, transitively. It runs when the plan lists the module, and when
-every job it waits for succeeded or was skipped:
+stage of every module it requires, transitively. It runs when the plan lists the module, when the
+module's own previous stage ended `success`, when the job of every requirement the plan lists ended
+`success` at that stage, and when no job it waits for failed. `build` has no previous stage. A
+requirement the plan does not list has its jobs skipped, and that skip does not stop its
+dependents. The `if:` of `tag-libs-b`, where `libs/b` requires `libs/a`:
 
 ```yaml
-if: ${{ !cancelled() && needs.plan.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'libs/a') }}
+if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-libs-b.result == 'success' && (needs.tag-libs-a.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'libs/a')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'libs/b') }}
 ```
 
 The `plan` term keeps the jobs out of a pull request run, where `plan` is skipped and has no
-outputs. So a failed requirement stops its dependents and nothing else, and a requirement the plan does not
-list does not stop them: the status function keeps a skipped requirement from skipping its
-dependents. A release can stop part way, with some modules tagged and others not; the next run
-finishes it, below.
+outputs. The status function keeps a skipped job from skipping the jobs that wait for it, so the
+gate itself decides what a skip means. A requirement the plan lists must have succeeded at the same
+stage, so a requirement whose stage failed or was skipped stops its dependents at that stage; one
+the plan does not list may be skipped. A failed job stops only the jobs that wait for it. A
+module's own previous stage that was skipped or failed stops the module's later stages, so a
+scaffold that skips is read as an upstream failure. A release can stop part way, with some modules
+tagged and others not; the next run finishes it, below.
 
 The `plan` job reads `toleo publish --plan --json` and writes the outputs `modules` (the paths
 pending or unfinished) and `pending-<id>` and `unfinished-<id>` for each module, which the module's
@@ -130,7 +136,7 @@ It has two forms, chosen when the pipeline is rendered:
 
 ### The scaffold contract
 
-Each scaffold carries one comment line, `# toleo-scaffold-contract: 1`, naming the version of the
+Each scaffold carries one comment line, `# toleo-scaffold-contract: 2`, naming the version of the
 contract between `toleo.yml` and the scaffolds: the inputs they receive and what they must do with
 them. `toleo repo check` reads the line of every scaffold that exists. A scaffold whose line is
 missing or names another version is `outdated`: `repo check` fails, naming the scaffold and the
@@ -152,6 +158,9 @@ fails `repo check` until its owner adds the line.
 - **No credentials.** `toleo.yml` passes it no secret, and it holds `contents: read` plus what
   `pipeline.stages.build.permissions` adds, none of it `write`. It declares no `permissions:` of
   its own.
+- **Always concludes.** It concludes `success` for every module the plan lists, even when it has
+  nothing to build: a build that skips or fails is an upstream failure, and the module's `tag`,
+  `ship` and `announce` stages do not run.
 - **The artifact.** It uploads one artifact, named by the input `artifact` (`toleo-assets-<id>`),
   laid out `<tag>/<files>`, such as `libs/a/v0.2.0/a_linux_amd64.tar.gz`. The module's `tag` job
   downloads it and attaches each tag's files to its draft Release. A module whose release is only
@@ -166,8 +175,8 @@ The `tag` job downloads the artifact with `continue-on-error: true`, since a mod
 nothing has none, and then runs a check that tells that case from a failed or partial download. It
 refuses to tag, and so creates no tag and no draft Release, unless the build's result is `success`,
 its `assets` output is a JSON array of strings, and the regular files under the download directory
-are exactly the files that array lists. A build that declares no `assets` output, or a build that
-was skipped, fails the check; `[]` passes only when nothing arrived.
+are exactly the files that array lists. A build that declares no `assets` output fails the check; `[]` passes only when nothing
+arrived. A build that skips never reaches the check: the `tag` stage does not run.
 
 ### The ship scaffold
 
@@ -180,6 +189,9 @@ contract:
 - **Tagged already.** Every entry of `pending` and `unfinished` has its tag and a draft Release by
   now, so ship may attach further files to the draft, as `gh release upload <tag> <file> --clobber`
   (which needs `contents: write`).
+- **Always concludes.** It concludes `success` for every module the plan lists, even when it has
+  nothing to ship: a ship that skips or fails is an upstream failure, and the module's `announce`
+  stage does not run.
 - **Idempotent.** A run that fails is finished by running the workflow again, which ships every
   unfinished release again, so a step that already succeeded must succeed again.
 

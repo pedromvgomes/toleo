@@ -187,8 +187,10 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   (`NewFake(Scene)`) and `Run`, the contract suite every implementation passes. The package also
   holds `Renderer`, `Render(pipeline.Model, RenderInput{SigningKey, Repository}) ([]File, error)`,
   with `File{Path, Mode, Content}` and `Mode` (`ModeManaged` or `ModeScaffold`) and `ManagedMarker`.
-  `ScaffoldContract` is the version of the contract between the managed files and the scaffolds,
-  `ContractLine` the `# toleo-scaffold-contract: N` comment each scaffold carries and `ReadContract`
+  `ScaffoldContract` (2) is the version of the contract between the managed files and the scaffolds:
+  the build and ship scaffolds conclude `success` for every module the plan lists, since the tag,
+  ship and announce jobs of a module run only when its previous stage and the same stage of each
+  listed requirement succeeded. `ContractLine` the `# toleo-scaffold-contract: N` comment each scaffold carries and `ReadContract`
   reads it back. `githubactions.Renderer` is the GitHub one, rendering `toleo.yml`, the install
   action and the build, ship and validate scaffolds from embedded templates (delimiters `<%` and
   `%>`, since the scripts hold `[[` and `${{`). The build scaffold reports the files it uploaded in
@@ -322,7 +324,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   (the repository's `toleo-build.yml`, which reports the files it uploaded in its `assets` output),
   `tag-<id>` (a check that exactly those files arrived, then `publish --assets --module`), `ship-<id>`
   (`toleo-ship.yml`) and `announce-<id>` (`publish --finalize --verify --module`), each only after
-  the one before it and the same stage of every module it requires. Only `tag` and `announce` hold
+  the one before it and the same stage of every module it requires, both having ended `success`
+  (a requirement the plan does not list is not waited for). Only `tag` and `announce` hold
   `contents: write` unless a stage's config adds it, and the optional `TOLEO_TOKEN` is the token of
   `plan`, `tag` and `announce`. `release-pr` runs `check --release` and is never a required check,
   since the workflow does not start on an ordinary pull request. Never edit it by hand; change

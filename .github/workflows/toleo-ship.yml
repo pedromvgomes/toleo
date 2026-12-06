@@ -7,7 +7,7 @@
 # minisign and uploads checksums.txt.minisig beside it, so `toleo update` and the install action of
 # other repositories can verify the archives against the key every toleo binary trusts.
 #
-# toleo-scaffold-contract: 1
+# toleo-scaffold-contract: 2
 #
 # The contract with toleo.yml:
 #
@@ -23,6 +23,9 @@
 # - It is idempotent. A run that fails is finished by running toleo.yml again, which ships every
 #   unfinished release again: each run signs the checksums.txt the Release holds and replaces its
 #   signature.
+# - It concludes `success` for every module the plan lists, a module it has nothing to ship for
+#   included. The announce stage runs only after the module's ship succeeded, so a ship whose jobs
+#   all skip stops the module's release as a failed ship would.
 #
 # Secrets, all of them secrets of the `release` environment, read only by the sign step:
 #

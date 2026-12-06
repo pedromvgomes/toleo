@@ -8,7 +8,7 @@
 # verify. toleo-ship.yml signs checksums.txt once the tag stage has attached them to the draft
 # Release.
 #
-# toleo-scaffold-contract: 1
+# toleo-scaffold-contract: 2
 #
 # The contract with toleo.yml:
 #
@@ -27,6 +27,9 @@
 # - It reports the files it uploaded in the workflow output `assets`, a JSON array of their paths
 #   relative to the artifact root (`<tag>/<file>`). The tag stage tags nothing unless exactly
 #   those files arrived. `upload-artifact` skips hidden files, so none is listed here.
+# - It concludes `success` for every module the plan lists, a module it has nothing to build for
+#   included. The tag stage runs only after the module's build succeeded, so a build whose jobs
+#   all skip stops the module's release as a failed build would.
 #
 # toleo is the workspace's one module and requires no other workspace module, so a release is
 # at most one entry and the build resolves nothing through the seeded module proxy that
