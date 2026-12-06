@@ -103,7 +103,10 @@ type entry struct {
 type moduleData struct {
 	ID            string
 	Path          string
-	Gate          string
+	BuildGate     string
+	TagGate       string
+	ShipGate      string
+	AnnounceGate  string
 	BuildNeeds    string
 	TagNeeds      string
 	ShipNeeds     string
@@ -167,11 +170,22 @@ func buildData(model pipeline.Model, in platform.RenderInput) (templateData, err
 			}
 			setup = &s
 		}
-		gate := "${{ !cancelled() && needs.plan.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), " + exprString(m.Path) + ") }}"
+		// gate is the condition of a stage: the plan succeeded, no needed job failed, the plan
+		// lists the module and, for every stage after build, the module's previous stage succeeded.
+		gate := func(prev string) string {
+			own := ""
+			if prev != "" {
+				own = "needs." + prev + "-" + m.ID + ".result == 'success' && "
+			}
+			return "${{ !cancelled() && needs.plan.result == 'success' && " + own + "!contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), " + exprString(m.Path) + ") }}"
+		}
 		mods[i] = moduleData{
 			ID:            m.ID,
 			Path:          yamlScalar(m.Path),
-			Gate:          yamlScalar(gate),
+			BuildGate:     yamlScalar(gate("")),
+			TagGate:       yamlScalar(gate("build")),
+			ShipGate:      yamlScalar(gate("tag")),
+			AnnounceGate:  yamlScalar(gate("ship")),
 			BuildNeeds:    needs(m, "", "build"),
 			TagNeeds:      needs(m, "build-"+m.ID, "tag"),
 			ShipNeeds:     needs(m, "tag-"+m.ID, "ship"),

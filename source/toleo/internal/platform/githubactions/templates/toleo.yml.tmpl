@@ -143,7 +143,7 @@ jobs:
 <%- range .Modules%>
   build-<%.ID%>:
     needs: <%.BuildNeeds%>
-    if: <%.Gate%>
+    if: <%.BuildGate%>
     uses: ./.github/workflows/toleo-build.yml
     permissions:
 <%- range $.Build%>
@@ -156,7 +156,7 @@ jobs:
       artifact: toleo-assets-<%.ID%>
   tag-<%.ID%>:
     needs: <%.TagNeeds%>
-    if: <%.Gate%>
+    if: <%.TagGate%>
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -223,7 +223,7 @@ jobs:
         run: toleo publish --assets "$ASSETS_DIR" --module "$MODULE" --branch "$DEFAULT_BRANCH"
   ship-<%.ID%>:
     needs: <%.ShipNeeds%>
-    if: <%.Gate%>
+    if: <%.ShipGate%>
     uses: ./.github/workflows/toleo-ship.yml
     permissions:
 <%- range $.Ship%>
@@ -241,7 +241,7 @@ jobs:
     secrets: inherit
   announce-<%.ID%>:
     needs: <%.AnnounceNeeds%>
-    if: <%.Gate%>
+    if: <%.AnnounceGate%>
     runs-on: ubuntu-latest
     permissions:
       contents: write
