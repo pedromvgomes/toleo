@@ -196,7 +196,7 @@ func reason(stdout []byte, err error) string {
 // and the module zip is written in scratch.
 func computed(d language.VerifyDeps, dir, scratch string, t language.Target) (gosum.Entry, error) {
 	var paths []string
-	if t.Dir != "." {
+	if t.Dir != "." { // [lydite:exclude_from_mutation][paths only narrows the archive; the module zip is built from t.Dir alone, so the hashes are the same with the whole tree]
 		paths = []string{t.Dir}
 	}
 	name := path.Join(t.Dir, "go.mod")
