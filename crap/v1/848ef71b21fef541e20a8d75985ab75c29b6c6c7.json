@@ -1,0 +1,7 @@
+{
+  "toleo": {
+    "above": 0,
+    "worst": 27,
+    "producer": "go 1.27.4"
+  }
+}
