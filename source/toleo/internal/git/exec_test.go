@@ -719,6 +719,20 @@ func TestRunGitReportsStderr(t *testing.T) {
 	}
 }
 
+func TestRunGitRunsInTheCLocale(t *testing.T) {
+	bin := t.TempDir()
+	script := "#!/bin/sh\necho \"LC_ALL=$LC_ALL\" >&2\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil { // #nosec G306 -- a test executable
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("LC_ALL", "de_DE.UTF-8")
+	_, err := RunGit(t.TempDir(), "status")
+	if err == nil || !strings.Contains(err.Error(), "LC_ALL=C") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestRunGitWithoutGitOnPath(t *testing.T) {
 	t.Setenv("PATH", "")
 	if _, err := RunGit(t.TempDir(), "status"); err == nil {

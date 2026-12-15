@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 )
@@ -13,9 +14,12 @@ import (
 type Runner func(dir string, args ...string) ([]byte, error)
 
 // RunGit is the Runner that executes the git binary found on PATH as `git -C dir args...`.
+// git runs in the C locale (LC_ALL=C), so its diagnostics are in English whatever the
+// user's locale is and callers can match them.
 func RunGit(dir string, args ...string) ([]byte, error) {
 	// The binary is the constant "git", started without a shell, and every argument is assembled by Exec from values toleo supplies, never from external input.
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...) // #nosec G204 -- constant binary, no shell, trusted arguments
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
