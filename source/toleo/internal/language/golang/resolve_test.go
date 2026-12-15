@@ -128,7 +128,10 @@ func TestResolveCarriesTheNoProxyPatternsInGONOPROXY(t *testing.T) {
 func TestResolveRefusesANoProxyPatternThatMatchesAReleasingModule(t *testing.T) {
 	r := resolveRepo(t)
 	for _, k := range []string{"GOPRIVATE", "GONOPROXY"} {
-		_, _, err := runResolve(t, r, resolveDeps(t, r.Runner()), map[string]string{k: "corp.example,example.com/*"}, output.Real{}, plannedA())
+		d := resolveDeps(t, r.Runner())
+		runnerTemp := t.TempDir()
+		env := map[string]string{k: "corp.example,example.com/*", githubactions.TempDirVar: runnerTemp}
+		_, _, err := runResolve(t, r, d, env, output.Real{}, plannedA())
 		var oe *output.Error
 		if !errors.As(err, &oe) || oe.Code != language.CodeUsage ||
 			!strings.Contains(oe.Message, "corp.example,example.com/*") || !strings.Contains(oe.Message, "example.com/a") ||
