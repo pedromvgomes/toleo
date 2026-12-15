@@ -131,12 +131,18 @@ func TestResolveRefusesANoProxyPatternThatMatchesAReleasingModule(t *testing.T) 
 		d := resolveDeps(t, r.Runner())
 		runnerTemp := t.TempDir()
 		env := map[string]string{k: "corp.example,example.com/*", githubactions.TempDirVar: runnerTemp}
-		_, _, err := runResolve(t, r, d, env, output.Real{}, plannedA())
+		_, got, err := runResolve(t, r, d, env, output.Real{}, plannedA())
 		var oe *output.Error
 		if !errors.As(err, &oe) || oe.Code != language.CodeUsage ||
 			!strings.Contains(oe.Message, "corp.example,example.com/*") || !strings.Contains(oe.Message, "example.com/a") ||
 			!strings.Contains(oe.Message, "narrow GONOPROXY or GOPRIVATE") {
 			t.Errorf("%s: err = %v, want a usage error naming the patterns and example.com/a", k, err)
+		}
+		if len(got) != 0 {
+			t.Errorf("%s: served = %+v, want nothing served", k, got)
+		}
+		if entries, err := os.ReadDir(runnerTemp); err != nil || len(entries) != 0 {
+			t.Errorf("%s: runner temp holds %v (err %v), want it empty", k, entries, err)
 		}
 	}
 }
