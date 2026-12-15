@@ -16,11 +16,13 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-const stackRoot = "../../../.."
+const (
+	stackRoot  = "../../../.."
+	catalogDir = ".agentic-toolkit/catalog"
+)
 
 type stack struct {
 	Description  string   `yaml:"description"`
-	Root         string   `yaml:"root"`
 	Skills       []string `yaml:"skills"`
 	Instructions []string `yaml:"instructions"`
 }
@@ -31,15 +33,15 @@ type skillMeta struct {
 }
 
 func stackPath(root string) string {
-	return filepath.Join(root, "agentic", "stacks", "toleo.yaml")
+	return filepath.Join(root, catalogDir, "stacks", "toleo.yaml")
 }
 
 func skillPath(root, name string) string {
-	return filepath.Join(root, "agentic", "skills", name, "SKILL.md")
+	return filepath.Join(root, catalogDir, "skills", name, "SKILL.md")
 }
 
 func instructionPath(root, name string) string {
-	return filepath.Join(root, "agentic", "instructions", name+".md")
+	return filepath.Join(root, catalogDir, "instructions", name+".md")
 }
 
 // parseFrontmatter returns the YAML metadata between the leading `---` lines of a skill, and an
@@ -77,9 +79,6 @@ func validateStack(root string) error {
 	}
 	if s.Description == "" {
 		return errors.New("stack has no description")
-	}
-	if s.Root != "agentic" {
-		return errors.New("stack root must be agentic, where its definitions live")
 	}
 	for _, name := range s.Skills {
 		text, err := os.ReadFile(skillPath(root, name))
@@ -171,12 +170,11 @@ func TestStackFailures(t *testing.T) {
 	}{
 		"missing stack file":           {},
 		"malformed stack":              {stack: "skills: [", skill: good},
-		"no description":               {stack: "root: agentic\nskills: [toleo]\n", skill: good},
-		"wrong root":                   {stack: "description: d\nskills: [toleo]\n", skill: good},
-		"missing skill":                {stack: "description: d\nroot: agentic\nskills: [toleo]\n"},
-		"skill without frontmatter":    {stack: "description: d\nroot: agentic\nskills: [toleo]\n", skill: "body\n"},
-		"skill named for another":      {stack: "description: d\nroot: agentic\nskills: [toleo]\n", skill: "---\nname: other\ndescription: d\n---\n"},
-		"missing instruction":          {stack: "description: d\nroot: agentic\nskills: [toleo]\ninstructions: [x]\n", skill: good},
+		"no description":               {stack: "skills: [toleo]\n", skill: good},
+		"missing skill":                {stack: "description: d\nskills: [toleo]\n"},
+		"skill without frontmatter":    {stack: "description: d\nskills: [toleo]\n", skill: "body\n"},
+		"skill named for another":      {stack: "description: d\nskills: [toleo]\n", skill: "---\nname: other\ndescription: d\n---\n"},
+		"missing instruction":          {stack: "description: d\nskills: [toleo]\ninstructions: [x]\n", skill: good},
 		"unreadable stack path is dir": {stack: "\x00dir"},
 	}
 	for name, c := range cases {

@@ -4,7 +4,7 @@
 // this module with `go install`: toleo ships as signed release binaries.
 module github.com/pedromvgomes/toleo
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/charmbracelet/huh v1.0.1
