@@ -181,31 +181,31 @@ func Command(run git.Runner) *spec.Command {
 	}
 }
 
-// goWorkTracked reports whether the repository at root tracks go.work at HEAD.
-// A directory that is not a git repository, and a repository whose HEAD does
-// not exist yet, track nothing, and neither does a machine without git, but
-// only outside a git checkout: inside one, a missing git binary is an error,
-// since it cannot be told whether go.work is tracked. Any other failure of git
-// is returned, since guessing "untracked" would overwrite a tracked go.work.
+// goWorkTracked reports whether the repository at root tracks go.work, that is,
+// whether it is in the git index: a staged file counts, and so does one in a
+// repository with no commit yet. A directory that is not a git repository
+// tracks nothing, and neither does a machine without git, but only outside a
+// git checkout: inside one, a missing git binary is an error, since it cannot
+// be told whether go.work is tracked. Any other failure of git is returned,
+// since guessing "untracked" would overwrite a tracked go.work.
 func goWorkTracked(root string, run git.Runner) (bool, error) {
 	if root == "" {
 		root = "."
 	}
-	files, err := git.NewWithRunner(root, run).ListTree("HEAD", ".")
+	out, err := run(root, "ls-files", "-z", "--", WorkFileName)
 	if err != nil {
-		msg := err.Error()
 		if errors.Is(err, exec.ErrNotFound) {
 			if insideGitCheckout(root) {
 				return false, fmt.Errorf("git is needed to tell whether %s is tracked: %w", WorkFileName, err)
 			}
 			return false, nil
 		}
-		if strings.Contains(msg, "not a git repository") || strings.Contains(msg, "Not a valid object name HEAD") {
+		if strings.Contains(err.Error(), "not a git repository") {
 			return false, nil
 		}
 		return false, fmt.Errorf("ask git whether %s is tracked: %w", WorkFileName, err)
 	}
-	return slices.Contains(files, WorkFileName), nil
+	return len(bytes.Trim(out, "\x00")) > 0, nil
 }
 
 // insideGitCheckout reports whether git metadata surrounds root: GIT_DIR is set,

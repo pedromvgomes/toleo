@@ -787,6 +787,10 @@ func TestInitRewritesAnUntrackedGoWork(t *testing.T) {
 func TestGoWorkTracked(t *testing.T) {
 	repo := trackedWorkRepo(t)
 	unborn := gittest.NewRepo(t)
+	unborn.Write(WorkFileName, "go 1.20\n")
+	staged := gittest.NewRepo(t)
+	staged.Write(WorkFileName, "go 1.20\n")
+	staged.Run("add", WorkFileName)
 	dubious := func(string, ...string) ([]byte, error) {
 		return nil, errors.New("exit status 128: fatal: detected dubious ownership in repository")
 	}
@@ -799,6 +803,7 @@ func TestGoWorkTracked(t *testing.T) {
 		"tracked":           {repo.Path(), repo.Runner(), true},
 		"no repository":     {t.TempDir(), git.RunGit, false},
 		"unborn HEAD":       {unborn.Path(), unborn.Runner(), false},
+		"staged, no commit": {staged.Path(), staged.Runner(), true},
 		"git not installed": {t.TempDir(), noGit, false},
 		"working directory": {"", func(string, ...string) ([]byte, error) { return []byte("go.work\x00"), nil }, true},
 	} {
