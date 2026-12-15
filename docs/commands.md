@@ -181,6 +181,7 @@ modules a module requires; it carries whatever third-party changes tidy makes in
 tidy fails, a releasing module requires a module distributed as assets, which the go command
 cannot resolve, or tidy adds a `go.sum` line for a version of a releasing module other than its
 planned one, or for any module under a releasing module's path, which the checksum database does not check, the release stops with the code `tidy` and writes nothing and opens no pull request.
+A nested module under a releasing module's path, for example a published sub-module the root module requires, has its new `go.sum` lines refused for the same reason; release that module as well, or commit the line, verified against the checksum database, to the base branch first.
 A `GONOPROXY` or `GOPRIVATE` that matches a releasing module is refused with the code `usage`, since
 the go command would fetch that module from its repository instead of the planned version.
 Tidy keeps a private module cache, so the planned versions never enter yours.

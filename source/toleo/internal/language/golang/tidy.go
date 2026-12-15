@@ -215,8 +215,8 @@ func checkAddedSums(u language.Unit, before, after []byte, planned map[string]st
 				continue
 			}
 			return &output.Error{Code: CodeTidy, Message: fmt.Sprintf(
-				"go mod tidy in %s adds %q to its go.sum, a module under the path of a releasing module, which the checksum database is not consulted for, so nothing is written",
-				u.Dir, line)}
+				"go mod tidy in %s adds %q to its go.sum: %s sits under the path of a releasing module, so the checksum database is not consulted for it and nothing is written; release %s as well, or commit that go.sum line, verified against the checksum database, to its go.sum on the base branch first",
+				u.Dir, line, f[0], f[0])}
 		}
 		if strings.TrimSuffix(f[1], "/go.mod") == want {
 			continue
