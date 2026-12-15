@@ -1,6 +1,9 @@
 package gittest
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"testing"
@@ -327,5 +330,38 @@ func TestFakeCommitMatchesExec(t *testing.T) {
 				t.Errorf("fake %+v\nexec %+v", got[0], got[1])
 			}
 		})
+	}
+}
+
+// TestFakeRestoreMatchesExec requires Restore to succeed for a resolvable revision and fail
+// for an unknown one or for no paths, on a Fake and on a real repository, and the real one
+// to put the file back.
+func TestFakeRestoreMatchesExec(t *testing.T) {
+	f := NewFake()
+	f.AddCommit("feat: one", "", "f")
+	r := NewRepo(t)
+	r.Write("f", "x")
+	r.Commit("feat: one", "f")
+	r.Write("f", "y")
+	for _, g := range []git.Git{f, r.Git()} {
+		if err := g.Restore("HEAD", nil); err == nil {
+			t.Errorf("%T: Restore with no paths succeeded", g)
+		}
+		if err := g.Restore("nope", []string{"f"}); err == nil {
+			t.Errorf("%T: Restore of an unknown revision succeeded", g)
+		}
+		if err := g.Restore("HEAD", []string{"f"}); err != nil {
+			t.Errorf("%T: Restore = %v", g, err)
+		}
+	}
+	if got, _ := os.ReadFile(filepath.Join(r.Path(), "f")); string(got) != "x" {
+		t.Errorf("f = %q, want x", got)
+	}
+	if len(f.Restores) != 1 || f.Restores[0].Rev != "HEAD" {
+		t.Errorf("Restores = %+v", f.Restores)
+	}
+	f.FailNext("Restore", errors.New("boom"))
+	if err := f.Restore("HEAD", []string{"f"}); err == nil {
+		t.Error("Restore ignored the injected failure")
 	}
 }

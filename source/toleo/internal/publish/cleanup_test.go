@@ -109,6 +109,35 @@ func (f *cleanupFixture) wantBackOnMain(t *testing.T) {
 	}
 }
 
+func TestCleanupRestoresGoWorkWhenTheCommitFails(t *testing.T) {
+	f := newCleanupFixture(t, "libs/a/v0.2.0", "services/b/v0.1.1")
+	run := f.runner
+	f.runner = func(dir string, args ...string) ([]byte, error) {
+		if len(args) > 0 && args[0] == "commit" {
+			return nil, errors.New("boom")
+		}
+		return run(dir, args...)
+	}
+	got := f.cleanup(t, "--json")
+	if got.code == 0 || !strings.Contains(got.stdout, "boom") {
+		t.Fatalf("run = %+v, want the commit failure", got)
+	}
+	f.wantBackOnMain(t)
+}
+
+func TestCleanupRestoreFailureJoinsTheCommitFailure(t *testing.T) {
+	c := newFakeCleanup(t, cleanupWork)
+	c.repo.FailNext("Commit", errors.New("commit boom"))
+	c.repo.FailNext("Restore", errors.New("restore boom"))
+	_, err := c.run()
+	if err == nil || !strings.Contains(err.Error(), "commit boom") || !strings.Contains(err.Error(), "restore boom") {
+		t.Errorf("Cleanup error = %v, want both failures", err)
+	}
+	if len(c.repo.Restores) != 0 {
+		t.Errorf("Restores = %+v", c.repo.Restores)
+	}
+}
+
 func TestCleanupRemovesTheReplacesOfTaggedVersionsAndMerges(t *testing.T) {
 	f := newCleanupFixture(t, "libs/a/v0.2.0", "services/b/v0.1.1")
 	got := f.cleanup(t, "--json")

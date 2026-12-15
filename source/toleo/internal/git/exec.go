@@ -458,6 +458,16 @@ func (g *Exec) Commit(message string, paths []string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
+// Restore uses `git checkout <rev> --`, which resets the index and the working tree and
+// leaves HEAD where it is.
+func (g *Exec) Restore(rev string, paths []string) error {
+	if len(paths) == 0 {
+		return errors.New("no paths to restore")
+	}
+	_, err := g.git(append([]string{"checkout", rev, "--"}, paths...)...)
+	return err
+}
+
 // Push forces with --force-with-lease, which refuses to overwrite a remote branch that
 // has moved away from this repository's remote-tracking ref for it, and refuses when
 // there is no such ref to compare with.

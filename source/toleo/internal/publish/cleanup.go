@@ -190,6 +190,11 @@ func cleanupBranch(d CleanupDeps, baseSHA, base string, after []byte, current st
 			}
 			var cerr error
 			sha, cerr = g.Commit(CleanupTitle, []string{workFile})
+			if cerr != nil {
+				// A failed commit may leave go.work staged and edited, which the switch
+				// back would carry onto the user's branch.
+				cerr = errors.Join(cerr, g.Restore(baseSHA, []string{workFile}))
+			}
 			return cerr
 		})
 	}
