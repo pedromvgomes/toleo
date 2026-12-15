@@ -1,5 +1,4 @@
 description: toleo stack — teaches agents to version, release and tag the modules of a multi-module Go repository with toleo.
-root: agentic
 skills:
   - toleo
 instructions:

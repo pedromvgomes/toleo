@@ -22,4 +22,4 @@ permissions:
 
 jobs:
   sync:
-    uses: pedromvgomes/gt/.github/workflows/reusable-sync.yml@v3
+    uses: pedromvgomes/gt/.github/workflows/reusable-sync.yml@v4
