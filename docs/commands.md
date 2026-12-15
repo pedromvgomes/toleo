@@ -180,7 +180,7 @@ CI's `go mod tidy -diff` accepts. Tidy needs the `go` binary, also under `--dry-
 modules a module requires; it carries whatever third-party changes tidy makes into the release. When
 tidy fails, a releasing module requires a module distributed as assets, which the go command
 cannot resolve, or tidy adds a `go.sum` line for a version of a releasing module other than its
-planned one, which the checksum database does not check, the release stops with the code `tidy` and writes nothing and opens no pull request.
+planned one, or for any module under a releasing module's path, which the checksum database does not check, the release stops with the code `tidy` and writes nothing and opens no pull request.
 A `GONOPROXY` or `GOPRIVATE` that matches a releasing module is refused with the code `usage`, since
 the go command would fetch that module from its repository instead of the planned version.
 Tidy keeps a private module cache, so the planned versions never enter yours.

@@ -432,13 +432,16 @@ func TestPinTidiesTheUnitsOfOneLevelWithoutServingEachOther(t *testing.T) {
 }
 
 func TestPinAcceptsOnlyTheGoSumLinesOfReleasingModulesThatTidyAddsAtTheirPlannedVersions(t *testing.T) {
+	const unplanned = "releasing module example.com/a other than its planned v0.2.0"
 	base := "example.com/a v0.1.0/go.mod h1:base=\n"
 	for _, tt := range []struct {
-		name, added, refused string
+		name, added, refused, why string
 	}{
 		{name: "planned versions and third-party modules", added: "example.com/a v0.2.0 h1:z=\nexample.com/a v0.2.0/go.mod h1:m=\nexample.com/ext v1.0.0 h1:x=\nnot-a-line\n"},
-		{name: "an unplanned version", added: "example.com/a v0.1.1/go.mod h1:m=\n", refused: `"example.com/a v0.1.1/go.mod h1:m="`},
-		{name: "an unplanned module zip", added: "example.com/a v0.1.0 h1:z=\n", refused: `"example.com/a v0.1.0 h1:z="`},
+		{name: "an unplanned version", added: "example.com/a v0.1.1/go.mod h1:m=\n", refused: `"example.com/a v0.1.1/go.mod h1:m="`, why: unplanned},
+		{name: "an unplanned module zip", added: "example.com/a v0.1.0 h1:z=\n", refused: `"example.com/a v0.1.0 h1:z="`, why: unplanned},
+		{name: "a module under a releasing module's path", added: "example.com/a/tools v0.3.0 h1:t=\n", refused: `"example.com/a/tools v0.3.0 h1:t="`,
+			why: "a module under the path of a releasing module, which the checksum database is not consulted for"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			fsys := tree()
@@ -461,8 +464,8 @@ func TestPinAcceptsOnlyTheGoSumLinesOfReleasingModulesThatTidyAddsAtTheirPlanned
 			}
 			var oe *output.Error
 			if !errors.As(err, &oe) || oe.Code != CodeTidy || !strings.Contains(oe.Message, "go mod tidy in b adds "+tt.refused) ||
-				!strings.Contains(oe.Message, "releasing module example.com/a other than its planned v0.2.0") {
-				t.Errorf("Pin = %+v, %v, want a tidy error naming b, the line and example.com/a", changes, err)
+				!strings.Contains(oe.Message, tt.why) {
+				t.Errorf("Pin = %+v, %v, want a tidy error naming b, the line and %q", changes, err, tt.why)
 			}
 		})
 	}
