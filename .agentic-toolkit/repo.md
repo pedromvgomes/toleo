@@ -169,13 +169,14 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   and `RemoveWorkReplaces` edit the versioned `replace <module> <version> => ./<dir>` lines of a
   `go.work`.
 - `internal/forge` is how `release` and `publish` reach a code forge: a `Forge` interface shaped by
-  the release flow, not by GitHub's API (ADR 0029). Pull requests are `FindOpenPR`, `CreatePR` and
-  `UpdatePR`; a release is `FindRelease` (which reports `Final`), `StageRelease`, `AttachAsset`
+  the release flow, not by GitHub's API (ADR 0029). Pull requests are `FindOpenPR`, `CreatePR`, `UpdatePR` and
+  `MergePR(number, headSHA, method)`, which merges only while the head is `headSHA` (`ErrHeadMoved`
+  otherwise, `ErrNotMergeable` when the forge refuses, and an empty `headSHA` is refused); a release is `FindRelease` (which reports `Final`), `StageRelease`, `AttachAsset`
   (which replaces a same-named asset), `FinalizeRelease` and `PublishRelease` (create already
   final in one step); `Capabilities` declares what a forge can do, a draft Release being one.
   `publish` calls the same steps on every forge and never branches on a capability: what staging
-  and finalizing mean on a forge without drafts is that implementation's business. `ErrNotFound`
-  and `ErrUnauthorized` are the errors, and `AssetName` is the name a forge stores an attached
+  and finalizing mean on a forge without drafts is that implementation's business. `ErrNotFound`,
+  `ErrUnauthorized`, `ErrHeadMoved` and `ErrNotMergeable` are the errors, and `AssetName` is the name a forge stores an attached
   asset under. `internal/forge/forgetest` has the in-memory `Fake` (`NewFake`, `WithoutDrafts`,
   with `Fail`, `Calls`, `CallsTo`, `PRs`, `Releases` and `Asset`) and `Run`, the contract suite
   every implementation passes; it takes a `testing.TB`, so a recorder can watch it fail.
@@ -183,7 +184,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   the REST API. `FindRelease` looks a release up by tag through the list endpoint, which shows a
   draft only to a token with push access, so a read token sees a draft as missing, which `Plan`
   treats as unfinished. `StageRelease` creates a draft, `FinalizeRelease` publishes it and
-  `AttachAsset` deletes the same-named asset before it uploads. `ResolveRepo` takes the repository
+  `AttachAsset` deletes the same-named asset before it uploads. `MergePR` merges through the
+  merge endpoint with the head SHA as its guard, mapping a moved head to `ErrHeadMoved`. `ResolveRepo` takes the repository
   hint the CI platform reports as a plain value (else the origin remote), and `ResolveToken`
   (`GH_TOKEN`, `GITHUB_TOKEN`, else `gh auth token`) takes its environment as an argument. Callers depend on `forge.Forge`; tests use
   `internal/github/githubtest`, an httptest emulator of the endpoints `REST` uses (`New`, `Fail`

@@ -4,6 +4,7 @@ package forgetest
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -34,6 +35,8 @@ type Fake struct {
 	mu          sync.Mutex
 	drafts      bool
 	prs         []forge.PR
+	merged      map[int]bool
+	heads       map[string]string
 	releases    map[string]forge.Release
 	calls       []Call
 	failures    map[string]error
@@ -50,6 +53,8 @@ var _ forge.Forge = (*Fake)(nil)
 func NewFake(opts ...Option) *Fake {
 	f := &Fake{
 		drafts:   true,
+		merged:   map[int]bool{},
+		heads:    map[string]string{},
 		releases: map[string]forge.Release{},
 		failures: map[string]error{},
 		assets:   map[int64][]byte{},
@@ -104,6 +109,13 @@ func (f *Fake) PRs() []forge.PR {
 	return slices.Clone(f.prs)
 }
 
+// SetHead sets the commit the branch points to, the head a pull request from it has.
+func (f *Fake) SetHead(branch, sha string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.heads[branch] = sha
+}
+
 // Releases returns a copy of every release, staged ones included, in creation order.
 func (f *Fake) Releases() []forge.Release {
 	f.mu.Lock()
@@ -135,7 +147,7 @@ func (f *Fake) begin(method string, args ...any) error {
 	return f.failures[method]
 }
 
-// FindOpenPR returns the first pull request from head into base, or nil, nil.
+// FindOpenPR returns the first unmerged pull request from head into base, or nil, nil.
 func (f *Fake) FindOpenPR(head, base string) (*forge.PR, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -143,7 +155,7 @@ func (f *Fake) FindOpenPR(head, base string) (*forge.PR, error) {
 		return nil, err
 	}
 	for _, pr := range f.prs {
-		if pr.Head == head && pr.Base == base {
+		if pr.Head == head && pr.Base == base && !f.merged[pr.Number] {
 			return &pr, nil
 		}
 	}
@@ -183,6 +195,35 @@ func (f *Fake) UpdatePR(number int, title, body string) (*forge.PR, error) {
 			pr := f.prs[i]
 			return &pr, nil
 		}
+	}
+	return nil, forge.ErrNotFound
+}
+
+// MergePR merges the pull request when SetHead gave its head branch the commit headSHA.
+// It returns forge.ErrNotFound for an unknown pull request, forge.ErrHeadMoved when the
+// head is another commit, an error for an empty headSHA, and forge.ErrNotMergeable for one already merged. A merged pull
+// request is no longer found by FindOpenPR.
+func (f *Fake) MergePR(number int, headSHA, method string) (*forge.PR, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.begin("MergePR", number, headSHA, method); err != nil {
+		return nil, err
+	}
+	if headSHA == "" {
+		return nil, errors.New("forgetest: merge needs the head commit")
+	}
+	for _, pr := range f.prs {
+		if pr.Number != number {
+			continue
+		}
+		switch {
+		case f.merged[number]:
+			return nil, forge.ErrNotMergeable
+		case f.heads[pr.Head] != headSHA:
+			return nil, forge.ErrHeadMoved
+		}
+		f.merged[number] = true
+		return &pr, nil
 	}
 	return nil, forge.ErrNotFound
 }

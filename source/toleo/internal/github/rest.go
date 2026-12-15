@@ -152,6 +152,35 @@ func (r *REST) UpdatePR(number int, title, body string) (*forge.PR, error) {
 	return w.pr(), nil
 }
 
+// MergePR merges pull request number with method (merge, squash or rebase) only if its
+// head is headSHA, then returns the pull request, which the merge endpoint does not.
+// Once the merge endpoint succeeds the error is nil: a failed read of the merged pull
+// request yields a PR holding only its number.
+func (r *REST) MergePR(number int, headSHA, method string) (*forge.PR, error) {
+	if headSHA == "" {
+		return nil, errors.New("github: merge needs the head commit")
+	}
+	path := r.repoPath("/pulls/" + strconv.Itoa(number))
+	in := map[string]string{"sha": headSHA, "merge_method": method}
+	if _, err := r.send(http.MethodPut, path+"/merge", in, nil); err != nil {
+		var se *httpStatusError
+		if errors.As(err, &se) {
+			switch se.code {
+			case http.StatusConflict:
+				return nil, fmt.Errorf("%w: %w", forge.ErrHeadMoved, err)
+			case http.StatusMethodNotAllowed:
+				return nil, fmt.Errorf("%w: %w", forge.ErrNotMergeable, err)
+			}
+		}
+		return nil, err
+	}
+	var w wirePR
+	if _, err := r.send(http.MethodGet, path, nil, &w); err != nil {
+		return &forge.PR{Number: number}, nil
+	}
+	return w.pr(), nil
+}
+
 // Capabilities reports draft releases: GitHub holds a staged release as a draft.
 func (r *REST) Capabilities() forge.Capabilities {
 	return forge.Capabilities{DraftReleases: true}
@@ -359,8 +388,17 @@ func statusError(method, path string, resp *http.Response, data []byte) error {
 	case resp.StatusCode == http.StatusNotFound:
 		return fmt.Errorf("github: %s %s: %w: %s", method, path, forge.ErrNotFound, msg.Message)
 	}
-	return fmt.Errorf("github: %s %s: status %d: %s", method, path, resp.StatusCode, msg.Message)
+	return &httpStatusError{code: resp.StatusCode, text: fmt.Sprintf("github: %s %s: status %d: %s", method, path, resp.StatusCode, msg.Message)}
 }
+
+// httpStatusError is a response with no forge meaning of its own. A caller that gives a
+// status one for its endpoint reads it through the code.
+type httpStatusError struct {
+	code int
+	text string
+}
+
+func (e *httpStatusError) Error() string { return e.text }
 
 func rateLimited(h http.Header) bool {
 	return h.Get("X-RateLimit-Remaining") == "0" || h.Get("Retry-After") != ""

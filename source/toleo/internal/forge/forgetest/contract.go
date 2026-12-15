@@ -15,12 +15,18 @@ import (
 // implementation, which has to give the same answers to the same flow, and has to
 // report in Capabilities the draft behaviour it shows.
 //
+// A forge that also has a SetHead(branch, sha string) method is given the head of a pull
+// request before MergePR, which is the one thing the suite cannot do through forge.Forge;
+// without it only the unknown pull request is checked, and not the stale head or empty head refusals, and the implementation's own
+// tests hold the merge itself.
+//
 // Run takes a testing.TB, so a test of the suite itself can hand it a recorder and
 // watch it fail.
 func Run(t testing.TB, newForge func(testing.TB) forge.Forge) {
 	t.Helper()
 	for _, c := range []func(testing.TB, forge.Forge){
 		pullRequests,
+		mergePullRequest,
 		unknownRelease,
 		stageAttachFinalize,
 		attachReplaces,
@@ -86,6 +92,36 @@ func pullRequests(t testing.TB, f forge.Forge) {
 
 	_, err = f.UpdatePR(made.Number+1000, "t", "b")
 	expect(t, errors.Is(err, forge.ErrNotFound), "UpdatePR of an unknown pull request = %v, want ErrNotFound", err)
+}
+
+// mergePullRequest holds merging: a pull request whose head is the named commit merges
+// and is no longer open, one whose head is another commit is refused with ErrHeadMoved
+// and stays open, a merge that names no head commit is refused and leaves it open, and
+// an unknown one is not found.
+func mergePullRequest(t testing.TB, f forge.Forge) {
+	t.Helper()
+	_, err := f.MergePR(1000, "abc123", "squash")
+	expect(t, errors.Is(err, forge.ErrNotFound), "MergePR of an unknown pull request = %v, want ErrNotFound", err)
+
+	h, ok := f.(interface{ SetHead(branch, sha string) })
+	if !ok {
+		return
+	}
+	made, err := f.CreatePR("merge-me", "main", "title", "body")
+	need(t, err, "CreatePR")
+	h.SetHead("merge-me", "abc123")
+	_, err = f.MergePR(made.Number, "stale", "squash")
+	expect(t, errors.Is(err, forge.ErrHeadMoved), "MergePR with a stale head = %v, want ErrHeadMoved", err)
+	_, err = f.MergePR(made.Number, "", "squash")
+	expect(t, err != nil && !errors.Is(err, forge.ErrHeadMoved), "MergePR with no head = %v, want an error other than ErrHeadMoved", err)
+	open, err := f.FindOpenPR("merge-me", "main")
+	need(t, err, "FindOpenPR after a refused MergePR")
+	expect(t, open != nil, "FindOpenPR after a refused MergePR = nil, want the pull request")
+	merged, err := f.MergePR(made.Number, "abc123", "squash")
+	need(t, err, "MergePR")
+	expect(t, merged.Number == made.Number, "MergePR = %+v, want pull request %d", merged, made.Number)
+	open, err = f.FindOpenPR("merge-me", "main")
+	expect(t, open == nil && err == nil, "FindOpenPR after MergePR = %+v, %v, want nil, nil", open, err)
 }
 
 // unknownRelease holds that a tag with no release is not found.

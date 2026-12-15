@@ -30,6 +30,25 @@ func TestAForgeWithoutDraftsMayShowAStagedReleaseNotFinal(t *testing.T) {
 	Run(t, func(testing.TB) forge.Forge { return shown{NewFake()} })
 }
 
+func TestAForgeThatCannotSetHeadsIsHeldToTheUnknownPullRequestOnly(t *testing.T) {
+	// The embedded interface hides the Fake's SetHead.
+	type plain struct{ forge.Forge }
+	Run(t, func(testing.TB) forge.Forge { return plain{NewFake()} })
+}
+
+func TestTheSuiteReportsAMergeThatLeavesThePullRequestOpen(t *testing.T) {
+	got := failures(func(testing.TB) forge.Forge {
+		return newFlawed(NewFake(), false, func(op, key string, _ int, res any, err *error) {
+			if op == "FindOpenPR" && key == "merge-me>main" {
+				*res.(**forge.PR) = &forge.PR{Number: 1}
+			}
+		})
+	})
+	if !slices.ContainsFunc(got, func(f string) bool { return strings.Contains(f, "FindOpenPR after MergePR") }) {
+		t.Fatalf("failures = %q, want FindOpenPR after MergePR reported", got)
+	}
+}
+
 // recorder is a testing.TB that records failures instead of failing the test that runs
 // the suite.
 type recorder struct {
@@ -82,7 +101,7 @@ func failures(newForge func(testing.TB) forge.Forge) []string {
 func TestEveryHelperOfTheSuiteMarksItself(t *testing.T) {
 	r := record(func(testing.TB) forge.Forge { return NewFake() })
 	for _, name := range []string{
-		"Run", "expect", "need", "pullRequests", "unknownRelease", "stageAttachFinalize",
+		"Run", "expect", "need", "pullRequests", "mergePullRequest", "unknownRelease", "stageAttachFinalize",
 		"attachReplaces", "publishInOneStep", "existingRelease", "unknownReleaseSteps",
 	} {
 		if !r.helpers[name] {
@@ -125,13 +144,19 @@ func (f *flawed) FindOpenPR(head, base string) (*forge.PR, error) {
 
 func (f *flawed) CreatePR(head, base, title, body string) (*forge.PR, error) {
 	pr, err := f.Fake.CreatePR(head, base, title, body)
-	f.apply("CreatePR", "", &pr, &err)
+	f.apply("CreatePR", head+">"+base, &pr, &err)
 	return pr, err
 }
 
 func (f *flawed) UpdatePR(n int, title, body string) (*forge.PR, error) {
 	pr, err := f.Fake.UpdatePR(n, title, body)
 	f.apply("UpdatePR", "", &pr, &err)
+	return pr, err
+}
+
+func (f *flawed) MergePR(n int, headSHA, method string) (*forge.PR, error) {
+	pr, err := f.Fake.MergePR(n, headSHA, method)
+	f.apply("MergePR", "", &pr, &err)
 	return pr, err
 }
 
@@ -227,15 +252,23 @@ func TestEachExpectationOfTheSuiteCatchesTheFlawItGuardsAgainst(t *testing.T) {
 		after    func(op, key string, n int, res any, err *error)
 		want     string
 	}{
-		{name: "CreatePR fails", after: failsOp("CreatePR", "", 1), want: "CreatePR: down"},
-		{name: "CreatePR without a number", after: editsPR("CreatePR", "", 1, func(p *forge.PR) { p.Number = 0 }), want: "want a number and a URL"},
-		{name: "CreatePR without a URL", after: editsPR("CreatePR", "", 1, func(p *forge.PR) { p.URL = "" }), want: "want a number and a URL"},
-		{name: "CreatePR with another head", after: editsPR("CreatePR", "", 1, func(p *forge.PR) { p.Head = "x" }), want: "the head, base, title and body"},
+		{name: "CreatePR fails", after: failsOp("CreatePR", "release>main", 1), want: "CreatePR: down"},
+		{name: "CreatePR without a number", after: editsPR("CreatePR", "release>main", 1, func(p *forge.PR) { p.Number = 0 }), want: "want a number and a URL"},
+		{name: "CreatePR without a URL", after: editsPR("CreatePR", "release>main", 1, func(p *forge.PR) { p.URL = "" }), want: "want a number and a URL"},
+		{name: "CreatePR with another head", after: editsPR("CreatePR", "release>main", 1, func(p *forge.PR) { p.Head = "x" }), want: "the head, base, title and body"},
 		{name: "FindOpenPR misses the pull request", after: dropsPR("FindOpenPR", pr, 2), want: "want pull request"},
 		{name: "FindOpenPR after UpdatePR fails", after: failsOp("FindOpenPR", pr, 3), want: "FindOpenPR after UpdatePR: down"},
 		{name: "FindOpenPR after UpdatePR has the old title", after: editsPR("FindOpenPR", pr, 3, func(p *forge.PR) { p.Title = "title" }), want: "want the new title"},
 		{name: "UpdatePR fails", after: failsOp("UpdatePR", "", 1), want: "UpdatePR: down"},
 		{name: "UpdatePR of an unknown pull request fails otherwise", after: failsOp("UpdatePR", "", 2), want: "want ErrNotFound"},
+		{name: "CreatePR of the pull request to merge fails", after: failsOp("CreatePR", "merge-me>main", 1), want: "CreatePR: down"},
+		{name: "MergePR of an unknown pull request must be ErrNotFound", after: failsOp("MergePR", "", 1), want: "want ErrNotFound"},
+		{name: "MergePR with a stale head must be ErrHeadMoved", after: succeeds("MergePR", "", 2), want: "want ErrHeadMoved"},
+		{name: "MergePR with no head must be refused", after: succeeds("MergePR", "", 3), want: "want an error other than ErrHeadMoved"},
+		{name: "MergePR with a stale head closes the pull request", after: dropsPR("FindOpenPR", "merge-me>main", 1), want: "want the pull request"},
+		{name: "FindOpenPR after a refused MergePR fails", after: failsOp("FindOpenPR", "merge-me>main", 1), want: "FindOpenPR after a refused MergePR: down"},
+		{name: "MergePR fails", after: failsOp("MergePR", "", 4), want: "MergePR: down"},
+		{name: "MergePR returns another pull request", after: editsPR("MergePR", "", 4, func(p *forge.PR) { p.Number = 0 }), want: "MergePR = "},
 		{name: "StageRelease fails", after: failsOp("StageRelease", "v1.0.0", 1), want: "StageRelease: down"},
 		{name: "StageRelease without a URL", after: editsRelease("StageRelease", "v1.0.0", 1, func(r *forge.Release) { r.URL = "" }), want: "an ID, the tag, a URL and Final false"},
 		{name: "StageRelease with another name", after: editsRelease("StageRelease", "v1.0.0", 1, func(r *forge.Release) { r.Name = "x" }), want: "the name and body it was given"},

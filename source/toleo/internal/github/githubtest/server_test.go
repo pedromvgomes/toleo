@@ -107,10 +107,41 @@ func TestPullRequestsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestPullRequestsMerge(t *testing.T) {
+	s := New(t)
+	call(t, s, "POST", repoPath+"/pulls", `{"title":"T","head":"h","base":"b"}`, nil)
+	s.SetHead("h", "c1")
+	merge := repoPath + "/pulls/1/merge"
+	if status, _ := call(t, s, "PUT", repoPath+"/pulls/9/merge", `{"sha":"c1"}`, nil); status != 404 {
+		t.Errorf("merge of an unknown pull request = %d, want 404", status)
+	}
+	if status, _ := call(t, s, "PUT", merge, `{"merge_method":"squash"}`, nil); status != 422 {
+		t.Errorf("merge without a sha = %d, want 422", status)
+	}
+	if status, _ := call(t, s, "PUT", merge, `{"sha":"old"}`, nil); status != 409 {
+		t.Errorf("merge with a stale sha = %d, want 409", status)
+	}
+	if status, body := call(t, s, "PUT", merge, `{"sha":"c1","merge_method":"squash"}`, nil); status != 200 || !strings.Contains(body, `"merged":true`) {
+		t.Fatalf("merge = %d %s", status, body)
+	}
+	if _, body := call(t, s, "GET", repoPath+"/pulls?head=own:h&base=b", "", nil); strings.Contains(body, `"number"`) {
+		t.Errorf("list after the merge = %s", body)
+	}
+	if status, body := call(t, s, "GET", repoPath+"/pulls/1", "", nil); status != 200 || !strings.Contains(body, `"merged":true`) {
+		t.Errorf("get = %d %s", status, body)
+	}
+	if status, _ := call(t, s, "PUT", merge, `{"sha":"c1"}`, nil); status != 405 {
+		t.Errorf("second merge = %d, want 405", status)
+	}
+	if status, _ := call(t, s, "GET", repoPath+"/pulls/9", "", nil); status != 404 {
+		t.Errorf("get of an unknown pull request = %d, want 404", status)
+	}
+}
+
 func TestBodiesThatAreNotJSONAreRefused(t *testing.T) {
 	s := New(t)
 	for _, c := range [][2]string{
-		{"POST", "/pulls"}, {"PATCH", "/pulls/1"}, {"POST", "/releases"}, {"PATCH", "/releases/1"},
+		{"POST", "/pulls"}, {"PATCH", "/pulls/1"}, {"PUT", "/pulls/1/merge"}, {"POST", "/releases"}, {"PATCH", "/releases/1"},
 	} {
 		status, body := call(t, s, c[0], repoPath+c[1], "{", nil)
 		if status != 400 || body != "{\"message\":\"Problems parsing JSON\"}\n" {

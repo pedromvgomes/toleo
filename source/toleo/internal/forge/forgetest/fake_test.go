@@ -183,11 +183,50 @@ func TestFinalizeUnknownRelease(t *testing.T) {
 	}
 }
 
+func TestMergePR(t *testing.T) {
+	f := NewFake()
+	pr, _ := f.CreatePR("h", "b", "t", "")
+	if _, err := f.MergePR(99, "c1", "squash"); !errors.Is(err, forge.ErrNotFound) {
+		t.Fatalf("unknown pull request: err = %v, want ErrNotFound", err)
+	}
+	if _, err := f.MergePR(pr.Number, "c1", "squash"); !errors.Is(err, forge.ErrHeadMoved) {
+		t.Fatalf("head never set: err = %v, want ErrHeadMoved", err)
+	}
+	if _, err := f.MergePR(pr.Number, "", "squash"); err == nil || errors.Is(err, forge.ErrHeadMoved) {
+		t.Fatalf("empty head: err = %v, want a refusal that is not ErrHeadMoved", err)
+	}
+	if open, _ := f.FindOpenPR("h", "b"); open == nil {
+		t.Fatal("an empty head merged the pull request")
+	}
+	f.SetHead("h", "c2")
+	if _, err := f.MergePR(pr.Number, "c1", "squash"); !errors.Is(err, forge.ErrHeadMoved) {
+		t.Fatalf("stale head: err = %v, want ErrHeadMoved", err)
+	}
+	if open, _ := f.FindOpenPR("h", "b"); open == nil {
+		t.Fatal("a refused merge closed the pull request")
+	}
+	got, err := f.MergePR(pr.Number, "c2", "squash")
+	if err != nil || got.Number != pr.Number {
+		t.Fatalf("MergePR = %+v, %v", got, err)
+	}
+	if open, _ := f.FindOpenPR("h", "b"); open != nil {
+		t.Fatalf("FindOpenPR after merge = %+v, want nil", open)
+	}
+	if _, err := f.MergePR(pr.Number, "c2", "squash"); !errors.Is(err, forge.ErrNotMergeable) {
+		t.Fatalf("second merge: err = %v, want ErrNotMergeable", err)
+	}
+	calls := f.CallsTo("MergePR")
+	if len(calls) != 6 || calls[4].Args[0] != pr.Number || calls[4].Args[1] != "c2" || calls[4].Args[2] != "squash" {
+		t.Fatalf("MergePR calls = %+v", calls)
+	}
+}
+
 func TestFailInjection(t *testing.T) {
 	calls := map[string]func(f *Fake) error{
 		"FindOpenPR":     func(f *Fake) error { _, err := f.FindOpenPR("h", "b"); return err },
 		"CreatePR":       func(f *Fake) error { _, err := f.CreatePR("h", "b", "t", ""); return err },
 		"UpdatePR":       func(f *Fake) error { _, err := f.UpdatePR(1, "t", ""); return err },
+		"MergePR":        func(f *Fake) error { _, err := f.MergePR(1, "c1", "squash"); return err },
 		"StageRelease":   func(f *Fake) error { _, err := f.StageRelease("v1", "c1", "n", ""); return err },
 		"PublishRelease": func(f *Fake) error { _, err := f.PublishRelease("v1", "c1", "n", ""); return err },
 		"FindRelease":    func(f *Fake) error { _, err := f.FindRelease("v1"); return err },
