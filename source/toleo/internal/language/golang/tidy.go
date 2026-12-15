@@ -27,7 +27,7 @@ const (
 	// distributed as assets, which the go command cannot resolve.
 	CodeTidy = "tidy"
 	// tidyTimeout bounds one run of go mod tidy.
-	tidyTimeout = 5 * time.Minute
+	tidyTimeout = 20 * time.Minute
 	// tidyDirPattern names the temporary directory the modules are tidied in.
 	tidyDirPattern = "toleo-tidy-"
 	// The directories under the temporary one that hold the copied modules and

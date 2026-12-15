@@ -184,7 +184,7 @@ planned one, or for any module under a releasing module's path, which the checks
 A nested module under a releasing module's path, for example a published sub-module the root module requires, has its new `go.sum` lines refused for the same reason; release that module as well, or commit the line, verified against the checksum database, to the base branch first.
 A `GONOPROXY` or `GOPRIVATE` that matches a releasing module is refused with the code `usage`, since
 the go command would fetch that module from its repository instead of the planned version.
-Tidy keeps a private module cache, so the planned versions never enter yours.
+Tidy keeps a private module cache, so the planned versions never enter yours; each release therefore downloads the third-party modules of the releasing modules once, into that fresh cache shared by all its units, and a single `go mod tidy` run that exceeds 20 minutes stops the release with the code `tidy`.
 
 ## toleo exec
 
