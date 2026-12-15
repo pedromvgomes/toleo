@@ -375,3 +375,40 @@ func TestPinTidiesTheUnitsOfOneLevelWithoutServingEachOther(t *testing.T) {
 		t.Errorf("calls = %+v, want d tidied after a with a not yet served", f.calls)
 	}
 }
+
+func TestPinAcceptsOnlyTheGoSumLinesOfReleasingModulesThatTidyAddsAtTheirPlannedVersions(t *testing.T) {
+	base := "example.com/a v0.1.0/go.mod h1:base=\n"
+	for _, tt := range []struct {
+		name, added, refused string
+	}{
+		{name: "planned versions and third-party modules", added: "example.com/a v0.2.0 h1:z=\nexample.com/a v0.2.0/go.mod h1:m=\nexample.com/ext v1.0.0 h1:x=\nnot-a-line\n"},
+		{name: "an unplanned version", added: "example.com/a v0.1.1/go.mod h1:m=\n", refused: `"example.com/a v0.1.1/go.mod h1:m="`},
+		{name: "an unplanned module zip", added: "example.com/a v0.1.0 h1:z=\n", refused: `"example.com/a v0.1.0 h1:z="`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fsys := tree()
+			fsys["b/go.sum"] = &fstest.MapFile{Data: []byte(base)}
+			f := &fakeTidy{tidy: func(dir string) ([]byte, error) {
+				if filepath.Base(dir) != "b" {
+					return nil, nil
+				}
+				return appendTo("go.sum", tt.added)(dir)
+			}}
+			changes, err := tidyPrepare(t, fsys, treeConfig(), units(), f, t.TempDir(), nil).Pin(fsys)
+			if tt.refused == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := changes[len(changes)-1]; got.File != "b/go.sum" || string(got.After) != base+tt.added {
+					t.Errorf("last change = %s %q, want b/go.sum with the added lines", got.File, got.After)
+				}
+				return
+			}
+			var oe *output.Error
+			if !errors.As(err, &oe) || oe.Code != CodeTidy || !strings.Contains(oe.Message, "go mod tidy in b adds "+tt.refused) ||
+				!strings.Contains(oe.Message, "releasing module example.com/a other than its planned v0.2.0") {
+				t.Errorf("Pin = %+v, %v, want a tidy error naming b, the line and example.com/a", changes, err)
+			}
+		})
+	}
+}

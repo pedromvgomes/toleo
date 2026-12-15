@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/pedromvgomes/toleo/internal/gosum"
@@ -53,6 +54,7 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 	}
 	assets := guard.Unpinned(*ws)
 	mods := make([]string, len(units))
+	planned := make(map[string]string, len(units))
 	for i, u := range units {
 		m := ws.Module(u.Dir)
 		if m == nil {
@@ -66,6 +68,7 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 			}
 		}
 		mods[i] = u.Name
+		planned[u.Name] = u.Version
 	}
 
 	work, err := os.MkdirTemp(s.tempDir, tidyDirPattern)
@@ -94,7 +97,7 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 		}
 		below = nil
 		for _, u := range units[:n] {
-			p, err := s.tidyUnit(staged, tree, u, env, &changes)
+			p, err := s.tidyUnit(staged, tree, u, env, planned, &changes)
 			if err != nil {
 				return nil, err
 			}
@@ -107,8 +110,9 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 
 // tidyUnit copies u into tree, runs go mod tidy in it with env, records the
 // go.mod and go.sum it leaves in changes and returns u's planned version as
-// the proxy serves it to the units above.
-func (s *session) tidyUnit(staged fs.FS, tree string, u language.Unit, env []string, changes *[]language.Change) (gosum.Planned, error) {
+// the proxy serves it to the units above. planned maps each releasing module
+// path to its planned version.
+func (s *session) tidyUnit(staged fs.FS, tree string, u language.Unit, env []string, planned map[string]string, changes *[]language.Change) (gosum.Planned, error) {
 	goMod, goSum := path.Join(u.Dir, "go.mod"), path.Join(u.Dir, "go.sum")
 	before, err := copyModule(staged, *changes, u.Dir, tree, goMod, goSum)
 	if err != nil {
@@ -137,9 +141,41 @@ func (s *session) tidyUnit(staged fs.FS, tree string, u language.Unit, env []str
 	case err != nil:
 		return gosum.Planned{}, fmt.Errorf("tidy %s: %w", u.Dir, err)
 	default:
+		if err := checkAddedSums(u, before[goSum], sum, planned); err != nil {
+			return gosum.Planned{}, err
+		}
 		*changes = record(*changes, goSum, before[goSum], sum)
 	}
 	return gosum.Planned{Path: u.Name, Version: u.Version, Dir: u.Dir, Time: time.Unix(0, 0).UTC(), GoMod: mod}, nil
+}
+
+// checkAddedSums refuses a go.sum line tidy adds to u's go.sum for a version
+// of a releasing module other than its planned one. The releasing module paths
+// are in GONOSUMDB, so the go command checks such a line against neither the
+// checksum database nor the base go.sum: only the planned versions, which the
+// file proxy serves from the release itself, need no such check. A line the
+// base go.sum already holds is one the go command verified the download
+// against.
+func checkAddedSums(u language.Unit, before, after []byte, planned map[string]string) error {
+	had := map[string]bool{}
+	for _, line := range strings.Split(string(before), "\n") {
+		had[strings.TrimSpace(line)] = true
+	}
+	for _, line := range strings.Split(string(after), "\n") {
+		line = strings.TrimSpace(line)
+		f := strings.Fields(line)
+		if had[line] || len(f) < 2 {
+			continue
+		}
+		want, ok := planned[f[0]]
+		if !ok || strings.TrimSuffix(f[1], "/go.mod") == want {
+			continue
+		}
+		return &output.Error{Code: CodeTidy, Message: fmt.Sprintf(
+			"go mod tidy in %s adds %q to its go.sum, a version of the releasing module %s other than its planned %s, which nothing checks against the checksum database, so nothing is written",
+			u.Dir, line, f[0], want)}
+	}
+	return nil
 }
 
 // copyModule writes the regular files of the module at dir in staged, with
