@@ -1,6 +1,6 @@
 # 0002. Release mechanics: the release pull request carries the final go.mod
 
-Status: accepted.
+Status: accepted, superseded in part by [0032](0032-release-tidies-the-go-modules-and-a-bot-app-cleans-up-go-work.md): the cleanup pull request is merged by a bot with a bypass.
 
 Date: 2026-12-01
 
