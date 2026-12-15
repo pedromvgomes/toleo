@@ -5,7 +5,9 @@
 // go.work and go.work.sum out of git.
 //
 // Once the configuration exists and .gitignore carries its lines, init writes
-// no tracked file: go.work is ignored by git and regenerated on every run.
+// no tracked file: go.work is ignored by git and regenerated on every run. A
+// go.work that git tracks is the repository's own: init neither rewrites it nor
+// asks .gitignore to ignore it.
 package initcmd
 
 import (
@@ -27,6 +29,7 @@ import (
 	"golang.org/x/mod/modfile"
 
 	"github.com/pedromvgomes/toleo/internal/config"
+	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/language/typescript"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/workspace"
@@ -143,8 +146,8 @@ func (d dirFS) WriteFile(name string, data []byte) error {
 }
 
 // Command returns the "init" command, run in the working directory of its
-// invocation.
-func Command() *spec.Command {
+// invocation. It asks git, through run, whether go.work is tracked.
+func Command(run git.Runner) *spec.Command {
 	return &spec.Command{
 		Name:    Name,
 		Summary: "Write .toleo.yaml, go.work and the .gitignore lines they need",
@@ -168,15 +171,26 @@ func Command() *spec.Command {
 			if ReleaseFlag.Get(inv) {
 				return runRelease(inv, osReleaseDeps())
 			}
-			return run(inv, DirFS(inv.Env.WorkDir))
+			return runCommand(inv, DirFS(inv.Env.WorkDir), goWorkTracked(inv.Env.WorkDir, run))
 		},
 	}
 }
 
-// run brings fsys up to date in the mode the flags of inv select and prints
-// the result. Under --check, a file out of date fails the run after the result
-// is printed.
-func run(inv *spec.Invocation, fsys FS) error {
+// goWorkTracked reports whether the repository at root tracks go.work at HEAD.
+// A listing that fails, as in a directory that is no repository, means it does
+// not.
+func goWorkTracked(root string, run git.Runner) bool {
+	if root == "" {
+		root = "."
+	}
+	files, _ := git.NewWithRunner(root, run).ListTree("HEAD", ".")
+	return slices.Contains(files, WorkFileName)
+}
+
+// runCommand brings fsys up to date in the mode the flags of inv select and
+// prints the result. Under --check, a file out of date fails the run after the
+// result is printed. workTracked is whether go.work is tracked by git.
+func runCommand(inv *spec.Invocation, fsys FS, workTracked bool) error {
 	p := output.PrinterFor(inv)
 	mode, eff := ModeApply, output.EffectsFor(inv)
 	switch {
@@ -189,7 +203,7 @@ func run(inv *spec.Invocation, fsys FS) error {
 	case output.DryRunFlag.Get(inv):
 		mode = ModeDryRun
 	}
-	res, err := apply(fsys, eff)
+	res, err := apply(fsys, eff, workTracked)
 	if err != nil {
 		return p.PrintError(Name, err)
 	}
@@ -233,8 +247,9 @@ func (r Result) human(w io.Writer) error {
 }
 
 // apply writes, through eff, every file of fsys that is out of date: the
-// configuration when there is none, go.work, and .gitignore.
-func apply(fsys FS, eff output.Effects) (Result, error) {
+// configuration when there is none, go.work, and .gitignore. A tracked go.work
+// (workTracked) is left alone, and .gitignore is not asked to ignore it.
+func apply(fsys FS, eff output.Effects, workTracked bool) (Result, error) {
 	res := Result{Actions: []Action{}}
 	cfg, err := config.Load(fsys)
 	if config.IsNotFound(err) {
@@ -254,19 +269,21 @@ func apply(fsys FS, eff output.Effects) (Result, error) {
 	if err != nil {
 		return res, err
 	}
-	work, err := workFile(ws)
-	if err == nil && work != nil {
-		err = res.putIfChanged(fsys, eff, WorkFileName, work)
-	}
-	if err != nil {
-		return res, err
-	}
-	ignore, ignoreExists, err := readOptional(fsys, GitignoreName)
-	if err != nil {
-		return res, err
-	}
-	if err := res.put(fsys, eff, GitignoreName, ignore, ignoreExists, withGitignoreLines(ignore)); err != nil {
-		return res, err
+	if !workTracked {
+		work, err := workFile(ws)
+		if err == nil && work != nil {
+			err = res.putIfChanged(fsys, eff, WorkFileName, work)
+		}
+		if err != nil {
+			return res, err
+		}
+		ignore, ignoreExists, err := readOptional(fsys, GitignoreName)
+		if err != nil {
+			return res, err
+		}
+		if err := res.put(fsys, eff, GitignoreName, ignore, ignoreExists, withGitignoreLines(ignore)); err != nil {
+			return res, err
+		}
 	}
 	toolkit, toolkitExists, err := readOptional(fsys, ToolkitName)
 	if err != nil {

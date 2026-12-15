@@ -16,6 +16,8 @@ import (
 	"go.vipengele.org/cli/spec"
 
 	"github.com/pedromvgomes/toleo/internal/config"
+	"github.com/pedromvgomes/toleo/internal/git"
+	"github.com/pedromvgomes/toleo/internal/git/gittest"
 	"github.com/pedromvgomes/toleo/internal/language/languagetest"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/workspace"
@@ -117,7 +119,7 @@ func execute(t *testing.T, env *spec.Env, args ...string) result {
 	env.Stderr = &stderr
 	env.Terminal = func(spec.Stream) bool { return false }
 	app := cli.New(spec.Identity{Name: "toleo", Owner: "toleo", Repo: "toleo", EnvPrefix: "TOLEO", DirName: "toleo"})
-	app.Add(Command())
+	app.Add(Command(git.RunGit))
 	code := app.ExecuteArgs(env, append([]string{Name}, args...))
 	return result{code: code, stdout: stdout.String(), stderr: stderr.String()}
 }
@@ -542,7 +544,7 @@ func TestFileSystemFailuresSurface(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fsys := faultFS{FS: DirFS(newRepo(t, twoModules())), failRead: tt.failRead, failWrite: tt.failWrite}
-			_, err := apply(fsys, output.Real{})
+			_, err := apply(fsys, output.Real{}, false)
 			if !errors.Is(err, errFault) || !strings.HasPrefix(err.Error(), tt.want) {
 				t.Errorf("err = %v, want %q wrapping the fault", err, tt.want)
 			}
@@ -552,7 +554,7 @@ func TestFileSystemFailuresSurface(t *testing.T) {
 
 func TestDryRunPrintFailureSurfaces(t *testing.T) {
 	fsys := DirFS(newRepo(t, twoModules()))
-	if _, err := apply(fsys, output.NewDryRun(failWriter{})); err == nil {
+	if _, err := apply(fsys, output.NewDryRun(failWriter{}), false); err == nil {
 		t.Error("want the print error")
 	}
 }
@@ -642,7 +644,7 @@ func TestWorkFileHoldsGoModulesOnly(t *testing.T) {
 func TestInitWritesNoGoWorkWithoutGoModules(t *testing.T) {
 	languagetest.Use(t, languagetest.Stub{})
 	dir := newRepo(t, map[string]string{config.FileName: "version: 1\nmodules:\n  - path: stubs/s\n    language: stub\n"})
-	res, err := apply(DirFS(dir), output.Real{})
+	res, err := apply(DirFS(dir), output.Real{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -732,5 +734,64 @@ func TestInitSortsAPackageThatPrecedesAGoModule(t *testing.T) {
 	want := "modules:\n  - path: apps/web\n    language: typescript\n  - path: libs/a\n    language: go\n"
 	if got := snapshot(t, dir)[config.FileName]; !strings.HasSuffix(got, want) {
 		t.Errorf(".toleo.yaml = %q, want it to end with %q", got, want)
+	}
+}
+
+// trackedWorkRepo is a repository whose HEAD tracks a hand-written go.work
+// next to two modules and the configuration.
+func trackedWorkRepo(t *testing.T) *gittest.Repo {
+	t.Helper()
+	repo := gittest.NewRepo(t)
+	for name, content := range twoModules() {
+		repo.Write(name, content)
+	}
+	repo.Write(config.FileName, wantConfig)
+	repo.Write(WorkFileName, "go 1.20\n")
+	repo.Commit("seed", ".")
+	return repo
+}
+
+func TestInitLeavesATrackedGoWorkAlone(t *testing.T) {
+	repo := trackedWorkRepo(t)
+	before := snapshot(t, repo.Path())
+	for _, args := range [][]string{nil, {"--check"}, {"--dry-run"}} {
+		r := execute(t, &spec.Env{WorkDir: repo.Path()}, args...)
+		if r.code != 0 || r.stdout != "everything is up to date\n" {
+			t.Errorf("init %v: exit %d, stdout %q, stderr %q", args, r.code, r.stdout, r.stderr)
+		}
+	}
+	if after := snapshot(t, repo.Path()); !reflect.DeepEqual(after, before) {
+		t.Errorf("files changed:\n%v\nwas\n%v", after, before)
+	}
+}
+
+func TestInitRewritesAnUntrackedGoWork(t *testing.T) {
+	repo := trackedWorkRepo(t)
+	repo.Run("rm", "-q", "--cached", WorkFileName)
+	repo.Commit("untrack go.work")
+	r := execute(t, &spec.Env{WorkDir: repo.Path()}, "--check")
+	if r.code == 0 || !strings.Contains(r.stderr, "go.work") {
+		t.Errorf("check: exit %d, stderr %q; want drift in go.work", r.code, r.stderr)
+	}
+	if r := execute(t, &spec.Env{WorkDir: repo.Path()}); r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.stderr)
+	}
+	files := snapshot(t, repo.Path())
+	if files[WorkFileName] != wantWork || files[GitignoreName] != gitignoreBlock {
+		t.Errorf("go.work = %q, .gitignore = %q", files[WorkFileName], files[GitignoreName])
+	}
+}
+
+func TestGoWorkTracked(t *testing.T) {
+	repo := trackedWorkRepo(t)
+	if !goWorkTracked(repo.Path(), repo.Runner()) {
+		t.Error("a tracked go.work is not reported")
+	}
+	failing := func(string, ...string) ([]byte, error) { return nil, errors.New("not a repository") }
+	if goWorkTracked(repo.Path(), failing) {
+		t.Error("a failed listing counts as tracked")
+	}
+	if goWorkTracked("", failing) {
+		t.Error("a failed listing in the working directory counts as tracked")
 	}
 }
