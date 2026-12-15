@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.4.0 - 2026-12-15
+
+### Breaking changes
+
+- **release:** tidy the releasing go modules before the pull request opens (#175) (6ff44df)
+
+### Other changes
+
+- **deps:** bump go.vipengele.org/cli/core from 0.3.0 to 0.4.0 in /source/toleo (#165) (cf13fa0)
+- **toleo:** bump go toolchain to 1.27.5 (#168) (41ed783)
+
 ## v0.3.0 - 2026-12-06
 
 ### Breaking changes
