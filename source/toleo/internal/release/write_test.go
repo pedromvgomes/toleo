@@ -593,6 +593,21 @@ func TestWriteRefusesAGoModTheGuardRejectsAndWritesNothing(t *testing.T) {
 	assertUntouched(t, r)
 }
 
+func TestWriteReportsTheGuardNotTidyForAReplaceDirectiveTidyCannotResolve(t *testing.T) {
+	r := releaseRepo(t)
+	r.Write("libs/c/go.mod", "module example.com/c\n\ngo 1.22\n\nrequire example.com/b v0.1.0\n\nreplace example.com/x => ../x\n")
+	r.Commit("chore: replace", ".")
+	w := NewWriter(r.Path(), r.Runner(), func(context.Context, language.Cmd) ([]byte, error) {
+		return nil, errors.New("go: example.com/x: no such directory")
+	}, output.Real{})
+	err := w.Write(preparedAt(t, r, releases()))
+	var ge *GuardError
+	if !errors.As(err, &ge) {
+		t.Fatalf("err = %v, want a GuardError and not a tidy error", err)
+	}
+	assertUntouched(t, r)
+}
+
 func TestWriteFailsWhenGitFails(t *testing.T) {
 	for _, step := range []string{
 		`^tag --list libs/b/`,

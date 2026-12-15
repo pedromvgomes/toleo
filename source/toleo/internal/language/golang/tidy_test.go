@@ -275,6 +275,19 @@ func TestPinRefusesAReleasingModuleThatRequiresAModuleDistributedAsAssets(t *tes
 	}
 }
 
+func TestPinLeavesAModuleWithAReplaceDirectiveUntidied(t *testing.T) {
+	fsys := tree()
+	fsys["b/go.mod"] = &fstest.MapFile{Data: append(fsys["b/go.mod"].Data, "\nreplace example.com/c => ../c\n"...)}
+	f := &fakeTidy{}
+	changes, err := tidyPrepare(t, fsys, treeConfig(), units(), f, t.TempDir(), nil).Pin(fsys)
+	if err != nil || len(f.calls) != 0 {
+		t.Errorf("Pin = %v, go ran %d times, want no error and no run", err, len(f.calls))
+	}
+	if len(changes) == 0 {
+		t.Error("Pin returned no pinned changes")
+	}
+}
+
 func TestPinFailsWithATidyErrorNamingTheUnitAndGosOutput(t *testing.T) {
 	for _, stdout := range []string{"", "go: finding module for package example.com/ext\n"} {
 		fsys := tree()

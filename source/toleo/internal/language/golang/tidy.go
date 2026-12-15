@@ -71,6 +71,10 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 		planned[u.Name] = u.Version
 	}
 
+	if untidyable(ws, units) {
+		return pinned, nil
+	}
+
 	work, err := os.MkdirTemp(s.tempDir, tidyDirPattern)
 	if err != nil {
 		return nil, fmt.Errorf("tidy: %w", err)
@@ -106,6 +110,22 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 		units = units[n:]
 	}
 	return slices.DeleteFunc(changes, func(c language.Change) bool { return bytes.Equal(c.Before, c.After) }), nil
+}
+
+// untidyable reports whether a unit's go.mod carries a replace directive or a
+// local path, which the go command cannot resolve from the tidy copy. Such a
+// module is left untidied, so the guardrails report it instead.
+func untidyable(ws *workspace.Workspace, units []language.Unit) bool {
+	releasing := make(map[string]string, len(units))
+	for _, u := range units {
+		releasing[u.Dir] = u.Version
+	}
+	for _, v := range guard.Check(*ws, releasing, nil) {
+		if v.ID == guard.ReplaceDirective || v.ID == guard.LocalPath {
+			return true
+		}
+	}
+	return false
 }
 
 // removeAll removes dir and everything under it. A directory the go command
