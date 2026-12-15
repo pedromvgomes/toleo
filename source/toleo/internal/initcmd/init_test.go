@@ -807,6 +807,21 @@ func TestGoWorkTracked(t *testing.T) {
 			t.Errorf("%s: got %v, %v; want %v, nil", name, got, err, tc.want)
 		}
 	}
+	checkout := t.TempDir()
+	if err := os.Mkdir(filepath.Join(checkout, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	nested := filepath.Join(checkout, "sub")
+	if err := os.Mkdir(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := goWorkTracked(nested, noGit); err == nil || got || !strings.Contains(err.Error(), "git is needed") {
+		t.Errorf("git not installed in a checkout: got %v, %v; want an error", got, err)
+	}
+	t.Setenv("GIT_DIR", checkout)
+	if got, err := goWorkTracked(t.TempDir(), noGit); err == nil || got {
+		t.Errorf("git not installed with GIT_DIR: got %v, %v; want an error", got, err)
+	}
 	if got, err := goWorkTracked(repo.Path(), dubious); err == nil || got || !strings.Contains(err.Error(), "dubious ownership") {
 		t.Errorf("dubious ownership: got %v, %v; want an error", got, err)
 	}

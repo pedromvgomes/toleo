@@ -183,8 +183,10 @@ func Command(run git.Runner) *spec.Command {
 
 // goWorkTracked reports whether the repository at root tracks go.work at HEAD.
 // A directory that is not a git repository, and a repository whose HEAD does
-// not exist yet, track nothing, and neither does a machine without git. Any other failure of git is returned, since
-// guessing "untracked" would overwrite a tracked go.work.
+// not exist yet, track nothing, and neither does a machine without git, but
+// only outside a git checkout: inside one, a missing git binary is an error,
+// since it cannot be told whether go.work is tracked. Any other failure of git
+// is returned, since guessing "untracked" would overwrite a tracked go.work.
 func goWorkTracked(root string, run git.Runner) (bool, error) {
 	if root == "" {
 		root = "."
@@ -192,12 +194,37 @@ func goWorkTracked(root string, run git.Runner) (bool, error) {
 	files, err := git.NewWithRunner(root, run).ListTree("HEAD", ".")
 	if err != nil {
 		msg := err.Error()
-		if errors.Is(err, exec.ErrNotFound) || strings.Contains(msg, "not a git repository") || strings.Contains(msg, "Not a valid object name HEAD") {
+		if errors.Is(err, exec.ErrNotFound) {
+			if insideGitCheckout(root) {
+				return false, fmt.Errorf("git is needed to tell whether %s is tracked: %w", WorkFileName, err)
+			}
+			return false, nil
+		}
+		if strings.Contains(msg, "not a git repository") || strings.Contains(msg, "Not a valid object name HEAD") {
 			return false, nil
 		}
 		return false, fmt.Errorf("ask git whether %s is tracked: %w", WorkFileName, err)
 	}
 	return slices.Contains(files, WorkFileName), nil
+}
+
+// insideGitCheckout reports whether git metadata surrounds root: GIT_DIR is set,
+// or root or one of its parents holds a .git file or directory.
+func insideGitCheckout(root string) bool {
+	if os.Getenv("GIT_DIR") != "" {
+		return true
+	}
+	dir, _ := filepath.Abs(root) // an unresolvable root is searched as given
+	for {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			return true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
+	}
 }
 
 // runCommand brings fsys up to date in the mode the flags of inv select and
