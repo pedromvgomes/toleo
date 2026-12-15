@@ -392,6 +392,10 @@ delete it; release v0.1.1 through the pipeline.
   `toleo publish` (code `guard`) refuse a `go.mod` with any of these violations:
   `replace-directive`, `local-path`, `pseudo-version`, `unreleased-dependency`,
   `stale-dependency`, `go-directive-lower` and `major-path-mismatch`.
+- **`replace` lines in a tracked `go.work`.** When the repository tracks its `go.work`, `toleo release`
+  adds a `replace <module> <version> => ./<dir>` for each releasing Go module distributed as `registry`,
+  so the release pull request builds against the planned versions. The lines are not part of the
+  tagged module; the owners remove them after the release.
 - **Other `publish` codes.** `plan` (the plan does not fit the workspace), `config`, `workspace`,
   `git`, `branch` (the release commit is not reachable from `--branch`), `tag-conflict` (a planned
   tag exists on another commit), `notes`, `github`, `assets` (an asset directory that does not match
