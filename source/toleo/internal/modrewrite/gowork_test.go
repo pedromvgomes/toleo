@@ -1,0 +1,70 @@
+package modrewrite
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+)
+
+const work = `go 1.24
+
+// the modules
+use (
+	./a
+	./b
+)
+`
+
+func TestAddWorkReplacesWritesVersionedReplaces(t *testing.T) {
+	reps := []WorkReplace{
+		{Path: "example.com/a", Version: "v1.2.0", Dir: "a"},
+		{Path: "example.com/b/v2", Version: "v2.0.0", Dir: "b"},
+		{Path: "example.com/root", Version: "v0.1.0", Dir: "."},
+	}
+	got, err := AddWorkReplaces([]byte(work), reps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"// the modules", "\t./a\n", "\t./b\n",
+		"replace example.com/a v1.2.0 => ./a",
+		"replace example.com/b/v2 v2.0.0 => ./b",
+		"replace example.com/root v0.1.0 => ./",
+	} {
+		if !strings.Contains(string(got), want) {
+			t.Errorf("go.work = %q, want it to hold %q", got, want)
+		}
+	}
+	again, err := AddWorkReplaces(got, reps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(again, got) {
+		t.Errorf("adding twice gave %q, want %q", again, got)
+	}
+}
+
+func TestRemoveWorkReplacesDropsWhatAddWrites(t *testing.T) {
+	reps := []WorkReplace{{Path: "example.com/a", Version: "v1.2.0", Dir: "a"}}
+	added, err := AddWorkReplaces([]byte(work), reps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := RemoveWorkReplaces(added, reps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != work {
+		t.Errorf("go.work = %q, want %q", got, work)
+	}
+}
+
+func TestWorkReplacesRefuseABadGoWork(t *testing.T) {
+	reps := []WorkReplace{{Path: "example.com/a", Version: "v1.2.0", Dir: "a"}}
+	if _, err := AddWorkReplaces([]byte("bogus"), reps); err == nil {
+		t.Error("AddWorkReplaces of a bad go.work: want an error")
+	}
+	if _, err := RemoveWorkReplaces([]byte("bogus"), reps); err == nil {
+		t.Error("RemoveWorkReplaces of a bad go.work: want an error")
+	}
+}

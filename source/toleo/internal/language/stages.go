@@ -87,6 +87,10 @@ type PrepareRequest struct {
 	// such as an untracked or ignored one, is not part of the release. Nil means
 	// every file of FS is.
 	Files func(dir string) ([]string, error)
+	// Tracked reports whether the file at path, slash-separated and relative to
+	// the repository root, is tracked by git at the release base. Nil means no
+	// file is.
+	Tracked func(path string) bool
 }
 
 // Session is the preparation of one release by one language. Whatever the

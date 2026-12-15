@@ -359,6 +359,26 @@ func TestReleaseFilesAddTheStagedFilesUnderTheDirectory(t *testing.T) {
 	}
 }
 
+func TestTrackedReportsOnlyTheFilesHeadTracks(t *testing.T) {
+	r := releaseRepo(t)
+	w := NewWriter(r.Path(), r.Runner(), nil, output.Real{})
+	tracked := w.tracked(r.Run("rev-parse", "HEAD"))
+	if !tracked("libs/a/go.mod") {
+		t.Error("libs/a/go.mod is tracked, want true")
+	}
+	if tracked("go.work") {
+		t.Error("go.work is absent, want false")
+	}
+}
+
+func TestTrackedIsFalseWhenGitFails(t *testing.T) {
+	r := releaseRepo(t)
+	w := newTestWriter(r, regexp.MustCompile(`^ls-tree`).MatchString, nil, output.Real{})
+	if w.tracked(r.Run("rev-parse", "HEAD"))("libs/a/go.mod") {
+		t.Error("a failed listing tracks nothing")
+	}
+}
+
 // execGo is a [language.CmdRunner] of the go binary on PATH.
 func execGo(ctx context.Context, c language.Cmd) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "go", c.Args...)
