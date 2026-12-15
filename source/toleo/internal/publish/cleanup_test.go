@@ -125,6 +125,21 @@ func TestCleanupRestoresGoWorkWhenTheCommitFails(t *testing.T) {
 	f.wantBackOnMain(t)
 }
 
+func TestCleanupRestoresGoWorkWhenTheWriteFails(t *testing.T) {
+	c := newFakeCleanup(t, cleanupWork)
+	c.deps.Dir = filepath.Join(c.repo.dir, "missing")
+	_, err := c.run()
+	if err == nil || !strings.Contains(err.Error(), "go.work") {
+		t.Fatalf("Cleanup error = %v, want the write failure", err)
+	}
+	if len(c.repo.Restores) != 1 {
+		t.Errorf("Restores = %+v, want one", c.repo.Restores)
+	}
+	if b, _ := c.repo.CurrentBranch(); b != "main" {
+		t.Errorf("checked out %q, want main", b)
+	}
+}
+
 func TestCleanupRestoreFailureJoinsTheCommitFailure(t *testing.T) {
 	c := newFakeCleanup(t, cleanupWork)
 	c.repo.FailNext("Commit", errors.New("commit boom"))

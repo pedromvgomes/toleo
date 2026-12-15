@@ -185,17 +185,16 @@ func cleanupBranch(d CleanupDeps, baseSHA, base string, after []byte, current st
 	})
 	if err == nil {
 		err = d.Effects.Do(fmt.Sprintf("commit %q on %s", CleanupTitle, CleanupBranch), func() error {
-			if err := os.WriteFile(filepath.Join(d.Dir, workFile), after, 0o644); err != nil {
-				return err
+			err := os.WriteFile(filepath.Join(d.Dir, workFile), after, 0o644)
+			if err == nil {
+				sha, err = g.Commit(CleanupTitle, []string{workFile})
 			}
-			var cerr error
-			sha, cerr = g.Commit(CleanupTitle, []string{workFile})
-			if cerr != nil {
-				// A failed commit may leave go.work staged and edited, which the switch
-				// back would carry onto the user's branch.
-				cerr = errors.Join(cerr, g.Restore(baseSHA, []string{workFile}))
+			if err != nil {
+				// A failed write or commit may leave go.work truncated or staged and edited,
+				// which the switch back would carry onto the user's branch.
+				err = errors.Join(err, g.Restore(baseSHA, []string{workFile}))
 			}
-			return cerr
+			return err
 		})
 	}
 	if err == nil {
