@@ -45,8 +45,9 @@ const (
 // a file proxy seeded with them as tidied, and every other module from the
 // GOPROXY of the environment. A change that ends where it began is dropped.
 //
-// Tidy reads the working tree of a clean base, so an ignored file that imports
-// packages can skew what it keeps; CI's `go mod tidy -diff` catches that.
+// Only the files the release commit holds are copied, so an untracked or
+// ignored file that imports a package cannot make tidy keep a require that a
+// clean checkout of the release does not need.
 func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.Change) (_ []language.Change, err error) {
 	units := resolvable(s.units)
 	if len(units) == 0 {
@@ -148,7 +149,7 @@ func removeAll(dir string) error {
 // path to its planned version.
 func (s *session) tidyUnit(staged fs.FS, tree string, u language.Unit, env []string, planned map[string]string, changes *[]language.Change) (gosum.Planned, error) {
 	goMod, goSum := path.Join(u.Dir, "go.mod"), path.Join(u.Dir, "go.sum")
-	before, err := copyModule(staged, *changes, u.Dir, tree, goMod, goSum)
+	before, err := copyModule(staged, s.files, *changes, u.Dir, tree, goMod, goSum)
 	if err != nil {
 		return gosum.Planned{}, fmt.Errorf("tidy %s: %w", u.Dir, err)
 	}
@@ -213,22 +214,38 @@ func checkAddedSums(u language.Unit, before, after []byte, planned map[string]st
 }
 
 // copyModule writes the regular files of the module at dir in staged, with
-// changes applied, under tree at the same paths. A nested module and the
-// repository's .git are left out. It returns the content it copied of each of
-// keep that it found.
-func copyModule(staged fs.FS, changes []language.Change, dir, tree string, keep ...string) (map[string][]byte, error) {
+// changes applied, under tree at the same paths. With files set, only the files
+// it lists under dir and those changes write are copied. A nested module and
+// the repository's .git are left out. It returns the content it copied of each
+// of keep that it found.
+func copyModule(staged fs.FS, files func(string) ([]string, error), changes []language.Change, dir, tree string, keep ...string) (map[string][]byte, error) {
+	var listed map[string]bool
+	if files != nil {
+		names, err := files(dir)
+		if err != nil {
+			return nil, err
+		}
+		listed = make(map[string]bool, len(names)+len(changes))
+		for _, n := range names {
+			listed[n] = true
+		}
+		for _, c := range changes {
+			listed[c.File] = true
+		}
+	}
+	copied := func(name string) bool { return listed == nil || listed[name] }
 	kept := map[string][]byte{}
 	err := fs.WalkDir(staged, dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() {
-			if p != dir && (d.Name() == ".git" || isFile(staged, path.Join(p, "go.mod"))) {
+			if p != dir && (d.Name() == ".git" || copied(path.Join(p, "go.mod")) && isFile(staged, path.Join(p, "go.mod"))) {
 				return fs.SkipDir
 			}
 			return nil
 		}
-		if !d.Type().IsRegular() {
+		if !d.Type().IsRegular() || !copied(p) {
 			return nil
 		}
 		data, err := contentOf(staged, changes, p)

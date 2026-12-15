@@ -81,6 +81,12 @@ type PrepareRequest struct {
 	Getenv func(string) string
 	// TempDir is the CI runner's temporary directory, empty when the run has none.
 	TempDir string
+	// Files lists the files under dir, slash-separated and relative to the
+	// repository root, that the release commit holds: those of the base commit
+	// plus those the changes staged so far write. A file of FS it does not list,
+	// such as an untracked or ignored one, is not part of the release. Nil means
+	// every file of FS is.
+	Files func(dir string) ([]string, error)
 }
 
 // Session is the preparation of one release by one language. Whatever the

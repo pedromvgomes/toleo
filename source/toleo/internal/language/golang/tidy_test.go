@@ -448,3 +448,75 @@ func TestPinAcceptsOnlyTheGoSumLinesOfReleasingModulesThatTidyAddsAtTheirPlanned
 		})
 	}
 }
+
+func TestPinTidiesOnlyTheFilesTheReleaseCommitHolds(t *testing.T) {
+	fsys := tree()
+	fsys["a/a.go"] = &fstest.MapFile{Data: []byte("package a\n")}
+	fsys["a/ignored.go"] = &fstest.MapFile{Data: []byte("package a\n\nimport _ \"example.com/ext\"\n")}
+	fsys["a/nested/go.mod"] = &fstest.MapFile{Data: []byte("module example.com/a/nested\n")}
+	fsys["a/nested/n.go"] = &fstest.MapFile{Data: []byte("package nested\n")}
+	var seen []string
+	f := &fakeTidy{tidy: func(dir string) ([]byte, error) {
+		return nil, filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				rel, _ := filepath.Rel(dir, p)
+				seen = append(seen, filepath.ToSlash(rel))
+			}
+			return err
+		})
+	}}
+	var asked []string
+	s, err := Stages{}.Prepare(language.PrepareRequest{FS: fsys, Config: treeConfig(), Units: units()[:1], Run: f.run,
+		Getenv: noEnv, TempDir: t.TempDir(), Files: func(dir string) ([]string, error) {
+			asked = append(asked, dir)
+			// The untracked nested go.mod does not hide the tracked file under it.
+			return []string{"a/a.go", "a/go.mod", "a/nested/n.go"}, nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pin(fsys); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(asked, []string{"a"}) {
+		t.Errorf("files listed for %q, want a", asked)
+	}
+	slices.Sort(seen)
+	if want := []string{"a.go", "go.mod", "nested/n.go"}; !slices.Equal(seen, want) {
+		t.Errorf("tidy saw %q, want %q, the listed files only", seen, want)
+	}
+}
+
+func TestPinFailsWhenTheReleaseFilesCannotBeListed(t *testing.T) {
+	fsys := tree()
+	boom := errors.New("ls-tree failed")
+	s, err := Stages{}.Prepare(language.PrepareRequest{FS: fsys, Config: treeConfig(), Units: units()[:1], Run: (&fakeTidy{}).run,
+		Getenv: noEnv, TempDir: t.TempDir(), Files: func(string) ([]string, error) { return nil, boom }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pin(fsys); !errors.Is(err, boom) {
+		t.Fatalf("Pin = %v, want %v", err, boom)
+	}
+}
+
+func TestPinTidiesAFileAChangeWritesThoughTheBaseCommitHasNone(t *testing.T) {
+	fsys := tree()
+	f := &fakeTidy{}
+	s, err := Stages{}.Prepare(language.PrepareRequest{FS: fsys, Config: treeConfig(), Units: units()[:2], Run: f.run,
+		Getenv: noEnv, TempDir: t.TempDir(), Files: func(dir string) ([]string, error) {
+			if dir == "a" {
+				return []string{"a/go.mod"}, nil
+			}
+			return nil, nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pin(fsys); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.calls) != 2 || !strings.Contains(f.calls[1].goMod, "example.com/a v0.2.0") {
+		t.Errorf("b's tidy saw go.mod %q, want the pinned one its change writes", f.calls[len(f.calls)-1].goMod)
+	}
+}

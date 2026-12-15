@@ -23,6 +23,7 @@ func (Stages) Prepare(req language.PrepareRequest) (language.Session, error) {
 		run:     req.Run,
 		getenv:  req.Getenv,
 		tempDir: req.TempDir,
+		files:   req.Files,
 		entries: map[string]gosum.Entry{},
 	}, nil
 }
@@ -38,6 +39,9 @@ type session struct {
 	run     language.CmdRunner
 	getenv  func(string) string
 	tempDir string
+	// files lists the files of a directory the release commit holds, nil when
+	// every file of the tree does.
+	files func(dir string) ([]string, error)
 
 	ws       *workspace.Workspace
 	entries  map[string]gosum.Entry

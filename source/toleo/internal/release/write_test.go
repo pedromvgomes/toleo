@@ -304,6 +304,32 @@ func TestWriteTakesTheGoModAndGoSumGoModTidyLeaves(t *testing.T) {
 	}
 }
 
+func TestWriteTidiesOnlyTheFilesTheReleaseCommitHolds(t *testing.T) {
+	r := releaseRepo(t)
+	r.Write(".gitignore", "ignored.go\n")
+	r.Commit("chore: ignore", ".gitignore")
+	r.Write("libs/a/ignored.go", "package a\n\nimport _ \"example.org/ext\"\n")
+	r.Write("libs/a/untracked.go", "package a\n\nimport _ \"example.org/ext\"\n")
+	r.Write("libs/b/CHANGELOG.md", "# Changelog\n")
+	seen := map[string][]string{}
+	w := NewWriter(r.Path(), r.Runner(), func(_ context.Context, c language.Cmd) ([]byte, error) {
+		entries, err := os.ReadDir(c.Dir)
+		for _, e := range entries {
+			seen[filepath.Base(c.Dir)] = append(seen[filepath.Base(c.Dir)], e.Name())
+		}
+		return nil, err
+	}, output.Real{})
+	if err := w.Write(preparedAt(t, r, releases())); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := seen["a"], []string{"CHANGELOG.md", "a.go", "go.mod"}; !slices.Equal(got, want) {
+		t.Errorf("tidy of libs/a saw %q, want %q, the files HEAD tracks", got, want)
+	}
+	if got, want := seen["b"], []string{"CHANGELOG.md", "b.go", "go.mod", "go.sum"}; !slices.Equal(got, want) {
+		t.Errorf("tidy of libs/b saw %q, want %q, the files HEAD tracks and the changelog the release writes", got, want)
+	}
+}
+
 // execGo is a [language.CmdRunner] of the go binary on PATH.
 func execGo(ctx context.Context, c language.Cmd) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "go", c.Args...)
@@ -619,7 +645,8 @@ func TestWriteFailsWhenGitFails(t *testing.T) {
 		`^update-index`,
 		`^write-tree`,
 		`commit-tree`,
-		`^ls-tree`,
+		`^ls-tree -r`,
+		`^ls-tree --name-only`,
 		`archive`,
 		`^cat-file blob`,
 		`^rev-parse --verify \w+:libs/c$`,

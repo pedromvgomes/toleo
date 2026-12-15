@@ -288,13 +288,29 @@ func (w *Writer) prepare(s *staging, p Prepared) ([]preparation, error) {
 		if err != nil {
 			return nil, err
 		}
-		session, err := stages.Prepare(language.PrepareRequest{FS: s, Config: p.Config, Units: g.Items, Run: w.gorun, Getenv: w.Getenv, TempDir: w.TempDir})
+		session, err := stages.Prepare(language.PrepareRequest{FS: s, Config: p.Config, Units: g.Items, Run: w.gorun, Getenv: w.Getenv, TempDir: w.TempDir,
+			Files: func(dir string) ([]string, error) { return w.releaseFiles(s, p.Result.Head, dir) }})
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, preparation{stages: stages, session: session, units: g.Items})
 	}
 	return out, nil
+}
+
+// releaseFiles lists the files under dir that the release commit holds: those head tracks
+// plus those staged in s.
+func (w *Writer) releaseFiles(s *staging, head, dir string) ([]string, error) {
+	files, err := git.NewWithRunner(w.root, w.run).ListTree(head, dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range s.changes {
+		if dir == "." || strings.HasPrefix(c.File, dir+"/") {
+			files = append(files, c.File)
+		}
+	}
+	return files, nil
 }
 
 // releaseTree is the [language.Tree] of a release: the scratch repository with the staged
