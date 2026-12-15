@@ -32,7 +32,9 @@ const (
 const (
 	ListPulls     = "GET /repos/{owner}/{repo}/pulls"
 	CreatePull    = "POST /repos/{owner}/{repo}/pulls"
+	GetPull       = "GET /repos/{owner}/{repo}/pulls/{number}"
 	UpdatePull    = "PATCH /repos/{owner}/{repo}/pulls/{number}"
+	MergePull     = "PUT /repos/{owner}/{repo}/pulls/{number}/merge"
 	ListReleases  = "GET /repos/{owner}/{repo}/releases"
 	CreateRelease = "POST /repos/{owner}/{repo}/releases"
 	UpdateRelease = "PATCH /repos/{owner}/{repo}/releases/{id}"
@@ -56,6 +58,7 @@ type pull struct {
 	Body    string `json:"body"`
 	Head    ref    `json:"head"`
 	Base    ref    `json:"base"`
+	Merged  bool   `json:"merged"`
 }
 
 type ref struct {
@@ -90,6 +93,7 @@ type Server struct {
 
 	mu         sync.Mutex
 	pulls      []pull
+	heads      map[string]string
 	releases   []release
 	data       map[int64][]byte
 	nextAsset  int64
@@ -101,12 +105,14 @@ type Server struct {
 // New starts a Server and closes it when the test ends.
 func New(t testing.TB) *Server {
 	t.Helper()
-	s := &Server{data: map[int64][]byte{}, faults: map[string]fault{}}
+	s := &Server{data: map[int64][]byte{}, heads: map[string]string{}, faults: map[string]fault{}}
 	mux := http.NewServeMux()
 	for pattern, h := range map[string]http.HandlerFunc{
 		ListPulls:     s.listPulls,
 		CreatePull:    s.createPull,
+		GetPull:       s.getPull,
 		UpdatePull:    s.updatePull,
+		MergePull:     s.mergePull,
 		ListReleases:  s.listReleases,
 		CreateRelease: s.createRelease,
 		UpdateRelease: s.updateRelease,
@@ -136,6 +142,14 @@ func (s *Server) Fail(endpoint string, status int, message string) {
 		return
 	}
 	s.faults[endpoint] = fault{status, message}
+}
+
+// SetHead sets the commit the branch points to, the head MergePull compares a merge
+// request's sha with for a pull request from branch.
+func (s *Server) SetHead(branch, sha string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.heads[branch] = sha
 }
 
 // HideDrafts makes the release list leave draft releases out, as it does for a token
@@ -218,7 +232,7 @@ func (s *Server) listPulls(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	out := []pull{}
 	for _, p := range s.pulls {
-		if q.Get("head") == Owner+":"+p.Head.Ref && q.Get("base") == p.Base.Ref {
+		if !p.Merged && q.Get("head") == Owner+":"+p.Head.Ref && q.Get("base") == p.Base.Ref {
 			out = append(out, p)
 		}
 	}
@@ -235,6 +249,51 @@ func (s *Server) createPull(w http.ResponseWriter, r *http.Request) {
 		Title: in.Title, Body: in.Body, Head: ref{in.Head}, Base: ref{in.Base}}
 	s.pulls = append(s.pulls, p)
 	reply(w, http.StatusCreated, p)
+}
+
+// pullByNumber returns the pull request the path's number names, or nil.
+func (s *Server) pullByNumber(r *http.Request) *pull {
+	n, _ := strconv.Atoi(r.PathValue("number"))
+	for i := range s.pulls {
+		if s.pulls[i].Number == n {
+			return &s.pulls[i]
+		}
+	}
+	return nil
+}
+
+func (s *Server) getPull(w http.ResponseWriter, r *http.Request) {
+	p := s.pullByNumber(r)
+	if p == nil {
+		notFound(w)
+		return
+	}
+	reply(w, http.StatusOK, p)
+}
+
+// mergePull merges a pull request whose head is the sha the request names: 405 for one
+// already merged, as GitHub answers for a pull request it will not merge, and 409 when
+// the head is another commit.
+func (s *Server) mergePull(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		SHA         string `json:"sha"`
+		MergeMethod string `json:"merge_method"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	p := s.pullByNumber(r)
+	switch {
+	case p == nil:
+		notFound(w)
+	case p.Merged:
+		invalid(w, http.StatusMethodNotAllowed, "Pull Request is not mergeable")
+	case s.heads[p.Head.Ref] != in.SHA:
+		invalid(w, http.StatusConflict, "Head branch was modified. Review and try the merge again.")
+	default:
+		p.Merged = true
+		reply(w, http.StatusOK, map[string]any{"sha": in.SHA, "merged": true, "message": "Pull Request successfully merged"})
+	}
 }
 
 func (s *Server) updatePull(w http.ResponseWriter, r *http.Request) {

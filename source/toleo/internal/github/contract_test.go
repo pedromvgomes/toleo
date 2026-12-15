@@ -1,6 +1,7 @@
 package github_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -14,8 +15,20 @@ func rest(srv *githubtest.Server) *github.REST {
 	return github.NewREST(github.Repo{Owner: githubtest.Owner, Name: githubtest.Repo}, githubtest.Emulator, srv.Client(), srv.URL())
 }
 
+// headSetter is the REST client with the emulator's SetHead, which the contract suite
+// needs to merge a pull request.
+type headSetter struct {
+	*github.REST
+	srv *githubtest.Server
+}
+
+func (h headSetter) SetHead(branch, sha string) { h.srv.SetHead(branch, sha) }
+
 func TestRESTPassesTheForgeContract(t *testing.T) {
-	forgetest.Run(t, func(tb testing.TB) forge.Forge { return rest(githubtest.New(tb)) })
+	forgetest.Run(t, func(tb testing.TB) forge.Forge {
+		srv := githubtest.New(tb)
+		return headSetter{rest(srv), srv}
+	})
 }
 
 func TestAReadTokenSeesADraftAsMissing(t *testing.T) {
@@ -66,5 +79,63 @@ func TestAnInjectedFaultReachesTheCaller(t *testing.T) {
 	}
 	if b, _ := srv.Asset("v1.0.0", "a.zip"); string(b) != "one" {
 		t.Errorf("asset = %q, want the first file kept", b)
+	}
+}
+
+func TestMergePRSendsTheHeadAndMethodAndReturnsThePullRequest(t *testing.T) {
+	srv := githubtest.New(t)
+	r := rest(srv)
+	pr, err := r.CreatePR("h", "b", "T", "B")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.SetHead("h", "c1")
+	got, err := r.MergePR(pr.Number, "c1", "squash")
+	if err != nil || got.Number != pr.Number || got.Title != "T" {
+		t.Fatalf("MergePR = %+v, %v", got, err)
+	}
+	var merge githubtest.Request
+	for _, q := range srv.Requests() {
+		if q.Method == "PUT" {
+			merge = q
+		}
+	}
+	if merge.Path != "/repos/own/rep/pulls/1/merge" || merge.Body != `{"merge_method":"squash","sha":"c1"}` {
+		t.Errorf("merge request = %s %s", merge.Path, merge.Body)
+	}
+	if open, _ := r.FindOpenPR("h", "b"); open != nil {
+		t.Errorf("FindOpenPR after the merge = %+v, want nil", open)
+	}
+}
+
+func TestMergePRMapsRefusals(t *testing.T) {
+	srv := githubtest.New(t)
+	r := rest(srv)
+	pr, _ := r.CreatePR("h", "b", "T", "B")
+	srv.SetHead("h", "c1")
+	if _, err := r.MergePR(99, "c1", "merge"); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("unknown pull request = %v, want ErrNotFound", err)
+	}
+	if _, err := r.MergePR(pr.Number, "old", "merge"); !errors.Is(err, forge.ErrHeadMoved) {
+		t.Errorf("stale head = %v, want ErrHeadMoved", err)
+	}
+	for _, status := range []int{401, 403} {
+		srv.Fail(githubtest.MergePull, status, "no")
+		if _, err := r.MergePR(pr.Number, "c1", "merge"); !errors.Is(err, forge.ErrUnauthorized) {
+			t.Errorf("status %d = %v, want ErrUnauthorized", status, err)
+		}
+	}
+	srv.Fail(githubtest.MergePull, 0, "")
+	if _, err := r.MergePR(pr.Number, "c1", "merge"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.MergePR(pr.Number, "c1", "merge"); !errors.Is(err, forge.ErrNotMergeable) {
+		t.Errorf("merged twice = %v, want ErrNotMergeable", err)
+	}
+	pr2, _ := r.CreatePR("h2", "b", "T", "B")
+	srv.SetHead("h2", "c2")
+	srv.Fail(githubtest.GetPull, 500, "down")
+	if _, err := r.MergePR(pr2.Number, "c2", "merge"); err == nil || !strings.Contains(err.Error(), "down") {
+		t.Errorf("failing read after the merge = %v", err)
 	}
 }

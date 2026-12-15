@@ -152,6 +152,21 @@ func (r *REST) UpdatePR(number int, title, body string) (*forge.PR, error) {
 	return w.pr(), nil
 }
 
+// MergePR merges pull request number with method (merge, squash or rebase) only if its
+// head is headSHA, then returns the pull request, which the merge endpoint does not.
+func (r *REST) MergePR(number int, headSHA, method string) (*forge.PR, error) {
+	path := r.repoPath("/pulls/" + strconv.Itoa(number))
+	in := map[string]string{"sha": headSHA, "merge_method": method}
+	if _, err := r.send(http.MethodPut, path+"/merge", in, nil); err != nil {
+		return nil, err
+	}
+	var w wirePR
+	if _, err := r.send(http.MethodGet, path, nil, &w); err != nil {
+		return nil, err
+	}
+	return w.pr(), nil
+}
+
 // Capabilities reports draft releases: GitHub holds a staged release as a draft.
 func (r *REST) Capabilities() forge.Capabilities {
 	return forge.Capabilities{DraftReleases: true}
@@ -358,6 +373,10 @@ func statusError(method, path string, resp *http.Response, data []byte) error {
 		return fmt.Errorf("github: %s %s: %w: %s", method, path, forge.ErrUnauthorized, msg.Message)
 	case resp.StatusCode == http.StatusNotFound:
 		return fmt.Errorf("github: %s %s: %w: %s", method, path, forge.ErrNotFound, msg.Message)
+	case resp.StatusCode == http.StatusConflict:
+		return fmt.Errorf("github: %s %s: %w: %s", method, path, forge.ErrHeadMoved, msg.Message)
+	case resp.StatusCode == http.StatusMethodNotAllowed:
+		return fmt.Errorf("github: %s %s: %w: %s", method, path, forge.ErrNotMergeable, msg.Message)
 	}
 	return fmt.Errorf("github: %s %s: status %d: %s", method, path, resp.StatusCode, msg.Message)
 }
