@@ -48,7 +48,7 @@ jobs:
   # Reports whether this exact tree already passed the gate, so a push that
   # merely squashed an already-validated PR does not run everything again.
   attest:
-    uses: pedromvgomes/gt/.github/workflows/reusable-attest.yml@v4
+    uses: pedromvgomes/gt/.github/workflows/reusable-attest.yml@v5
     # A called workflow may only narrow these. Granting less than
     # reusable-attest declares fails the run at parse time, before any job
     # starts — so ci-gate never reports and every PR blocks.
@@ -128,7 +128,7 @@ jobs:
   conventional-commits:
     needs: [attest]
     if: needs.attest.outputs.validated != 'true'
-    uses: pedromvgomes/gt/.github/workflows/reusable-conventional-commits.yml@v4
+    uses: pedromvgomes/gt/.github/workflows/reusable-conventional-commits.yml@v5
     permissions:
       contents: read
       pull-requests: read
@@ -136,7 +136,7 @@ jobs:
   governance:
     needs: [attest]
     if: needs.attest.outputs.validated != 'true'
-    uses: pedromvgomes/gt/.github/workflows/reusable-governance.yml@v4
+    uses: pedromvgomes/gt/.github/workflows/reusable-governance.yml@v5
 
   lydite:
     needs: [attest]
@@ -149,7 +149,7 @@ jobs:
     # still runs when a dependency fails, since a real referral verdict on a
     # failing tree is more useful than none.
     if: "!cancelled()"
-    uses: pedromvgomes/gt/.github/workflows/reusable-lydite.yml@v4
+    uses: pedromvgomes/gt/.github/workflows/reusable-lydite.yml@v5
     permissions:
       contents: read
       statuses: write
@@ -170,7 +170,7 @@ jobs:
     # this workflow reports as a push — so this is "on the default branch, and
     # only there" without a second condition on github.ref to keep in step.
     if: github.event_name == 'push'
-    uses: pedromvgomes/gt/.github/workflows/reusable-lydite-baseline.yml@v4
+    uses: pedromvgomes/gt/.github/workflows/reusable-lydite-baseline.yml@v5
     # Deliberately absent from ci-gate's needs. A push to the default
     # branch has nothing left to merge, so the gate there is informational; a
     # baseline that failed to record is worth a red job, not a red gate on a
