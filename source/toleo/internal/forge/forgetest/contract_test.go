@@ -38,14 +38,14 @@ func TestAForgeThatCannotSetHeadsIsHeldToTheUnknownPullRequestOnly(t *testing.T)
 
 func TestTheSuiteReportsAMergeThatLeavesThePullRequestOpen(t *testing.T) {
 	got := failures(func(testing.TB) forge.Forge {
-		return newFlawed(NewFake(), false, func(op, _ string, _ int, res any, err *error) {
-			if op == "MergePR" && *err == nil {
-				*err = errDown
+		return newFlawed(NewFake(), false, func(op, key string, _ int, res any, err *error) {
+			if op == "FindOpenPR" && key == "merge-me>main" {
+				*res.(**forge.PR) = &forge.PR{Number: 1}
 			}
 		})
 	})
-	if len(got) == 0 || !strings.Contains(got[len(got)-1], "MergePR") {
-		t.Fatalf("failures = %q, want MergePR reported", got)
+	if !slices.ContainsFunc(got, func(f string) bool { return strings.Contains(f, "FindOpenPR after MergePR") }) {
+		t.Fatalf("failures = %q, want FindOpenPR after MergePR reported", got)
 	}
 }
 
