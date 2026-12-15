@@ -91,9 +91,11 @@ type Forge interface {
 	// MergePR merges the pull request with the given number using method (the forge's
 	// own name for it, such as "squash") and returns it. A nil error means the merge
 	// happened, even when the returned PR holds only its number because the forge could
-	// not be read afterwards. It merges only while the head of
-	// the pull request is headSHA: ErrHeadMoved when it is another commit, ErrNotMergeable
-	// when the forge refuses the merge, and ErrNotFound when no such pull request exists.
+	// not be read afterwards. It merges only while the head of the pull request is
+	// headSHA: ErrHeadMoved when it is another commit, ErrNotMergeable when the forge
+	// refuses the merge, and ErrNotFound when no such pull request exists. An error
+	// other than ErrHeadMoved or ErrNotFound does not prove the merge did not happen,
+	// so ErrNotMergeable on a retry can mean the earlier call merged it.
 	MergePR(number int, headSHA, method string) (*PR, error)
 
 	// FindRelease returns the release for tag, or ErrNotFound when the credential
