@@ -2,6 +2,7 @@ package release
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -110,10 +111,19 @@ type Writer struct {
 
 // NewWriter returns a Writer for the repository whose root directory is root, running git
 // through run, running each language's tool through gorun and writing each file as a step of
-// fx described as "write <file>". With an [output.DryRun] nothing is written, and
+// fx described as "write <file>". A nil gorun fails every run, and Getenv starts as the
+// environment of the process. With an [output.DryRun] nothing is written, and
 // [Writer.Changes] still reports every file.
 func NewWriter(root string, run git.Runner, gorun language.CmdRunner, fx output.Effects) *Writer {
-	return &Writer{root: root, fsys: os.DirFS(root), run: run, gorun: gorun, files: osFiles{}, fx: fx}
+	if gorun == nil {
+		gorun = noTool
+	}
+	return &Writer{root: root, fsys: os.DirFS(root), run: run, gorun: gorun, files: osFiles{}, fx: fx, Getenv: os.Getenv}
+}
+
+// noTool is the runner of a Writer given none: every run fails.
+func noTool(context.Context, language.Cmd) ([]byte, error) {
+	return nil, errors.New("no runner for the language's tool")
 }
 
 // Changes returns the files the last Write wrote, or would write in a dry run, in the

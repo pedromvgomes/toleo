@@ -1,0 +1,206 @@
+package golang
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"github.com/pedromvgomes/toleo/internal/gosum"
+	"github.com/pedromvgomes/toleo/internal/guard"
+	"github.com/pedromvgomes/toleo/internal/language"
+	"github.com/pedromvgomes/toleo/internal/output"
+	"github.com/pedromvgomes/toleo/internal/workspace"
+)
+
+const (
+	// CodeTidy is the code of the error of a releasing module that go mod tidy
+	// cannot tidy: the go command fails, or the module requires a module
+	// distributed as assets, which the go command cannot resolve.
+	CodeTidy = "tidy"
+	// tidyTimeout bounds one run of go mod tidy.
+	tidyTimeout = 5 * time.Minute
+	// tidyDirPattern names the temporary directory the modules are tidied in.
+	tidyDirPattern = "toleo-tidy-"
+	// The directories under the temporary one that hold the copied modules and
+	// the module cache. The temporary directory is also the file proxy, whose
+	// entries are escaped module paths: their first element holds a dot, so
+	// neither name can be one.
+	tidyTree  = "tree"
+	tidyCache = "modcache"
+)
+
+// tidy runs go mod tidy in every releasing unit the go command resolves, level
+// by level, and returns pinned with go.mod and go.sum as tidy leaves them.
+// Each unit is copied from staged with pinned applied into a temporary
+// directory, so tidy sees the pinned requires and nothing is written to the
+// working tree. A unit resolves the planned versions of the lower levels from
+// a file proxy seeded with them as tidied, and every other module from the
+// GOPROXY of the environment. A change that ends where it began is dropped.
+//
+// Tidy reads the working tree of a clean base, so an ignored file that imports
+// packages can skew what it keeps; CI's `go mod tidy -diff` catches that.
+func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.Change) (_ []language.Change, err error) {
+	units := resolvable(s.units)
+	if len(units) == 0 {
+		return pinned, nil
+	}
+	assets := guard.Unpinned(*ws)
+	mods := make([]string, len(units))
+	for i, u := range units {
+		m := ws.Module(u.Dir)
+		if m == nil {
+			return nil, fmt.Errorf("tidy %s: not a workspace module", u.Dir)
+		}
+		for _, r := range m.Requires {
+			if assets[r.Path] {
+				return nil, &output.Error{Code: CodeTidy, Message: fmt.Sprintf(
+					"%s (%s) requires %s, which is distributed as assets: the go command cannot resolve it, so %s cannot be tidied",
+					u.Dir, u.Name, r.Path, u.Dir)}
+			}
+		}
+		mods[i] = u.Name
+	}
+
+	work, err := os.MkdirTemp(s.tempDir, tidyDirPattern)
+	if err != nil {
+		return nil, fmt.Errorf("tidy: %w", err)
+	}
+	defer func() { err = errors.Join(err, os.RemoveAll(work)) }()
+	if err := checkProxyDir(work); err != nil {
+		return nil, err
+	}
+	env := []string{"GOWORK=off", "GOMODCACHE=" + filepath.Join(work, tidyCache)}
+	for _, v := range proxyEnv(work, "-mod=mod -modcacherw", mods, s.getenv) {
+		env = append(env, v.Key+"="+v.Value)
+	}
+
+	tree := filepath.Join(work, tidyTree)
+	changes := slices.Clone(pinned)
+	var below []gosum.Planned
+	for len(units) > 0 {
+		n := 1
+		for n < len(units) && units[n].Level == units[0].Level {
+			n++
+		}
+		if err := gosum.SeedProxy(work, below, os.DirFS(tree)); err != nil {
+			return nil, err
+		}
+		below = nil
+		for _, u := range units[:n] {
+			p, err := s.tidyUnit(staged, tree, u, env, &changes)
+			if err != nil {
+				return nil, err
+			}
+			below = append(below, p)
+		}
+		units = units[n:]
+	}
+	return slices.DeleteFunc(changes, func(c language.Change) bool { return bytes.Equal(c.Before, c.After) }), nil
+}
+
+// tidyUnit copies u into tree, runs go mod tidy in it with env, records the
+// go.mod and go.sum it leaves in changes and returns u's planned version as
+// the proxy serves it to the units above.
+func (s *session) tidyUnit(staged fs.FS, tree string, u language.Unit, env []string, changes *[]language.Change) (gosum.Planned, error) {
+	goMod, goSum := path.Join(u.Dir, "go.mod"), path.Join(u.Dir, "go.sum")
+	before, err := copyModule(staged, *changes, u.Dir, tree, goMod, goSum)
+	if err != nil {
+		return gosum.Planned{}, fmt.Errorf("tidy %s: %w", u.Dir, err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), tidyTimeout)
+	out, err := s.run(ctx, language.Cmd{Dir: filepath.Join(tree, filepath.FromSlash(u.Dir)), Args: []string{"mod", "tidy"}, Env: env})
+	cancel()
+	if err != nil {
+		msg := fmt.Sprintf("go mod tidy in %s failed, so nothing is written: %v", u.Dir, err)
+		if out := bytes.TrimSpace(out); len(out) > 0 {
+			msg += "\n" + string(out)
+		}
+		return gosum.Planned{}, &output.Error{Code: CodeTidy, Message: msg}
+	}
+
+	mod, err := os.ReadFile(filepath.Join(tree, filepath.FromSlash(goMod)))
+	if err != nil {
+		return gosum.Planned{}, fmt.Errorf("tidy %s: %w", u.Dir, err)
+	}
+	*changes = record(*changes, goMod, before[goMod], mod)
+	sum, err := os.ReadFile(filepath.Join(tree, filepath.FromSlash(goSum)))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return gosum.Planned{}, fmt.Errorf("tidy %s: %w", u.Dir, err)
+	default:
+		*changes = record(*changes, goSum, before[goSum], sum)
+	}
+	return gosum.Planned{Path: u.Name, Version: u.Version, Dir: u.Dir, Time: time.Unix(0, 0).UTC(), GoMod: mod}, nil
+}
+
+// copyModule writes the regular files of the module at dir in staged, with
+// changes applied, under tree at the same paths. A nested module and the
+// repository's .git are left out. It returns the content it copied of each of
+// keep that it found.
+func copyModule(staged fs.FS, changes []language.Change, dir, tree string, keep ...string) (map[string][]byte, error) {
+	kept := map[string][]byte{}
+	err := fs.WalkDir(staged, dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if p != dir && (d.Name() == ".git" || isFile(staged, path.Join(p, "go.mod"))) {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		data, err := contentOf(staged, changes, p)
+		if err != nil {
+			return err
+		}
+		if slices.Contains(keep, p) {
+			kept[p] = data
+		}
+		dst := filepath.Join(tree, filepath.FromSlash(p))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
+			return err
+		}
+		return os.WriteFile(dst, data, 0o600)
+	})
+	return kept, err
+}
+
+// contentOf returns the content of name in staged with changes applied.
+func contentOf(staged fs.FS, changes []language.Change, name string) ([]byte, error) {
+	for _, c := range changes {
+		if c.File == name {
+			return c.After, nil
+		}
+	}
+	return fs.ReadFile(staged, name)
+}
+
+// isFile reports whether name is a file of fsys.
+func isFile(fsys fs.FS, name string) bool {
+	info, err := fs.Stat(fsys, name)
+	return err == nil && !info.IsDir()
+}
+
+// record sets the content changes write to file to after, adding a change
+// from before when file has none.
+func record(changes []language.Change, file string, before, after []byte) []language.Change {
+	for i := range changes {
+		if changes[i].File == file {
+			changes[i].After = after
+			return changes
+		}
+	}
+	return append(changes, language.Change{File: file, Before: before, After: after})
+}

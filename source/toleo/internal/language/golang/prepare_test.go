@@ -11,11 +11,15 @@ import (
 
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/language"
+	"github.com/pedromvgomes/toleo/internal/language/languagetest"
 )
+
+// noEnv is an environment that sets nothing.
+func noEnv(string) string { return "" }
 
 func prepare(t *testing.T, fsys fs.FS, cfg config.Config, us []language.Unit) language.Session {
 	t.Helper()
-	s, err := Stages{}.Prepare(language.PrepareRequest{FS: fsys, Config: cfg, Units: us})
+	s, err := Stages{}.Prepare(language.PrepareRequest{FS: fsys, Config: cfg, Units: us, Run: languagetest.TidyRunner, Getenv: noEnv})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,26 +40,6 @@ func TestPinSetsTheRequiresOfReleasingModulesToTheirPlannedVersions(t *testing.T
 	}
 	if got := string(changes[1].After); !strings.Contains(got, "example.com/a v0.2.0") || !strings.Contains(got, "example.com/b v0.2.0") {
 		t.Errorf("c/go.mod after = %q", got)
-	}
-}
-
-func TestPinLeavesTheRequiresOfAModuleDistributedAsAssets(t *testing.T) {
-	fsys := tree()
-	cfg := treeConfig()
-	cfg.Modules[0].Distribution = config.DistributionAssets
-	us := units()
-	us[0].Distribution = config.DistributionAssets
-	changes, err := prepare(t, fsys, cfg, us).Pin(fsys)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range changes {
-		if strings.Contains(string(c.After), "example.com/a v0.2.0") {
-			t.Errorf("%s requires a at its planned version, which no registry serves", c.File)
-		}
-	}
-	if len(changes) != 1 || changes[0].File != "c/go.mod" {
-		t.Errorf("changes = %+v, want c's require of b alone", changes)
 	}
 }
 

@@ -30,6 +30,9 @@ const (
 	CodeUsage = "usage"
 	// CodeGuard is the error code of a release whose go.mod files the guardrails reject.
 	CodeGuard = "guard"
+	// CodeTidy is the error code of a release whose Go modules go mod tidy cannot tidy: the
+	// go command fails, or a releasing module requires a module distributed as assets.
+	CodeTidy = "tidy"
 )
 
 // The flags of the command. --bump, --skip, --migrate and --notes take a comma-separated list, because
@@ -316,12 +319,16 @@ func parsePairs(flagName, s string) (map[string]string, error) {
 	return out, nil
 }
 
-// classify gives an error of [Prepare] a stable code: [CodeGuard] for a rejected go.mod, and
-// the step that failed otherwise.
+// classify gives an error of [Prepare] a stable code: [CodeGuard] for a rejected go.mod,
+// [CodeTidy] for a module go mod tidy cannot tidy, and the step that failed otherwise.
 func classify(err error) error {
 	var ge *GuardError
 	if errors.As(err, &ge) {
 		return &output.Error{Code: CodeGuard, Message: err.Error()}
+	}
+	var oe *output.Error
+	if errors.As(err, &oe) && oe.Code == CodeTidy {
+		return &output.Error{Code: CodeTidy, Message: err.Error()}
 	}
 	var re *Error
 	if errors.As(err, &re) {

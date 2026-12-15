@@ -2,6 +2,7 @@ package release
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -17,6 +18,8 @@ import (
 	"github.com/pedromvgomes/toleo/internal/git/gittest"
 	"github.com/pedromvgomes/toleo/internal/gosum"
 	"github.com/pedromvgomes/toleo/internal/guard"
+	"github.com/pedromvgomes/toleo/internal/language"
+	"github.com/pedromvgomes/toleo/internal/language/golang"
 	"github.com/pedromvgomes/toleo/internal/language/languagetest"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/planfile"
@@ -266,28 +269,73 @@ func TestWriteProducesTheReleaseCommitsTreesAndGoSums(t *testing.T) {
 	}
 }
 
-func TestWriteComputesNoGoSumLinesForAModuleDistributedAsAssets(t *testing.T) {
+func TestWriteRefusesAReleasingDependentOfAModuleDistributedAsAssets(t *testing.T) {
 	r := releaseRepo(t)
 	r.Write(".toleo.yaml", strings.Replace(writeConfig, "    tag_prefix: libs/a/\n", "    tag_prefix: libs/a/\n    distribution: assets\n", 1))
 	r.Commit("chore: a is distributed as assets", ".")
-	if err := newTestWriter(r, nil, nil, output.Real{}).Write(preparedAt(t, r, releases())); err != nil {
+	err := newTestWriter(r, nil, nil, output.Real{}).Write(preparedAt(t, r, releases()))
+	var oe *output.Error
+	if !errors.As(err, &oe) || oe.Code != golang.CodeTidy || !strings.Contains(err.Error(), "libs/b") || !strings.Contains(err.Error(), "example.com/a") {
+		t.Errorf("err = %v, want a tidy error naming libs/b and example.com/a", err)
+	}
+	assertUntouched(t, r)
+}
+
+func TestWriteTakesTheGoModAndGoSumGoModTidyLeaves(t *testing.T) {
+	r := releaseRepo(t)
+	w := NewWriter(r.Path(), r.Runner(), func(_ context.Context, c language.Cmd) ([]byte, error) {
+		f, err := os.OpenFile(filepath.Join(c.Dir, "go.mod"), os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			return nil, err
+		}
+		_, err = f.WriteString("\nrequire example.com/ext v1.0.0 // indirect\n")
+		return nil, errors.Join(err, f.Close())
+	}, output.Real{})
+	if err := w.Write(preparedAt(t, r, releases())); err != nil {
 		t.Fatal(err)
 	}
-	r.Commit("chore: release", ".")
+	if got, want := readFile(t, r, "libs/b/go.mod"), "module example.com/b\n\ngo 1.22\n\nrequire example.com/a v0.2.0\n\nrequire example.com/ext v1.0.0 // indirect\n"; got != want {
+		t.Errorf("libs/b/go.mod =\n%s\nwant\n%s", got, want)
+	}
+	if got := readFile(t, r, "libs/a/go.mod"); !strings.Contains(got, "example.com/ext") {
+		t.Errorf("libs/a/go.mod =\n%s\nwant it tidied too", got)
+	}
+}
 
-	if got := readFile(t, r, "libs/b/go.mod"); !strings.Contains(got, "example.com/a v0.1.0") || strings.Contains(got, "example.com/a v0.2.0") {
-		t.Errorf("libs/b/go.mod =\n%s\nwant the require of a left at v0.1.0", got)
+func TestWriteFailsWithATidyErrorAndWritesNothingWhenGoModTidyFails(t *testing.T) {
+	r := releaseRepo(t)
+	w := NewWriter(r.Path(), r.Runner(), func(context.Context, language.Cmd) ([]byte, error) {
+		return nil, errors.New("go: example.com/ext: no such host")
+	}, output.Real{})
+	err := w.Write(preparedAt(t, r, releases()))
+	if got := classify(err); errorCodeOf(got) != CodeTidy || !strings.Contains(err.Error(), "libs/a") || !strings.Contains(err.Error(), "no such host") {
+		t.Errorf("err = %v (%v), want a tidy error naming libs/a with go's output", err, got)
 	}
-	if got := readFile(t, r, "libs/b/go.sum"); got != sumA1 {
-		t.Errorf("libs/b/go.sum =\n%s\nwant it untouched:\n%s", got, sumA1)
+	assertUntouched(t, r)
+}
+
+func TestWriteWithoutARunnerForTheGoCommandFails(t *testing.T) {
+	r := releaseRepo(t)
+	err := NewWriter(r.Path(), r.Runner(), nil, output.Real{}).Write(preparedAt(t, r, releases()))
+	if err == nil || !strings.Contains(err.Error(), "no runner") {
+		t.Errorf("err = %v", err)
 	}
-	got := readFile(t, r, "libs/c/go.sum")
-	if strings.Contains(got, "example.com/a v0.2.0") {
-		t.Errorf("libs/c/go.sum holds lines of the module distributed as assets:\n%s", got)
+	assertUntouched(t, r)
+}
+
+func TestTheTidyCodeIsTheGoStagesOwn(t *testing.T) {
+	if CodeTidy != golang.CodeTidy {
+		t.Errorf("CodeTidy = %q, golang.CodeTidy = %q", CodeTidy, golang.CodeTidy)
 	}
-	if lineB := goSumLines(t, r, "libs/b", "example.com/b", "v0.2.0"); !strings.Contains(got, lineB) {
-		t.Errorf("libs/c/go.sum =\n%s\nwant the lines of b:\n%s", got, lineB)
+}
+
+// errorCodeOf returns the code of err, an [output.Error], or "".
+func errorCodeOf(err error) string {
+	var oe *output.Error
+	if errors.As(err, &oe) {
+		return oe.Code
 	}
+	return ""
 }
 
 func TestWriteStillGuardsTheGoModOfAReleasedModuleDistributedAsAssets(t *testing.T) {
@@ -295,7 +343,7 @@ func TestWriteStillGuardsTheGoModOfAReleasedModuleDistributedAsAssets(t *testing
 	r.Write(".toleo.yaml", strings.Replace(writeConfig, "    tag_prefix: libs/a/\n", "    tag_prefix: libs/a/\n    distribution: assets\n", 1))
 	r.Write("libs/a/go.mod", "module example.com/a\n\ngo 1.22\n\nreplace example.com/x => ../x\n")
 	r.Commit("chore: a is distributed as assets and replaces", ".")
-	err := newTestWriter(r, nil, nil, output.Real{}).Write(preparedAt(t, r, releases()))
+	err := newTestWriter(r, nil, nil, output.Real{}).Write(preparedAt(t, r, releases()[:1]))
 	var ge *GuardError
 	if !errors.As(err, &ge) {
 		t.Fatalf("err = %v, want a GuardError", err)

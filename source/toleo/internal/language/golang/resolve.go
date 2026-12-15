@@ -68,8 +68,8 @@ func (Stages) Resolve(req language.ResolveRequest) ([]language.EnvVar, error) {
 	getenv := req.Getenv
 	target := proxyDir(req.Deps, req.TempDir)
 	dir := target.dir
-	if strings.ContainsAny(dir, ",|") {
-		return nil, &output.Error{Code: language.CodeUsage, Message: fmt.Sprintf("proxy directory %s: a comma or a pipe cannot appear in a GOPROXY entry", dir)}
+	if err := checkProxyDir(dir); err != nil {
+		return nil, err
 	}
 	created := false
 	if err := req.Effects.Do("create "+dir, func() error {
@@ -93,12 +93,40 @@ func (Stages) Resolve(req language.ResolveRequest) ([]language.EnvVar, error) {
 		req.Serve(s, dir)
 	}
 
-	slices.Sort(mods)
-	vars = append(vars, language.EnvVar{Key: "GOFLAGS", Value: "-mod=mod"})
-	if created || req.TempDir != "" {
-		vars = append(vars, language.EnvVar{Key: "GOPROXY", Value: fileURL(dir) + "," + cmp.Or(getenv("GOPROXY"), DefaultGOPROXY)})
+	vars = append(vars, proxyEnv(dir, "-mod=mod", mods, getenv)...)
+	if !created && req.TempDir == "" {
+		// A dry run without the runner's temporary directory names no proxy: it
+		// would be a temporary directory not yet made.
+		vars = slices.DeleteFunc(vars, func(v language.EnvVar) bool { return v.Key == "GOPROXY" })
 	}
-	return append(vars, language.EnvVar{Key: "GONOSUMDB", Value: strings.Join(slices.Compact(mods), ",")}), nil
+	return vars, nil
+}
+
+// checkProxyDir refuses a proxy directory GOPROXY cannot name.
+func checkProxyDir(dir string) error {
+	if strings.ContainsAny(dir, ",|") {
+		return &output.Error{Code: language.CodeUsage, Message: fmt.Sprintf("proxy directory %s: a comma or a pipe cannot appear in a GOPROXY entry", dir)}
+	}
+	return nil
+}
+
+// proxyEnv returns the environment in which the go command resolves the
+// modules mods from the file proxy at dir and every other module from the
+// GOPROXY getenv reads, else [DefaultGOPROXY]: GOFLAGS set to flags, GOPROXY
+// with the file proxy first, and GONOSUMDB naming mods, since no checksum
+// database knows their planned versions, followed by the modules the
+// environment already exempts (its GONOSUMDB, else its GOPRIVATE, which the
+// go command reads when GONOSUMDB is unset).
+func proxyEnv(dir, flags string, mods []string, getenv func(string) string) []language.EnvVar {
+	mods = slices.Compact(slices.Sorted(slices.Values(mods)))
+	if own := cmp.Or(getenv("GONOSUMDB"), getenv("GOPRIVATE")); own != "" {
+		mods = append(mods, own)
+	}
+	return []language.EnvVar{
+		{Key: "GOFLAGS", Value: flags},
+		{Key: "GOPROXY", Value: fileURL(dir) + "," + cmp.Or(getenv("GOPROXY"), DefaultGOPROXY)},
+		{Key: "GONOSUMDB", Value: strings.Join(mods, ",")},
+	}
 }
 
 // plannedVersions returns the planned versions of units as the commit head of

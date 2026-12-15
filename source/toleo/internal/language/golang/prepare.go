@@ -20,6 +20,9 @@ func (Stages) Prepare(req language.PrepareRequest) (language.Session, error) {
 		fsys:    req.FS,
 		cfg:     req.Config,
 		units:   supported(req.Units),
+		run:     req.Run,
+		getenv:  req.Getenv,
+		tempDir: req.TempDir,
 		entries: map[string]gosum.Entry{},
 	}, nil
 }
@@ -30,6 +33,11 @@ type session struct {
 	fsys  fs.FS
 	cfg   config.Config
 	units []language.Unit
+	// run runs the go command, getenv reads its environment and tempDir is
+	// where its temporary directories are made, the system's when empty.
+	run     language.CmdRunner
+	getenv  func(string) string
+	tempDir string
 
 	ws       *workspace.Workspace
 	entries  map[string]gosum.Entry
@@ -37,8 +45,10 @@ type session struct {
 }
 
 // Pin sets every require of a releasing module in the go.mod files of the
-// releasing modules to its planned version. A module distributed as assets
-// has no go.sum lines, so a require of it keeps its version.
+// releasing modules to its planned version, then tidies each releasing module
+// the go command resolves (see [session.tidy]). A module distributed as assets
+// has no go.sum lines, so a require of it keeps its version, and a releasing
+// module that requires one cannot be tidied.
 func (s *session) Pin(staged fs.FS) ([]language.Change, error) {
 	if len(s.units) == 0 {
 		return nil, nil
@@ -59,5 +69,5 @@ func (s *session) Pin(staged fs.FS) ([]language.Change, error) {
 	for i, c := range rewrites {
 		out[i] = language.Change(c)
 	}
-	return out, nil
+	return s.tidy(staged, ws, out)
 }
