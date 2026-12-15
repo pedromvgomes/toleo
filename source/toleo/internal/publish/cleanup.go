@@ -186,7 +186,7 @@ func cleanupBranch(d CleanupDeps, baseSHA, base string, after []byte, current st
 	})
 	if err == nil {
 		err = d.Effects.Do(fmt.Sprintf("commit %q on %s", CleanupTitle, CleanupBranch), func() error {
-			err := os.WriteFile(filepath.Join(d.Dir, workFile), after, 0o644)
+			err := os.WriteFile(filepath.Join(d.Dir, workFile), after, 0o600)
 			if err == nil {
 				sha, err = g.Commit(CleanupTitle, []string{workFile})
 			}
