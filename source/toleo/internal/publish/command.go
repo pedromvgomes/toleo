@@ -51,6 +51,8 @@ var (
 	AssetsFlag = spec.StringFlag("assets", "tag the pending versions and attach the files of <dir>/<tag>/ to each pending or unfinished tag's draft release, publishing none")
 	// FinalizeFlag publishes the draft or missing releases of tagged versions.
 	FinalizeFlag = spec.BoolFlag("finalize", "publish the release of every tag whose release is a draft or missing, or of --tags, then move the floating tags")
+	// CleanupFlag removes the go.work replaces of released versions through a merged pull request.
+	CleanupFlag = spec.BoolFlag("cleanup", "remove the versioned go.work replaces of every planned version whose tag exists, through a pull request from "+CleanupBranch+" that is squash-merged once its diff is exactly those removals")
 )
 
 // Report is the data of "toleo publish" in its JSON envelope.
@@ -76,11 +78,35 @@ type Report struct {
 	// after the run released. It is omitted without --verify and in a dry
 	// run, which releases nothing to verify.
 	Verification *Verification `json:"verification,omitempty"`
+	// Cleanup is what --cleanup removed from go.work and the pull request it
+	// went through. It is omitted without --cleanup.
+	Cleanup *ReportCleanup `json:"cleanup,omitempty"`
 	// dryRun is true when nothing was changed. The changes a dry run would
 	// make are printed as it reaches them, so the human output adds nothing.
 	dryRun bool
 	// assets is true under --assets, whose releases are drafts.
 	assets bool
+}
+
+// ReportCleanup is what --cleanup removed and how.
+type ReportCleanup struct {
+	// Branch is the branch pushed, empty when nothing was removed.
+	Branch string `json:"branch"`
+	// PullRequest is the pull request opened or updated, omitted when nothing
+	// was removed. Its number and URL are zero in a dry run that would open it.
+	PullRequest *ReportPullRequest `json:"pull_request,omitempty"`
+	// Removed are the replaces removed from go.work, as
+	// "<module> <version> => <dir>". It is empty, never null, when there were
+	// none.
+	Removed []string `json:"removed"`
+	// Merged is true once the pull request is merged, false in a dry run.
+	Merged bool `json:"merged"`
+}
+
+// ReportPullRequest is a pull request a run opened or updated.
+type ReportPullRequest struct {
+	Number int    `json:"number"`
+	URL    string `json:"url"`
 }
 
 // ReportDraft is one draft GitHub Release and the files attached to it.
@@ -220,8 +246,15 @@ func Command(d CommandDeps) *spec.Command {
 			"--module <dir> narrows --assets or --finalize to the planned release of the module\n" +
 			"in that directory, so a pipeline can publish one module at a time; a module the\n" +
 			"plan does not release has nothing to do, and one with a planned requirement that\n" +
-			"has no tag yet is refused, with --dry-run too.",
-		Flags: []spec.Flag{BranchFlag, PlanFlag, AssetsFlag, FinalizeFlag, ModuleFlag, VerifyFlag, VerifyOnlyFlag, TagsFlag, TimeoutFlag, BuildFlag, output.DryRunFlag, output.JSONFlag},
+			"has no tag yet is refused, with --dry-run too.\n" +
+			"--cleanup removes from the go.work that the tip of --branch on origin tracks the\n" +
+			"versioned replaces of the planned versions whose tags exist, keeping those of\n" +
+			"versions not yet tagged. It commits the removal on " + CleanupBranch + ", force-pushes it,\n" +
+			"opens or updates the one pull request from it, and squash-merges it only when\n" +
+			"its diff is exactly those removals and its head is the pushed commit; otherwise\n" +
+			"the pull request is left open and the run fails naming why. An untracked go.work,\n" +
+			"or one with nothing to remove, changes nothing.",
+		Flags: []spec.Flag{BranchFlag, PlanFlag, AssetsFlag, FinalizeFlag, CleanupFlag, ModuleFlag, VerifyFlag, VerifyOnlyFlag, TagsFlag, TimeoutFlag, BuildFlag, output.DryRunFlag, output.JSONFlag},
 		Run: func(ctx context.Context, inv *spec.Invocation) error {
 			p := output.PrinterFor(inv)
 			o, err := optionsOf(inv)
@@ -231,6 +264,12 @@ func Command(d CommandDeps) *spec.Command {
 			switch {
 			case o.plan:
 				rep, err := planOf(d, inv)
+				if err != nil {
+					return p.PrintError(Name, err)
+				}
+				return p.Print(Name, rep, rep.human)
+			case o.cleanup:
+				rep, err := cleanupOf(d, inv)
 				if err != nil {
 					return p.PrintError(Name, err)
 				}
@@ -261,8 +300,8 @@ func Command(d CommandDeps) *spec.Command {
 type options struct {
 	// verify and only are --verify and --verify-only.
 	verify, only bool
-	// plan and finalize are --plan and --finalize.
-	plan, finalize bool
+	// plan, finalize and cleanup are --plan, --finalize and --cleanup.
+	plan, finalize, cleanup bool
 	// assets is the directory --assets names, "" without it.
 	assets string
 	// module is the directory --module names, "" without it.
@@ -272,14 +311,14 @@ type options struct {
 }
 
 // optionsOf reads the flags of inv. More than one of --plan, --assets,
-// --finalize and --verify-only, --verify with --verify-only, --plan or
-// --assets, --tags without --verify-only or --finalize, --verify-only without
+// --finalize, --cleanup and --verify-only, --verify with --verify-only, --plan,
+// --cleanup or --assets, --tags without --verify-only or --finalize, --verify-only without
 // --tags, --module without --assets or --finalize or with --tags, --build without verifying and a --timeout that is not a positive
 // duration are usage errors.
 func optionsOf(inv *spec.Invocation) (options, error) {
 	o := options{
 		verify: VerifyFlag.Get(inv), only: VerifyOnlyFlag.Get(inv),
-		plan: PlanFlag.Get(inv), finalize: FinalizeFlag.Get(inv), assets: AssetsFlag.Get(inv), module: ModuleFlag.Get(inv),
+		plan: PlanFlag.Get(inv), finalize: FinalizeFlag.Get(inv), cleanup: CleanupFlag.Get(inv), assets: AssetsFlag.Get(inv), module: ModuleFlag.Get(inv),
 	}
 	for _, t := range strings.Split(TagsFlag.Get(inv), ",") {
 		if t = strings.TrimSpace(t); t != "" {
@@ -290,7 +329,7 @@ func optionsOf(inv *spec.Invocation) (options, error) {
 	for _, m := range []struct {
 		name string
 		set  bool
-	}{{"--plan", o.plan}, {"--assets", o.assets != ""}, {"--finalize", o.finalize}, {"--verify-only", o.only}} {
+	}{{"--plan", o.plan}, {"--assets", o.assets != ""}, {"--finalize", o.finalize}, {"--cleanup", o.cleanup}, {"--verify-only", o.only}} {
 		if m.set {
 			modes = append(modes, m.name)
 		}
@@ -407,6 +446,27 @@ func planOf(d CommandDeps, inv *spec.Invocation) (PlanReport, error) {
 		return out
 	}
 	return PlanReport{Pending: entries(st.Pending), Unfinished: entries(st.Unfinished)}, nil
+}
+
+// cleanupOf removes the go.work replaces of the released versions of the
+// release plan in the working directory of inv, merging into --branch.
+func cleanupOf(d CommandDeps, inv *spec.Invocation) (Report, error) {
+	s, err := open(d, inv)
+	if err != nil {
+		return Report{}, err
+	}
+	fx := output.EffectsFor(inv)
+	_, dry := fx.(*output.DryRun)
+	c, err := Cleanup(CleanupDeps{Git: s.git, Forge: s.client, Effects: fx, Dir: s.dir}, s.res, CleanupOptions{Base: BranchFlag.Get(inv)})
+	if err != nil {
+		return Report{}, err
+	}
+	rc := &ReportCleanup{Branch: c.Branch, Removed: c.Removed, Merged: c.Merged}
+	if c.PullRequest != nil {
+		rc.PullRequest = &ReportPullRequest{Number: c.PullRequest.Number, URL: c.PullRequest.URL}
+	}
+	return Report{Released: []ReportRelease{}, Swept: []ReportRelease{}, Published: []ReportRelease{},
+		Drafts: []ReportDraft{}, Floated: []ReportFloat{}, Cleanup: rc, dryRun: dry}, nil
 }
 
 // assetDir is the directory --assets names, relative to the working directory
@@ -550,12 +610,14 @@ func floatsOf(fs []Floated) []ReportFloat {
 
 // human prints every tag created, every Release created or published and
 // every floating tag moved, or under --assets every tag created and every
-// draft with its files, or "nothing to release" when the run did none of
-// that, then one line for every version verified. A dry run has already
+// draft with its files, or under --cleanup what it removed, or "nothing to
+// release" when the run did none of that, then one line for every version verified. A dry run has already
 // printed what it would do, so it adds nothing more.
 func (r Report) human(w io.Writer) error {
 	var b strings.Builder
 	switch {
+	case r.Cleanup != nil:
+		r.Cleanup.lines(&b, r.dryRun)
 	case len(r.Released)+len(r.Swept)+len(r.Published)+len(r.Drafts) == 0:
 		b.WriteString("nothing to release\n")
 	case r.dryRun:
@@ -589,6 +651,22 @@ func (r Report) human(w io.Writer) error {
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+// lines prints "no go.work replaces to remove" when c removed nothing, and
+// otherwise, outside a dry run, which has already printed what it would do,
+// each replace removed and the pull request merged.
+func (c ReportCleanup) lines(b *strings.Builder, dryRun bool) {
+	switch {
+	case len(c.Removed) == 0:
+		b.WriteString("no go.work replaces to remove\n")
+	case dryRun:
+	default:
+		for _, r := range c.Removed {
+			fmt.Fprintf(b, "removed the go.work replace %s\n", r)
+		}
+		fmt.Fprintf(b, "merged pull request #%d: %s\n", c.PullRequest.Number, c.PullRequest.URL)
+	}
 }
 
 // human prints one line per pending and per unfinished version, or "nothing
