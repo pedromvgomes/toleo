@@ -289,7 +289,8 @@ func (w *Writer) prepare(s *staging, p Prepared) ([]preparation, error) {
 			return nil, err
 		}
 		session, err := stages.Prepare(language.PrepareRequest{FS: s, Config: p.Config, Units: g.Items, Run: w.gorun, Getenv: w.Getenv, TempDir: w.TempDir,
-			Files: func(dir string) ([]string, error) { return w.releaseFiles(s, p.Result.Head, dir) }})
+			Files:   func(dir string) ([]string, error) { return w.releaseFiles(s, p.Result.Head, dir) },
+			Tracked: w.tracked(p.Result.Head)})
 		if err != nil {
 			return nil, err
 		}
@@ -311,6 +312,22 @@ func (w *Writer) releaseFiles(s *staging, head, dir string) ([]string, error) {
 		}
 	}
 	return files, nil
+}
+
+// tracked returns the predicate of the files head tracks. The listing is read on first use; a
+// failed listing leaves every file untracked.
+func (w *Writer) tracked(head string) func(string) bool {
+	var set map[string]bool
+	return func(path string) bool {
+		if set == nil {
+			set = map[string]bool{}
+			files, _ := git.NewWithRunner(w.root, w.run).ListTree(head, ".")
+			for _, f := range files {
+				set[f] = true
+			}
+		}
+		return set[path]
+	}
 }
 
 // releaseTree is the [language.Tree] of a release: the scratch repository with the staged

@@ -32,6 +32,7 @@ pnpm or yarn workspace its root declares (as `language: typescript`), when it ha
 using every configured Go module at the highest `go` version among them, and the `/go.work` and
 `/go.work.sum` lines of `.gitignore`. An existing `.toleo.yaml` is never changed, and a file that
 is already up to date is not rewritten.
+A `go.work` the repository tracks is left alone, with the `.gitignore` lines, and `--check` reports no drift for it.
 
 ```sh
 toleo init
@@ -184,6 +185,9 @@ planned one, or for any module under a releasing module's path, which the checks
 A nested module under a releasing module's path, for example a published sub-module the root module requires, has its new `go.sum` lines refused for the same reason; release that module as well, or commit the line, verified against the checksum database, to the base branch first.
 A `GONOPROXY` or `GOPRIVATE` that matches a releasing module is refused with the code `usage`, since
 the go command would fetch that module from its repository instead of the planned version.
+When `go.work` is tracked by git at HEAD, the release also adds `replace <module> <version> => ./<dir>` to it for each
+releasing Go module distributed as `registry`, so the pull request builds against the planned versions; an untracked `go.work` is not
+touched. The owners remove the lines once the versions are tagged.
 Tidy keeps a private module cache, so the planned versions never enter yours; each release therefore downloads the third-party modules of the releasing modules once, into that fresh cache shared by all its units, and a tidy of a release that exceeds 20 minutes in all, not per module, stops the release with the code `tidy`.
 
 ## toleo exec

@@ -20,6 +20,7 @@ import (
 	"github.com/pedromvgomes/toleo/internal/checkcmd"
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/execcmd"
+	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/graphcmd"
 	"github.com/pedromvgomes/toleo/internal/initcmd"
 	"github.com/pedromvgomes/toleo/internal/language"
@@ -119,7 +120,7 @@ func newApp(d Deps, updateCfg update.Config) *cli.App {
 	for _, cmd := range updatecmd.Commands(updateCfg) {
 		a.Add(cmd)
 	}
-	a.Add(initcmd.Command())
+	a.Add(initcmd.Command(git.RunGit))
 	a.Add(graphcmd.Command())
 	a.Add(statuscmd.Command())
 	language.RegisterLoader(gomod.Loader{})

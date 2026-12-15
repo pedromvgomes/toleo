@@ -107,7 +107,7 @@ func executeRelease(t *testing.T, dir string, vars map[string]string, d releaseD
 		},
 		Terminal: func(spec.Stream) bool { return false },
 	}
-	cmd := Command()
+	cmd := Command(git.RunGit)
 	cmd.Run = func(_ context.Context, inv *spec.Invocation) error { return runRelease(inv, d) }
 	app := cli.New(spec.Identity{Name: "toleo", Owner: "toleo", Repo: "toleo", EnvPrefix: "TOLEO", DirName: "toleo"})
 	app.Add(cmd)

@@ -271,6 +271,38 @@ func TestWriteProducesTheReleaseCommitsTreesAndGoSums(t *testing.T) {
 	}
 }
 
+const workFile = "go 1.22\n\nuse (\n\t./libs/a\n\t./libs/b\n\t./libs/c\n)\n"
+
+func TestWriteAddsAVersionedReplaceForEachPlannedModuleToATrackedGoWork(t *testing.T) {
+	r := releaseRepo(t)
+	r.Write("go.work", workFile)
+	r.Commit("chore: track go.work", "go.work")
+	if err := newTestWriter(r, nil, nil, output.Real{}).Write(preparedAt(t, r, releases())); err != nil {
+		t.Fatal(err)
+	}
+	got := readFile(t, r, "go.work")
+	for _, want := range []string{
+		"example.com/a v0.2.0 => ./libs/a",
+		"example.com/b v0.2.0 => ./libs/b",
+		"example.com/c v0.2.0 => ./libs/c",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("go.work =\n%s\nwant a replace %q", got, want)
+		}
+	}
+}
+
+func TestWriteLeavesAnUntrackedGoWorkAlone(t *testing.T) {
+	r := releaseRepo(t)
+	r.Write("go.work", workFile)
+	if err := newTestWriter(r, nil, nil, output.Real{}).Write(preparedAt(t, r, releases())); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, r, "go.work"); got != workFile {
+		t.Errorf("go.work =\n%s\nwant it unchanged", got)
+	}
+}
+
 func TestWriteRefusesAReleasingDependentOfAModuleDistributedAsAssets(t *testing.T) {
 	r := releaseRepo(t)
 	r.Write(".toleo.yaml", strings.Replace(writeConfig, "    tag_prefix: libs/a/\n", "    tag_prefix: libs/a/\n    distribution: assets\n", 1))
@@ -356,6 +388,26 @@ func TestReleaseFilesAddTheStagedFilesUnderTheDirectory(t *testing.T) {
 				t.Errorf("releaseFiles(%s) = %q, want no %s", tt.dir, files, f)
 			}
 		}
+	}
+}
+
+func TestTrackedReportsOnlyTheFilesHeadTracks(t *testing.T) {
+	r := releaseRepo(t)
+	w := NewWriter(r.Path(), r.Runner(), nil, output.Real{})
+	tracked := w.tracked(r.Run("rev-parse", "HEAD"))
+	if !tracked("libs/a/go.mod") {
+		t.Error("libs/a/go.mod is tracked, want true")
+	}
+	if tracked("go.work") {
+		t.Error("go.work is absent, want false")
+	}
+}
+
+func TestTrackedIsFalseWhenGitFails(t *testing.T) {
+	r := releaseRepo(t)
+	w := newTestWriter(r, regexp.MustCompile(`^ls-tree`).MatchString, nil, output.Real{})
+	if w.tracked(r.Run("rev-parse", "HEAD"))("libs/a/go.mod") {
+		t.Error("a failed listing tracks nothing")
 	}
 }
 

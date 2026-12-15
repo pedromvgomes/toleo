@@ -5,7 +5,9 @@
 // go.work and go.work.sum out of git.
 //
 // Once the configuration exists and .gitignore carries its lines, init writes
-// no tracked file: go.work is ignored by git and regenerated on every run.
+// no tracked file: go.work is ignored by git and regenerated on every run. A
+// go.work that git tracks is the repository's own: init neither rewrites it nor
+// asks .gitignore to ignore it.
 package initcmd
 
 import (
@@ -18,6 +20,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -27,6 +30,7 @@ import (
 	"golang.org/x/mod/modfile"
 
 	"github.com/pedromvgomes/toleo/internal/config"
+	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/language/typescript"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/workspace"
@@ -143,8 +147,8 @@ func (d dirFS) WriteFile(name string, data []byte) error {
 }
 
 // Command returns the "init" command, run in the working directory of its
-// invocation.
-func Command() *spec.Command {
+// invocation. It asks git, through run, whether go.work is tracked.
+func Command(run git.Runner) *spec.Command {
 	return &spec.Command{
 		Name:    Name,
 		Summary: "Write .toleo.yaml, go.work and the .gitignore lines they need",
@@ -168,15 +172,65 @@ func Command() *spec.Command {
 			if ReleaseFlag.Get(inv) {
 				return runRelease(inv, osReleaseDeps())
 			}
-			return run(inv, DirFS(inv.Env.WorkDir))
+			tracked, err := goWorkTracked(inv.Env.WorkDir, run)
+			if err != nil {
+				return output.PrinterFor(inv).PrintError(Name, err)
+			}
+			return runCommand(inv, DirFS(inv.Env.WorkDir), tracked)
 		},
 	}
 }
 
-// run brings fsys up to date in the mode the flags of inv select and prints
-// the result. Under --check, a file out of date fails the run after the result
-// is printed.
-func run(inv *spec.Invocation, fsys FS) error {
+// goWorkTracked reports whether the repository at root tracks go.work, that is,
+// whether it is in the git index: a staged file counts, and so does one in a
+// repository with no commit yet. A directory that is not a git repository
+// tracks nothing, and neither does a machine without git, but only outside a
+// git checkout: inside one, a missing git binary is an error, since it cannot
+// be told whether go.work is tracked. Any other failure of git is returned,
+// since guessing "untracked" would overwrite a tracked go.work.
+func goWorkTracked(root string, run git.Runner) (bool, error) {
+	if root == "" {
+		root = "."
+	}
+	out, err := run(root, "ls-files", "-z", "--", WorkFileName)
+	if err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			if insideGitCheckout(root) {
+				return false, fmt.Errorf("git is needed to tell whether %s is tracked: %w", WorkFileName, err)
+			}
+			return false, nil
+		}
+		if strings.Contains(err.Error(), "not a git repository") {
+			return false, nil
+		}
+		return false, fmt.Errorf("ask git whether %s is tracked: %w", WorkFileName, err)
+	}
+	return len(bytes.Trim(out, "\x00")) > 0, nil
+}
+
+// insideGitCheckout reports whether git metadata surrounds root: GIT_DIR is set,
+// or root or one of its parents holds a .git file or directory.
+func insideGitCheckout(root string) bool {
+	if os.Getenv("GIT_DIR") != "" {
+		return true
+	}
+	dir, _ := filepath.Abs(root) // an unresolvable root is searched as given
+	for {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			return true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
+	}
+}
+
+// runCommand brings fsys up to date in the mode the flags of inv select and
+// prints the result. Under --check, a file out of date fails the run after the
+// result is printed. workTracked is whether go.work is tracked by git.
+func runCommand(inv *spec.Invocation, fsys FS, workTracked bool) error {
 	p := output.PrinterFor(inv)
 	mode, eff := ModeApply, output.EffectsFor(inv)
 	switch {
@@ -189,7 +243,7 @@ func run(inv *spec.Invocation, fsys FS) error {
 	case output.DryRunFlag.Get(inv):
 		mode = ModeDryRun
 	}
-	res, err := apply(fsys, eff)
+	res, err := apply(fsys, eff, workTracked)
 	if err != nil {
 		return p.PrintError(Name, err)
 	}
@@ -233,8 +287,9 @@ func (r Result) human(w io.Writer) error {
 }
 
 // apply writes, through eff, every file of fsys that is out of date: the
-// configuration when there is none, go.work, and .gitignore.
-func apply(fsys FS, eff output.Effects) (Result, error) {
+// configuration when there is none, go.work, and .gitignore. A tracked go.work
+// (workTracked) is left alone, and .gitignore is not asked to ignore it.
+func apply(fsys FS, eff output.Effects, workTracked bool) (Result, error) {
 	res := Result{Actions: []Action{}}
 	cfg, err := config.Load(fsys)
 	if config.IsNotFound(err) {
@@ -254,19 +309,21 @@ func apply(fsys FS, eff output.Effects) (Result, error) {
 	if err != nil {
 		return res, err
 	}
-	work, err := workFile(ws)
-	if err == nil && work != nil {
-		err = res.putIfChanged(fsys, eff, WorkFileName, work)
-	}
-	if err != nil {
-		return res, err
-	}
-	ignore, ignoreExists, err := readOptional(fsys, GitignoreName)
-	if err != nil {
-		return res, err
-	}
-	if err := res.put(fsys, eff, GitignoreName, ignore, ignoreExists, withGitignoreLines(ignore)); err != nil {
-		return res, err
+	if !workTracked {
+		work, err := workFile(ws)
+		if err == nil && work != nil {
+			err = res.putIfChanged(fsys, eff, WorkFileName, work)
+		}
+		if err != nil {
+			return res, err
+		}
+		ignore, ignoreExists, err := readOptional(fsys, GitignoreName)
+		if err != nil {
+			return res, err
+		}
+		if err := res.put(fsys, eff, GitignoreName, ignore, ignoreExists, withGitignoreLines(ignore)); err != nil {
+			return res, err
+		}
 	}
 	toolkit, toolkitExists, err := readOptional(fsys, ToolkitName)
 	if err != nil {
