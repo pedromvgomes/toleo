@@ -68,3 +68,23 @@ func TestWorkReplacesRefuseABadGoWork(t *testing.T) {
 		t.Error("RemoveWorkReplaces of a bad go.work: want an error")
 	}
 }
+
+func TestWorkReplacesLeaveAnUnchangedGoWorkAsItIs(t *testing.T) {
+	hand := "go 1.24\n\n\n\nuse (\n    ./a\n    ./b\n)\n\nreplace example.com/a v1.2.0 => ./a\n"
+	reps := []WorkReplace{{Path: "example.com/a", Version: "v1.2.0", Dir: "a"}}
+	got, err := AddWorkReplaces([]byte(hand), reps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != hand {
+		t.Errorf("AddWorkReplaces = %q, want %q", got, hand)
+	}
+	absent := []WorkReplace{{Path: "example.com/b", Version: "v1.0.0", Dir: "b"}}
+	got, err = RemoveWorkReplaces([]byte(hand), absent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != hand {
+		t.Errorf("RemoveWorkReplaces = %q, want %q", got, hand)
+	}
+}

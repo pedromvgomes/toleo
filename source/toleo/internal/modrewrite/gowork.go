@@ -2,6 +2,7 @@ package modrewrite
 
 import (
 	"fmt"
+	"slices"
 
 	"golang.org/x/mod/modfile"
 )
@@ -19,7 +20,8 @@ type WorkReplace struct {
 
 // AddWorkReplaces returns the go.work content with a `replace <path> <version> => ./<dir>` for
 // each of replaces. A replace of the same path and version is set to that directory, so adding
-// twice changes nothing; every other byte is left as it is.
+// twice changes nothing. A go.work that already holds the replaces is returned unchanged; one that
+// gains a replace is reformatted canonically.
 func AddWorkReplaces(work []byte, replaces []WorkReplace) ([]byte, error) {
 	return editWork(work, func(f *modfile.WorkFile) {
 		for _, r := range replaces {
@@ -34,7 +36,8 @@ func AddWorkReplaces(work []byte, replaces []WorkReplace) ([]byte, error) {
 }
 
 // RemoveWorkReplaces returns the go.work content without the replaces of the path and version
-// of each of replaces, the ones [AddWorkReplaces] writes.
+// of each of replaces, the ones [AddWorkReplaces] writes. A go.work that lacks them is returned
+// unchanged; one that loses a replace is reformatted canonically.
 func RemoveWorkReplaces(work []byte, replaces []WorkReplace) ([]byte, error) {
 	return editWork(work, func(f *modfile.WorkFile) {
 		for _, r := range replaces {
@@ -48,6 +51,19 @@ func editWork(work []byte, edit func(*modfile.WorkFile)) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("go.work: %w", err)
 	}
+	before := replaceSet(f)
 	edit(f)
+	if slices.Equal(before, replaceSet(f)) {
+		return work, nil
+	}
 	return modfile.Format(f.Syntax), nil
+}
+
+// replaceSet lists the replaces of f as comparable strings, in file order.
+func replaceSet(f *modfile.WorkFile) []string {
+	set := make([]string, 0, len(f.Replace))
+	for _, r := range f.Replace {
+		set = append(set, r.Old.Path+" "+r.Old.Version+" => "+r.New.Path+" "+r.New.Version)
+	}
+	return set
 }
