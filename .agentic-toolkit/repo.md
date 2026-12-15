@@ -338,11 +338,10 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   `source/toleo` with bare `vX.Y.Z` tags, `float_major`, `language: go` and `distribution: assets`: the module path is
   the repository, so the go command cannot resolve it, and the go.sum, seeded-proxy and
   network-verification steps skip it and its dependents' requires of it are left unbumped.
-- `agentic/` holds the agent tooling, both what this repository uses and what it publishes.
-  `agentic/stacks/toleo.yaml` (with `root: agentic`) is the stack other repositories adopt as
-  `github.com/pedromvgomes/toleo.git/agentic/stacks/toleo.yaml`; its skill and instruction live in
-  `agentic/skills/toleo` and `agentic/instructions/toleo-workspace.md`, and this repository's own
-  `.agentic-toolkit.yaml` lists the same stack. `internal/distribution` tests that it is publishable.
+- `.agentic-toolkit/catalog/` holds the agent tooling this repository publishes:
+  `catalog/stacks/toleo.yaml` is the stack, its skill and instruction live in
+  `catalog/skills/toleo` and `catalog/instructions/toleo-workspace.md`, and this repository's own
+  `manifest.yaml` lists the same stack. `internal/distribution` tests that it is publishable.
 
 ## Coverage
 
