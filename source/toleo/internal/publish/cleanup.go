@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"golang.org/x/mod/modfile"
@@ -306,11 +307,22 @@ func nonBlank(data []byte) []string {
 }
 
 // dropped reports whether line, whitespace-normalised, is a replace [modrewrite.RemoveWorkReplaces]
-// drops: of the path and version of one of drop, pointing at its target with no version.
+// drops: of the path and version of one of drop, pointing at its target with no version. A
+// trailing comment is ignored and a quoted target is compared unquoted, as the go.work parser reads them.
 func dropped(line string, drop []modrewrite.WorkReplace) bool {
+	line, _, _ = strings.Cut(line, "//")
 	f := strings.Fields(strings.TrimPrefix(line, "replace "))
-	return len(f) == 4 && f[2] == "=>" && slices.ContainsFunc(drop, func(r modrewrite.WorkReplace) bool {
-		return r.Path == f[0] && r.Version == f[1] && r.Target() == f[3]
+	if len(f) < 4 || f[2] != "=>" {
+		return false
+	}
+	target := strings.Join(f[3:], " ")
+	if u, err := strconv.Unquote(target); err == nil {
+		target = u
+	} else if len(f) != 4 {
+		return false
+	}
+	return slices.ContainsFunc(drop, func(r modrewrite.WorkReplace) bool {
+		return r.Path == f[0] && r.Version == f[1] && r.Target() == target
 	})
 }
 

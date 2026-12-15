@@ -220,6 +220,37 @@ func TestCleanupMergesWhenAKeptReplaceHasAlignedSpacing(t *testing.T) {
 	}
 }
 
+func TestCleanupMergesWhenADroppedReplaceHasATrailingComment(t *testing.T) {
+	f := newCleanupFixture(t, "libs/a/v0.2.0")
+	f.repo.Write("go.work", strings.Replace(cleanupWork, "example.com/a v0.2.0 => ./libs/a", "example.com/a v0.2.0 => ./libs/a // local", 1))
+	f.repo.Commit("chore: comment go.work", "go.work")
+	f.repo.Run("push", "-q", "origin", "main")
+	got := f.cleanup(t, "--json")
+	if got.code != 0 || !strings.Contains(got.stdout, `"merged": true`) {
+		t.Fatalf("run = %+v, want the cleanup merged", got)
+	}
+	if w := f.remoteWork(t); strings.Contains(w, "example.com/a v0.2.0") {
+		t.Errorf("origin's go.work = %q, want a's replace removed", w)
+	}
+}
+
+func TestDroppedReadsLinesAsTheGoWorkParserDoes(t *testing.T) {
+	drop := []modrewrite.WorkReplace{{Path: "example.com/a", Version: "v0.2.0", Dir: "libs/my a"}}
+	for line, want := range map[string]bool{
+		`example.com/a v0.2.0 => "./libs/my a"`:         true,
+		`replace example.com/a v0.2.0 => "./libs/my a"`: true,
+		`example.com/a v0.2.0 => "./libs/my a" // x`:    true,
+		`example.com/a v0.2.0 => ./libs/my a`:           false,
+		`example.com/a v0.2.0 => ./libs/other`:          false,
+		`example.com/a v0.2.0 -> ./libs/a`:              false,
+		`example.com/a v0.2.0 =>`:                       false,
+	} {
+		if got := dropped(line, drop); got != want {
+			t.Errorf("dropped(%q) = %v, want %v", line, got, want)
+		}
+	}
+}
+
 func TestCleanupLeavesTheReplaceOfAnUntaggedVersion(t *testing.T) {
 	f := newCleanupFixture(t, "libs/a/v0.2.0")
 	got := f.cleanup(t, "--json")
