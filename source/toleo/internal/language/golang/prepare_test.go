@@ -43,6 +43,101 @@ func TestPinSetsTheRequiresOfReleasingModulesToTheirPlannedVersions(t *testing.T
 	}
 }
 
+// pinWork pins units over a tree holding the go.work content (absent when nil) with tracked
+// reporting whether go.work is tracked, and returns the change to go.work, nil when there is none.
+func pinWork(t *testing.T, work []byte, tracked func(string) bool, us []language.Unit) (*language.Change, error) {
+	t.Helper()
+	fsys := tree()
+	if work != nil {
+		fsys["go.work"] = &fstest.MapFile{Data: work}
+	}
+	s, err := Stages{}.Prepare(language.PrepareRequest{FS: fsys, Config: treeConfig(), Units: us, Run: languagetest.TidyRunner, Getenv: noEnv, Tracked: tracked})
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes, err := s.Pin(fsys)
+	if err != nil {
+		return nil, err
+	}
+	for i := range changes {
+		if changes[i].File == "go.work" {
+			return &changes[i], nil
+		}
+	}
+	return nil, nil
+}
+
+func trackedWork(p string) bool { return p == "go.work" }
+
+const workFile = "go 1.26\n\nuse (\n\t./a\n\t./b\n\t./c\n)\n"
+
+func TestPinAddsVersionedReplacesToATrackedGoWork(t *testing.T) {
+	c, err := pinWork(t, []byte(workFile), trackedWork, units())
+	if err != nil || c == nil {
+		t.Fatalf("change = %v, err = %v", c, err)
+	}
+	if string(c.Before) != workFile {
+		t.Errorf("before = %q", c.Before)
+	}
+	for _, d := range []string{"a", "b", "c"} {
+		if want := "example.com/" + d + " v0.2.0 => ./" + d; !strings.Contains(string(c.After), want) {
+			t.Errorf("after = %q, want %q", c.After, want)
+		}
+	}
+}
+
+func TestPinLeavesAGoWorkThatHoldsTheReplacesAlone(t *testing.T) {
+	c, err := pinWork(t, []byte(workFile), trackedWork, units())
+	if err != nil || c == nil {
+		t.Fatalf("change = %v, err = %v", c, err)
+	}
+	if again, err := pinWork(t, c.After, trackedWork, units()); err != nil || again != nil {
+		t.Errorf("change = %v, err = %v, want none", again, err)
+	}
+}
+
+func TestPinLeavesAGoWorkThatIsNotTrackedAlone(t *testing.T) {
+	for name, tracked := range map[string]func(string) bool{"nil": nil, "untracked": func(string) bool { return false }} {
+		if c, err := pinWork(t, []byte(workFile), tracked, units()); err != nil || c != nil {
+			t.Errorf("%s: change = %v, err = %v, want none", name, c, err)
+		}
+	}
+}
+
+func TestPinLeavesAnAbsentGoWorkAlone(t *testing.T) {
+	if c, err := pinWork(t, nil, trackedWork, units()); err != nil || c != nil {
+		t.Errorf("change = %v, err = %v, want none", c, err)
+	}
+}
+
+func TestPinSkipsAModuleDistributedAsAssetsInGoWork(t *testing.T) {
+	us := units()
+	us[0].Distribution = config.DistributionAssets
+	c, err := pinWork(t, []byte(workFile), trackedWork, us)
+	if err != nil || c == nil {
+		t.Fatalf("change = %v, err = %v", c, err)
+	}
+	if strings.Contains(string(c.After), "example.com/a v0.2.0") || !strings.Contains(string(c.After), "example.com/b v0.2.0 => ./b") {
+		t.Errorf("after = %q", c.After)
+	}
+}
+
+func TestPinFailsOnAGoWorkItCannotParse(t *testing.T) {
+	if _, err := pinWork(t, []byte("use (\n"), trackedWork, units()); err == nil || !strings.Contains(err.Error(), "go.work") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestPinFailsWhenGoWorkCannotBeRead(t *testing.T) {
+	fsys := tree()
+	fsys["go.work/x"] = &fstest.MapFile{}
+	s := prepare(t, fsys, treeConfig(), units()).(*session)
+	s.tracked = trackedWork
+	if _, err := s.Pin(fsys); err == nil {
+		t.Error("want an error")
+	}
+}
+
 func TestPinFailsWhenTheStagedTreeCannotBeLoaded(t *testing.T) {
 	_, err := prepare(t, tree(), treeConfig(), units()).Pin(fstest.MapFS{})
 	if err == nil || !strings.Contains(err.Error(), "go.mod not found") {

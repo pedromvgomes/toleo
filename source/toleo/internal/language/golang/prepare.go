@@ -1,6 +1,8 @@
 package golang
 
 import (
+	"bytes"
+	"errors"
 	"io/fs"
 
 	"golang.org/x/mod/module"
@@ -24,6 +26,7 @@ func (Stages) Prepare(req language.PrepareRequest) (language.Session, error) {
 		getenv:  req.Getenv,
 		tempDir: req.TempDir,
 		files:   req.Files,
+		tracked: req.Tracked,
 		entries: map[string]gosum.Entry{},
 	}, nil
 }
@@ -42,6 +45,8 @@ type session struct {
 	// files lists the files of a directory the release commit holds, nil when
 	// every file of the tree does.
 	files func(dir string) ([]string, error)
+	// tracked reports whether a file is tracked at the release base, nil when none is.
+	tracked func(path string) bool
 
 	ws       *workspace.Workspace
 	entries  map[string]gosum.Entry
@@ -73,5 +78,40 @@ func (s *session) Pin(staged fs.FS) ([]language.Change, error) {
 	for i, c := range rewrites {
 		out[i] = language.Change(c)
 	}
-	return s.tidy(staged, ws, out)
+	out, err = s.tidy(staged, ws, out)
+	if err != nil {
+		return nil, err
+	}
+	return s.workReplaces(staged, out)
+}
+
+// goWork is the workspace file at the repository root.
+const goWork = "go.work"
+
+// workReplaces appends the change that adds a versioned replace of each releasing module the go
+// command resolves to a tracked go.work, so a workspace build resolves the planned versions no tag
+// carries yet. A go.work that is untracked, absent or already holds them changes nothing.
+func (s *session) workReplaces(staged fs.FS, changes []language.Change) ([]language.Change, error) {
+	if s.tracked == nil || !s.tracked(goWork) {
+		return changes, nil
+	}
+	before, err := fs.ReadFile(staged, goWork)
+	if errors.Is(err, fs.ErrNotExist) {
+		return changes, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var replaces []modrewrite.WorkReplace
+	for _, u := range resolvable(s.units) {
+		replaces = append(replaces, modrewrite.WorkReplace{Path: u.Name, Version: u.Version, Dir: u.Dir})
+	}
+	after, err := modrewrite.AddWorkReplaces(before, replaces)
+	if err != nil {
+		return nil, err
+	}
+	if bytes.Equal(before, after) {
+		return changes, nil
+	}
+	return append(changes, language.Change{File: goWork, Before: before, After: after}), nil
 }
