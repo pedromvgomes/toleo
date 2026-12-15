@@ -75,7 +75,7 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 	if err != nil {
 		return nil, fmt.Errorf("tidy: %w", err)
 	}
-	defer func() { err = errors.Join(err, os.RemoveAll(work)) }()
+	defer func() { err = errors.Join(err, removeAll(work)) }()
 	if err := checkProxyDir(work); err != nil {
 		return nil, err
 	}
@@ -106,6 +106,20 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 		units = units[n:]
 	}
 	return slices.DeleteFunc(changes, func(c language.Change) bool { return bytes.Equal(c.Before, c.After) }), nil
+}
+
+// removeAll removes dir and everything under it. A directory the go command
+// leaves read-only, such as one of a downloaded toolchain in the module cache,
+// cannot be emptied, so each is made writable first; a failure to do so
+// surfaces as the removal's own.
+func removeAll(dir string) error {
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			_ = os.Chmod(p, 0o700)
+		}
+		return nil
+	})
+	return os.RemoveAll(dir)
 }
 
 // tidyUnit copies u into tree, runs go mod tidy in it with env, records the

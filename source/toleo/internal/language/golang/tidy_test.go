@@ -188,6 +188,29 @@ func TestPinKeepsAGoSumTidyLeavesAsItWas(t *testing.T) {
 	}
 }
 
+func TestPinRemovesItsTemporaryDirectoryWhenTheModuleCacheHoldsAReadOnlyDirectory(t *testing.T) {
+	fsys := tree()
+	tmp := t.TempDir()
+	f := &fakeTidy{}
+	f.tidy = func(dir string) ([]byte, error) {
+		// The cache sits beside the tree of the copied modules.
+		ro := filepath.Join(dir, "..", "..", tidyCache, "toolchain")
+		if err := os.MkdirAll(ro, 0o700); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(filepath.Join(ro, "file"), []byte("x"), 0o600); err != nil {
+			return nil, err
+		}
+		return nil, os.Chmod(ro, 0o500)
+	}
+	if _, err := tidyPrepare(t, fsys, treeConfig(), units(), f, tmp, nil).Pin(fsys); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := os.ReadDir(tmp); len(left) != 0 {
+		t.Errorf("temporary directory left behind: %v", left)
+	}
+}
+
 func TestPinCopiesOnlyTheModulesOwnRegularFiles(t *testing.T) {
 	fsys := tree()
 	fsys["a/a.go"] = &fstest.MapFile{Data: []byte("package a\n")}
