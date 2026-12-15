@@ -95,7 +95,8 @@ type Forge interface {
 	// headSHA: ErrHeadMoved when it is another commit, ErrNotMergeable when the forge
 	// refuses the merge, and ErrNotFound when no such pull request exists. An error
 	// other than ErrHeadMoved or ErrNotFound does not prove the merge did not happen,
-	// so ErrNotMergeable on a retry can mean the earlier call merged it.
+	// so ErrNotMergeable on a retry can mean the earlier call merged it. An empty headSHA
+	// is refused without merging, since it would leave the merge with no head to guard.
 	MergePR(number int, headSHA, method string) (*PR, error)
 
 	// FindRelease returns the release for tag, or ErrNotFound when the credential

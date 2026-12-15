@@ -116,6 +116,13 @@ func TestMergePRMapsRefusals(t *testing.T) {
 	if _, err := r.MergePR(99, "c1", "merge"); !errors.Is(err, forge.ErrNotFound) {
 		t.Errorf("unknown pull request = %v, want ErrNotFound", err)
 	}
+	before := len(srv.Requests())
+	if _, err := r.MergePR(pr.Number, "", "merge"); err == nil {
+		t.Error("empty head merged")
+	}
+	if got := len(srv.Requests()); got != before {
+		t.Errorf("empty head sent %d requests, want none", got-before)
+	}
 	if _, err := r.MergePR(pr.Number, "old", "merge"); !errors.Is(err, forge.ErrHeadMoved) {
 		t.Errorf("stale head = %v, want ErrHeadMoved", err)
 	}

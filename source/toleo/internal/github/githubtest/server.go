@@ -273,7 +273,7 @@ func (s *Server) getPull(w http.ResponseWriter, r *http.Request) {
 
 // mergePull merges a pull request whose head is the sha the request names: 405 for one
 // already merged, as GitHub answers for a pull request it will not merge, and 409 when
-// the head is another commit.
+// the head is another commit, and 422 when the request names no sha.
 func (s *Server) mergePull(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		SHA         string `json:"sha"`
@@ -286,6 +286,8 @@ func (s *Server) mergePull(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case p == nil:
 		notFound(w)
+	case in.SHA == "":
+		invalid(w, http.StatusUnprocessableEntity, "sha is required")
 	case p.Merged:
 		invalid(w, http.StatusMethodNotAllowed, "Pull Request is not mergeable")
 	case s.heads[p.Head.Ref] != in.SHA:

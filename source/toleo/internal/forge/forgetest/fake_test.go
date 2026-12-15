@@ -192,6 +192,12 @@ func TestMergePR(t *testing.T) {
 	if _, err := f.MergePR(pr.Number, "c1", "squash"); !errors.Is(err, forge.ErrHeadMoved) {
 		t.Fatalf("head never set: err = %v, want ErrHeadMoved", err)
 	}
+	if _, err := f.MergePR(pr.Number, "", "squash"); err == nil || errors.Is(err, forge.ErrHeadMoved) {
+		t.Fatalf("empty head: err = %v, want a refusal that is not ErrHeadMoved", err)
+	}
+	if open, _ := f.FindOpenPR("h", "b"); open == nil {
+		t.Fatal("an empty head merged the pull request")
+	}
 	f.SetHead("h", "c2")
 	if _, err := f.MergePR(pr.Number, "c1", "squash"); !errors.Is(err, forge.ErrHeadMoved) {
 		t.Fatalf("stale head: err = %v, want ErrHeadMoved", err)
@@ -210,7 +216,7 @@ func TestMergePR(t *testing.T) {
 		t.Fatalf("second merge: err = %v, want ErrNotMergeable", err)
 	}
 	calls := f.CallsTo("MergePR")
-	if len(calls) != 5 || calls[3].Args[0] != pr.Number || calls[3].Args[1] != "c2" || calls[3].Args[2] != "squash" {
+	if len(calls) != 6 || calls[4].Args[0] != pr.Number || calls[4].Args[1] != "c2" || calls[4].Args[2] != "squash" {
 		t.Fatalf("MergePR calls = %+v", calls)
 	}
 }

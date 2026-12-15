@@ -115,6 +115,9 @@ func TestPullRequestsMerge(t *testing.T) {
 	if status, _ := call(t, s, "PUT", repoPath+"/pulls/9/merge", `{"sha":"c1"}`, nil); status != 404 {
 		t.Errorf("merge of an unknown pull request = %d, want 404", status)
 	}
+	if status, _ := call(t, s, "PUT", merge, `{"merge_method":"squash"}`, nil); status != 422 {
+		t.Errorf("merge without a sha = %d, want 422", status)
+	}
 	if status, _ := call(t, s, "PUT", merge, `{"sha":"old"}`, nil); status != 409 {
 		t.Errorf("merge with a stale sha = %d, want 409", status)
 	}

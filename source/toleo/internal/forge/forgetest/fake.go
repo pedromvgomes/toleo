@@ -4,6 +4,7 @@ package forgetest
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -200,13 +201,16 @@ func (f *Fake) UpdatePR(number int, title, body string) (*forge.PR, error) {
 
 // MergePR merges the pull request when SetHead gave its head branch the commit headSHA.
 // It returns forge.ErrNotFound for an unknown pull request, forge.ErrHeadMoved when the
-// head is another commit and forge.ErrNotMergeable for one already merged. A merged pull
+// head is another commit, an error for an empty headSHA, and forge.ErrNotMergeable for one already merged. A merged pull
 // request is no longer found by FindOpenPR.
 func (f *Fake) MergePR(number int, headSHA, method string) (*forge.PR, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.begin("MergePR", number, headSHA, method); err != nil {
 		return nil, err
+	}
+	if headSHA == "" {
+		return nil, errors.New("forgetest: merge needs the head commit")
 	}
 	for _, pr := range f.prs {
 		if pr.Number != number {

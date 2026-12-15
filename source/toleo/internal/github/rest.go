@@ -157,6 +157,9 @@ func (r *REST) UpdatePR(number int, title, body string) (*forge.PR, error) {
 // Once the merge endpoint succeeds the error is nil: a failed read of the merged pull
 // request yields a PR holding only its number.
 func (r *REST) MergePR(number int, headSHA, method string) (*forge.PR, error) {
+	if headSHA == "" {
+		return nil, errors.New("github: merge needs the head commit")
+	}
 	path := r.repoPath("/pulls/" + strconv.Itoa(number))
 	in := map[string]string{"sha": headSHA, "merge_method": method}
 	if _, err := r.send(http.MethodPut, path+"/merge", in, nil); err != nil {
