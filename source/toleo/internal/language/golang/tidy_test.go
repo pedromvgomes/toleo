@@ -171,6 +171,25 @@ func TestPinUsesTheDefaultGOPROXYAndGOPRIVATEWhenTheEnvironmentSetsNoOther(t *te
 	if !strings.HasSuffix(proxy, ","+DefaultGOPROXY) || nosumdb != "example.com/a,corp.example" {
 		t.Errorf("GOPROXY = %q, GONOSUMDB = %q", proxy, nosumdb)
 	}
+	noProxy, _ := envValue(f.calls[0].cmd.Env, "GONOPROXY")
+	private, ok := envValue(f.calls[0].cmd.Env, "GOPRIVATE")
+	if noProxy != "corp.example" || private != "" || !ok {
+		t.Errorf("GONOPROXY = %q, GOPRIVATE = %q (set %v), want GOPRIVATE's patterns in GONOPROXY and GOPRIVATE emptied", noProxy, private, ok)
+	}
+}
+
+func TestPinRefusesAGOPRIVATEThatMatchesAReleasingModule(t *testing.T) {
+	fsys := tree()
+	f := &fakeTidy{}
+	_, err := tidyPrepare(t, fsys, treeConfig(), units()[:1], f, t.TempDir(), map[string]string{"GOPRIVATE": "example.com/*"}).Pin(fsys)
+	var oe *output.Error
+	if !errors.As(err, &oe) || oe.Code != language.CodeUsage ||
+		!strings.Contains(oe.Message, "example.com/*") || !strings.Contains(oe.Message, "example.com/a") {
+		t.Fatalf("err = %v, want a usage error naming example.com/* and example.com/a", err)
+	}
+	if len(f.calls) != 0 {
+		t.Errorf("go ran %d times, want none", len(f.calls))
+	}
 }
 
 func TestPinKeepsAGoSumTidyLeavesAsItWas(t *testing.T) {

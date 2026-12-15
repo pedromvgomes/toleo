@@ -51,6 +51,9 @@ planned versions of `.toleo/release.yaml` from a local module proxy, exporting `
 `GOPROXY` and `GONOSUMDB`. The environment is appended to the file `GITHUB_ENV` names, or printed as
 `export` lines when it is unset. The proxy is served from `<runner temp>/toleo-proxy` when the
 runner reports a temporary directory, else from a new temporary directory.
+A `GONOPROXY` (else `GOPRIVATE`) of the environment is exported as `GONOPROXY`, with `GOPRIVATE`
+emptied, since the go command fetches a module it matches from its repository instead of the proxy;
+one that matches a planned module is refused with the code `usage`.
 
 ```sh
 toleo init --release
@@ -178,6 +181,8 @@ modules a module requires; it carries whatever third-party changes tidy makes in
 tidy fails, a releasing module requires a module distributed as assets, which the go command
 cannot resolve, or tidy adds a `go.sum` line for a version of a releasing module other than its
 planned one, which the checksum database does not check, the release stops with the code `tidy` and writes nothing and opens no pull request.
+A `GONOPROXY` or `GOPRIVATE` that matches a releasing module is refused with the code `usage`, since
+the go command would fetch that module from its repository instead of the planned version.
 
 ## toleo exec
 

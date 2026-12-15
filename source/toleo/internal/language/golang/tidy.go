@@ -85,7 +85,11 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 		return nil, err
 	}
 	env := []string{"GOWORK=off", "GOMODCACHE=" + filepath.Join(work, tidyCache)}
-	for _, v := range proxyEnv(work, "-mod=mod -modcacherw", mods, s.getenv) {
+	vars, err := proxyEnv(work, "-mod=mod -modcacherw", mods, s.getenv)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range vars {
 		env = append(env, v.Key+"="+v.Value)
 	}
 

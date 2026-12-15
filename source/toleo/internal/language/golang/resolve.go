@@ -93,7 +93,11 @@ func (Stages) Resolve(req language.ResolveRequest) ([]language.EnvVar, error) {
 		req.Serve(s, dir)
 	}
 
-	vars = append(vars, proxyEnv(dir, "-mod=mod", mods, getenv)...)
+	env, err := proxyEnv(dir, "-mod=mod", mods, getenv)
+	if err != nil {
+		return nil, err
+	}
+	vars = append(vars, env...)
 	if !created && req.TempDir == "" {
 		// A dry run without the runner's temporary directory names no proxy: it
 		// would be a temporary directory not yet made.
@@ -117,16 +121,36 @@ func checkProxyDir(dir string) error {
 // database knows their planned versions, followed by the modules the
 // environment already exempts (its GONOSUMDB, else its GOPRIVATE, which the
 // go command reads when GONOSUMDB is unset).
-func proxyEnv(dir, flags string, mods []string, getenv func(string) string) []language.EnvVar {
+//
+// The go command fetches a module GONOPROXY matches straight from its
+// repository, past every GOPROXY entry, and an unset or empty GONOPROXY
+// takes GOPRIVATE's patterns. The environment's patterns (its GONOPROXY,
+// else its GOPRIVATE) are therefore carried in GONOPROXY with GOPRIVATE
+// emptied, and a pattern matching one of mods is refused: the planned
+// versions exist only in the file proxy.
+func proxyEnv(dir, flags string, mods []string, getenv func(string) string) ([]language.EnvVar, error) {
 	mods = slices.Compact(slices.Sorted(slices.Values(mods)))
-	if own := cmp.Or(getenv("GONOSUMDB"), getenv("GOPRIVATE")); own != "" {
-		mods = append(mods, own)
+	noProxy := cmp.Or(getenv("GONOPROXY"), getenv("GOPRIVATE"))
+	for _, m := range mods {
+		if module.MatchPrefixPatterns(noProxy, m) {
+			return nil, &output.Error{Code: language.CodeUsage, Message: fmt.Sprintf(
+				"GONOPROXY or GOPRIVATE (%s) matches the releasing module %s, which the go command would then fetch from its repository instead of the planned version: narrow GONOPROXY or GOPRIVATE so that it matches no releasing module",
+				noProxy, m)}
+		}
 	}
-	return []language.EnvVar{
+	nosumdb := mods
+	if own := cmp.Or(getenv("GONOSUMDB"), getenv("GOPRIVATE")); own != "" {
+		nosumdb = append(nosumdb, own)
+	}
+	vars := []language.EnvVar{
 		{Key: "GOFLAGS", Value: flags},
 		{Key: "GOPROXY", Value: fileURL(dir) + "," + cmp.Or(getenv("GOPROXY"), DefaultGOPROXY)},
-		{Key: "GONOSUMDB", Value: strings.Join(mods, ",")},
+		{Key: "GONOSUMDB", Value: strings.Join(nosumdb, ",")},
 	}
+	if noProxy != "" {
+		vars = append(vars, language.EnvVar{Key: "GONOPROXY", Value: noProxy}, language.EnvVar{Key: "GOPRIVATE"})
+	}
+	return vars, nil
 }
 
 // plannedVersions returns the planned versions of units as the commit head of

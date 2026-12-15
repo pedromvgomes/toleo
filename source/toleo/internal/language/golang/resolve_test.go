@@ -99,6 +99,45 @@ func TestResolveSeedsTheProxyAndSetsTheEnvironment(t *testing.T) {
 	}
 }
 
+func TestResolveCarriesTheNoProxyPatternsInGONOPROXY(t *testing.T) {
+	r := resolveRepo(t)
+	tests := []struct {
+		name string
+		env  map[string]string
+		want []language.EnvVar
+	}{
+		{"neither set", nil, nil},
+		{"GOPRIVATE", map[string]string{"GOPRIVATE": "other.org/*"},
+			[]language.EnvVar{{Key: "GONOPROXY", Value: "other.org/*"}, {Key: "GOPRIVATE"}}},
+		{"GONOPROXY over GOPRIVATE", map[string]string{"GONOPROXY": "other.org/*", "GOPRIVATE": "example.com/*"},
+			[]language.EnvVar{{Key: "GONOPROXY", Value: "other.org/*"}, {Key: "GOPRIVATE"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			vars, _, err := runResolve(t, r, resolveDeps(t, r.Runner()), tt.env, output.Real{}, plannedA())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := vars[4:]; !slices.Equal(got, tt.want) {
+				t.Errorf("env after GONOSUMDB = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestResolveRefusesANoProxyPatternThatMatchesAReleasingModule(t *testing.T) {
+	r := resolveRepo(t)
+	for _, k := range []string{"GOPRIVATE", "GONOPROXY"} {
+		_, _, err := runResolve(t, r, resolveDeps(t, r.Runner()), map[string]string{k: "corp.example,example.com/*"}, output.Real{}, plannedA())
+		var oe *output.Error
+		if !errors.As(err, &oe) || oe.Code != language.CodeUsage ||
+			!strings.Contains(oe.Message, "corp.example,example.com/*") || !strings.Contains(oe.Message, "example.com/a") ||
+			!strings.Contains(oe.Message, "narrow GONOPROXY or GOPRIVATE") {
+			t.Errorf("%s: err = %v, want a usage error naming the patterns and example.com/a", k, err)
+		}
+	}
+}
+
 func TestResolveServesNothingWhenNothingResolvesFromARegistry(t *testing.T) {
 	r := resolveRepo(t)
 	asset := plannedA()
