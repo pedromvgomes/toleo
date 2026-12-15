@@ -15,15 +15,17 @@
 # this file stops tracking gt, which is why sync removes the ones that merely
 # restate it. Run 'gt repo config' to see the resolved spec, defaults included.
 
-gt_version: 4.0.1
+gt_version: 5.0.0
 dependabot:
   - ecosystem: github-actions
     directory: /
   - ecosystem: gomod
     directory: /source/toleo
 dependabot_auto_merge:
-  github_app: true
-  github_app_client_id: Iv23liDpSHJ19WScANhT
+  enabled: true
+gt_bot_app:
+  client_id: Iv23liDpSHJ19WScANhT
+  id: 4937364
 pipeline:
   ci:
     stages:
