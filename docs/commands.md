@@ -306,7 +306,8 @@ the open one. It squash-merges that pull request only when its diff is exactly t
 `go.work` alone, and its head is the commit it pushed. Otherwise the pull request stays open and
 the run exits non-zero with the code `cleanup`. A `go.work` that is not tracked, or has nothing to
 remove, changes nothing: no branch is pushed and no pull request is opened. The working tree must
-be clean, and the branch checked out before the run is checked out again after it.
+be clean, and the branch checked out before the run is checked out again after it. A detached
+HEAD is refused with the code `cleanup`, since there is no branch to go back to.
 
 `--cleanup` excludes `--plan`, `--assets`, `--finalize`, `--verify-only`, `--verify`, `--module`
 and `--tags`. With `--dry-run` it records the branch, commit, push, pull request and merge instead

@@ -78,8 +78,8 @@ type Cleaned struct {
 // request only while its head is that commit. The merge is the step a branch protection
 // would otherwise review, so the check refuses any other change, and a refused check, a
 // moved head or a forge that refuses to squash-merge leaves the pull request open and
-// returns a [CodeCleanup] error. The working tree must be clean, and the branch checked out
-// before the run is checked out again after it.
+// returns a [CodeCleanup] error. The working tree must be clean and a branch checked out, and
+// that branch is checked out again after the run.
 func Cleanup(d CleanupDeps, res Result, o CleanupOptions) (Cleaned, error) {
 	out := Cleaned{Removed: []string{}}
 	g := d.Git
@@ -127,7 +127,7 @@ func Cleanup(d CleanupDeps, res Result, o CleanupOptions) (Cleaned, error) {
 	}
 	current, err := g.CurrentBranch()
 	if err != nil {
-		return Cleaned{}, gitError(err)
+		return Cleaned{}, &output.Error{Code: CodeCleanup, Message: fmt.Sprintf("no branch is checked out (HEAD is detached): check out a branch before cleaning up go.work: %v", err)}
 	}
 	gh, err := d.Forge()
 	if err != nil {

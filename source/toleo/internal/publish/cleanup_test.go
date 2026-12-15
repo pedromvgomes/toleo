@@ -497,6 +497,16 @@ func (f failPushedRead) ShowFile(rev, path string) ([]byte, error) {
 	return f.fakeRepo.ShowFile(rev, path)
 }
 
+func TestCleanupRefusesADetachedHead(t *testing.T) {
+	c := newFakeCleanup(t, cleanupWork)
+	c.repo.FailNext("CurrentBranch", errors.New("boom"))
+	_, err := c.run()
+	var oe *output.Error
+	if !errors.As(err, &oe) || oe.Code != CodeCleanup || !strings.Contains(oe.Message, "detached") || !strings.Contains(oe.Message, "boom") {
+		t.Errorf("Cleanup error = %v, want a %q error naming the detached HEAD and the cause", err, CodeCleanup)
+	}
+}
+
 func TestCleanupCheckJudgesThePushedGoWork(t *testing.T) {
 	drop := []modrewrite.WorkReplace{{Path: "example.com/a", Version: "v0.2.0"}}
 	removed, err := modrewrite.RemoveWorkReplaces([]byte(cleanupWork), drop)
