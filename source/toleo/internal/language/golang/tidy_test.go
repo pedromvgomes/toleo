@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/language"
@@ -22,6 +23,7 @@ type tidyCall struct {
 	// goMod is the go.mod in the run's directory, and proxied the .mod of
 	// example.com/a v0.2.0 in the file proxy, "" when it serves none.
 	goMod, proxied string
+	deadline       time.Time
 }
 
 // fakeTidy records each run of go mod tidy and lets tidy rewrite the module.
@@ -30,9 +32,10 @@ type fakeTidy struct {
 	tidy  func(dir string) ([]byte, error)
 }
 
-func (f *fakeTidy) run(_ context.Context, c language.Cmd) ([]byte, error) {
+func (f *fakeTidy) run(ctx context.Context, c language.Cmd) ([]byte, error) {
 	goMod, _ := os.ReadFile(filepath.Join(c.Dir, "go.mod"))
 	call := tidyCall{cmd: c, goMod: string(goMod)}
+	call.deadline, _ = ctx.Deadline()
 	if proxy, ok := envValue(c.Env, "GOPROXY"); ok {
 		dir := strings.TrimPrefix(strings.Split(proxy, ",")[0], "file://")
 		mod, _ := os.ReadFile(filepath.Join(dir, "example.com", "a", "@v", "v0.2.0.mod"))
@@ -157,6 +160,22 @@ func TestPinTidiesEachUnitLevelByLevelAgainstTheProxyOfTheLevelsBelow(t *testing
 	}
 	if got := changes[3]; got.Before != nil || string(got.After) != "example.com/ext v1.0.0 h1:x=\n" {
 		t.Errorf("b/go.sum change = %q -> %q", got.Before, got.After)
+	}
+}
+
+func TestPinGivesEveryTidyRunOfAReleaseTheSameDeadline(t *testing.T) {
+	fsys := tree()
+	f := &fakeTidy{}
+	if _, err := tidyPrepare(t, fsys, treeConfig(), units(), f, t.TempDir(), nil).Pin(fsys); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.calls) < 2 {
+		t.Fatalf("go ran %d times, want several", len(f.calls))
+	}
+	for i, c := range f.calls {
+		if c.deadline.IsZero() || !c.deadline.Equal(f.calls[0].deadline) {
+			t.Errorf("run %d: deadline %v, want the pass deadline %v", i, c.deadline, f.calls[0].deadline)
+		}
 	}
 }
 

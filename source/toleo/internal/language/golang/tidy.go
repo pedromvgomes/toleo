@@ -26,8 +26,10 @@ const (
 	// cannot tidy: the go command fails, or the module requires a module
 	// distributed as assets, which the go command cannot resolve.
 	CodeTidy = "tidy"
-	// tidyTimeout bounds one run of go mod tidy.
-	tidyTimeout = 20 * time.Minute
+	// tidyPassTimeout bounds every go mod tidy run of one release together: the
+	// first unit downloads the graph cold into the private GOMODCACHE, and the
+	// later units reuse it.
+	tidyPassTimeout = 20 * time.Minute
 	// tidyDirPattern names the temporary directory the modules are tidied in.
 	tidyDirPattern = "toleo-tidy-"
 	// The directories under the temporary one that hold the copied modules and
@@ -94,6 +96,8 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 		env = append(env, v.Key+"="+v.Value)
 	}
 
+	ctx, cancel := context.WithTimeout(context.Background(), tidyPassTimeout)
+	defer cancel()
 	tree := filepath.Join(work, tidyTree)
 	changes := slices.Clone(pinned)
 	var below []gosum.Planned
@@ -107,7 +111,7 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 		}
 		below = nil
 		for _, u := range units[:n] {
-			p, err := s.tidyUnit(staged, tree, u, env, planned, strings.Join(mods, ","), &changes)
+			p, err := s.tidyUnit(ctx, staged, tree, u, env, planned, strings.Join(mods, ","), &changes)
 			if err != nil {
 				return nil, err
 			}
@@ -153,16 +157,14 @@ func removeAll(dir string) error {
 // the proxy serves it to the units above. planned maps each releasing module
 // path to its planned version, and releasing is the GONOSUMDB pattern list
 // naming them.
-func (s *session) tidyUnit(staged fs.FS, tree string, u language.Unit, env []string, planned map[string]string, releasing string, changes *[]language.Change) (gosum.Planned, error) {
+func (s *session) tidyUnit(ctx context.Context, staged fs.FS, tree string, u language.Unit, env []string, planned map[string]string, releasing string, changes *[]language.Change) (gosum.Planned, error) {
 	goMod, goSum := path.Join(u.Dir, "go.mod"), path.Join(u.Dir, "go.sum")
 	before, err := copyModule(staged, s.files, *changes, u.Dir, tree, goMod, goSum)
 	if err != nil {
 		return gosum.Planned{}, fmt.Errorf("tidy %s: %w", u.Dir, err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), tidyTimeout)
 	out, err := s.run(ctx, language.Cmd{Dir: filepath.Join(tree, filepath.FromSlash(u.Dir)), Args: []string{"mod", "tidy"}, Env: env})
-	cancel()
 	if err != nil {
 		msg := fmt.Sprintf("go mod tidy in %s failed, so nothing is written: %v", u.Dir, err)
 		if out := bytes.TrimSpace(out); len(out) > 0 {
