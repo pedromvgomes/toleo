@@ -248,8 +248,10 @@ func refused(pr *forge.PR, why error) error {
 
 // checkCleanup checks that sha is one commit on baseSHA that changes go.work alone, to the
 // content removing drop from before gives, and that its non-blank lines differ from
-// before's only by removed replaces of drop and the delimiters of an emptied block. Blank
-// lines are not judged: removing a replace from a block leaves one in its place.
+// before's only by removed replaces of drop and the delimiters of an emptied block. Lines
+// are compared with their whitespace normalised, since reformatting go.work collapses the
+// aligned columns of the lines it keeps, and blank lines are not judged: removing a replace
+// from a block leaves one in its place.
 func checkCleanup(g git.Git, baseSHA, sha string, before []byte, drop []modrewrite.WorkReplace) error {
 	commits, err := g.Log(baseSHA, sha, nil)
 	if err != nil {
@@ -287,18 +289,19 @@ func checkCleanup(g git.Git, baseSHA, sha string, before []byte, drop []modrewri
 	return nil
 }
 
-// nonBlank returns the lines of data that are not blank, trimmed of surrounding space.
+// nonBlank returns the lines of data that are not blank, each with its runs of whitespace
+// collapsed to one space and its surrounding space trimmed.
 func nonBlank(data []byte) []string {
 	var out []string
 	for _, line := range strings.Split(string(data), "\n") {
-		if line = strings.TrimSpace(line); line != "" {
+		if line = strings.Join(strings.Fields(line), " "); line != "" {
 			out = append(out, line)
 		}
 	}
 	return out
 }
 
-// dropped reports whether line, trimmed, is a replace of the path and version of one of drop.
+// dropped reports whether line, whitespace-normalised, is a replace of the path and version of one of drop.
 func dropped(line string, drop []modrewrite.WorkReplace) bool {
 	f := strings.Fields(strings.TrimPrefix(line, "replace "))
 	return len(f) >= 3 && f[2] == "=>" && slices.ContainsFunc(drop, func(r modrewrite.WorkReplace) bool {

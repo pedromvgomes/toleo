@@ -161,6 +161,21 @@ func TestCleanupSecondRunFindsNothingToRemove(t *testing.T) {
 	}
 }
 
+func TestCleanupMergesWhenAKeptReplaceHasAlignedSpacing(t *testing.T) {
+	f := newCleanupFixture(t, "libs/a/v0.2.0")
+	f.repo.Write("go.work", "go 1.22\n\nuse (\n\t./libs/a\n\t./services/b\n)\n\n"+
+		"replace (\n\texample.com/a v0.2.0 => ./libs/a\n\texample.com/b   v0.1.1 => ./services/b\n)\n")
+	f.repo.Commit("chore: align go.work", "go.work")
+	f.repo.Run("push", "-q", "origin", "main")
+	got := f.cleanup(t, "--json")
+	if got.code != 0 || !strings.Contains(got.stdout, `"merged": true`) {
+		t.Fatalf("run = %+v, want the cleanup merged", got)
+	}
+	if w := f.remoteWork(t); strings.Contains(w, "example.com/a v0.2.0") || !strings.Contains(w, "example.com/b v0.1.1 => ./services/b") {
+		t.Errorf("origin's go.work = %q, want b's replace alone", w)
+	}
+}
+
 func TestCleanupLeavesTheReplaceOfAnUntaggedVersion(t *testing.T) {
 	f := newCleanupFixture(t, "libs/a/v0.2.0")
 	got := f.cleanup(t, "--json")
