@@ -1,6 +1,6 @@
 # 0025. A Go module distributed as assets is not resolved by the go command
 
-Status: accepted, extended by [0031](0031-a-go-module-served-through-a-mirror-is-a-registry-module.md).
+Status: accepted, extended by [0031](0031-a-go-module-served-through-a-mirror-is-a-registry-module.md), superseded in part by [0032](0032-release-tidies-the-go-modules-and-a-bot-app-cleans-up-go-work.md): a dependent of an assets module fails the release.
 
 Date: 2026-12-04
 

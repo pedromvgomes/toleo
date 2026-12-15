@@ -1,6 +1,6 @@
 # 0020. No GitHub App; an optional token
 
-Status: accepted. Supersedes [ADR 0006](0006-release-token-per-repository-github-app.md).
+Status: accepted, superseded in part by [0032](0032-release-tidies-the-go-modules-and-a-bot-app-cleans-up-go-work.md): the cleanup job uses a bot app. Supersedes [ADR 0006](0006-release-token-per-repository-github-app.md).
 
 Date: 2026-12-03
 
