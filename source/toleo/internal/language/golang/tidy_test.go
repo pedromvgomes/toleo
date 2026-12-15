@@ -92,7 +92,7 @@ func TestPinTidiesEachUnitLevelByLevelAgainstTheProxyOfTheLevelsBelow(t *testing
 		}
 		return nil, nil
 	}
-	env := map[string]string{"GOPROXY": "https://corp.example/proxy", "GONOSUMDB": "corp.example/*"}
+	env := map[string]string{"GOPROXY": "https://corp.example/proxy", "GONOSUMDB": "corp.example/*", "GOMODCACHE": filepath.Join(tmp, "absent")}
 	changes, err := tidyPrepare(t, fsys, treeConfig(), units(), f, tmp, env).Pin(fsys)
 	if err != nil {
 		t.Fatal(err)
@@ -537,5 +537,72 @@ func TestPinTidiesAFileAChangeWritesThoughTheBaseCommitHasNone(t *testing.T) {
 	}
 	if len(f.calls) != 2 || !strings.Contains(f.calls[1].goMod, "example.com/a v0.2.0") {
 		t.Errorf("b's tidy saw go.mod %q, want the pinned one its change writes", f.calls[len(f.calls)-1].goMod)
+	}
+}
+
+func TestPinReadsTheUserModuleCacheAsAProxyAfterTheSeededOne(t *testing.T) {
+	cache := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(cache, "cache", "download"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	fsys := tree()
+	f := &fakeTidy{}
+	env := map[string]string{"GOPROXY": "https://corp.example/proxy", "GOMODCACHE": cache}
+	if _, err := tidyPrepare(t, fsys, treeConfig(), units()[:1], f, t.TempDir(), env).Pin(fsys); err != nil {
+		t.Fatal(err)
+	}
+	proxy, _ := envValue(f.calls[0].cmd.Env, "GOPROXY")
+	work := filepath.Dir(filepath.Dir(f.calls[0].cmd.Dir))
+	if want := fileURL(work) + "," + fileURL(filepath.Join(cache, "cache", "download")) + ",https://corp.example/proxy"; proxy != want {
+		t.Errorf("GOPROXY = %q, want %q", proxy, want)
+	}
+	if got, _ := envValue(f.calls[0].cmd.Env, "GOMODCACHE"); got != filepath.Join(work, "modcache") {
+		t.Errorf("GOMODCACHE = %q, want the private cache", got)
+	}
+}
+
+func TestUserCacheProxyFindsTheCacheOfTheEnvironment(t *testing.T) {
+	root := t.TempDir()
+	download := func(mod string) string {
+		d := filepath.Join(mod, "cache", "download")
+		if err := os.MkdirAll(d, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	gopath, home := filepath.Join(root, "gopath"), filepath.Join(root, "home")
+	want := map[string]string{
+		"gopath": download(filepath.Join(gopath, "pkg", "mod")),
+		"home":   download(filepath.Join(home, "go", "pkg", "mod")),
+	}
+	t.Setenv("HOME", home)
+	get := func(env map[string]string) func(string) string { return func(k string) string { return env[k] } }
+
+	if got := userCacheProxy(get(map[string]string{"GOPATH": gopath + string(filepath.ListSeparator) + "/other"})); got != want["gopath"] {
+		t.Errorf("GOPATH: got %q, want %q", got, want["gopath"])
+	}
+	if got := userCacheProxy(get(nil)); got != want["home"] {
+		t.Errorf("home: got %q, want %q", got, want["home"])
+	}
+	if got := userCacheProxy(get(map[string]string{"GOMODCACHE": filepath.Join(root, "a,b")})); got != "" {
+		t.Errorf("missing cache: got %q, want none", got)
+	}
+	comma := download(filepath.Join(root, "c,d"))
+	if got := userCacheProxy(get(map[string]string{"GOMODCACHE": filepath.Join(root, "c,d")})); got != "" {
+		t.Errorf("comma in %q: got %q, want none", comma, got)
+	}
+	t.Setenv("HOME", "")
+	if got := userCacheProxy(get(nil)); got != "" {
+		t.Errorf("no home: got %q, want none", got)
+	}
+	file := filepath.Join(root, "file")
+	if err := os.MkdirAll(filepath.Join(file, "cache"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(file, "cache", "download"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := userCacheProxy(get(map[string]string{"GOMODCACHE": file})); got != "" {
+		t.Errorf("file: got %q, want none", got)
 	}
 }
