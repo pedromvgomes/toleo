@@ -268,7 +268,7 @@ Each result: `path` (the module's directory), `level`, `exit_code` (the command'
 
 Error codes: `plan`, `config`, `workspace`, `git`, `branch`, `drift`, `guard`, `tag-conflict`,
 `notes`, `github`, `usage`, `assets` (an `--assets` directory that cannot be attached), `requirement-untagged` (a
-`--module` run whose module requires a planned release that has no tag), and for
+`--module` run whose module requires a planned release that has no tag), `cleanup` (a `--cleanup` pull request left open unmerged, or a working tree that cannot be cleaned up), and for
 verification `verify`, `unresolved`, `mismatch`, `build`.
 
 | Field | Type | Meaning |
@@ -278,12 +278,19 @@ verification `verify`, `unresolved`, `mismatch`, `build`.
 | `published` | list of release | The tags whose draft GitHub Release this run published, in level order. |
 | `drafts` | list of draft | The draft Releases `--assets` created or reused and the files it attached, in level order. Empty without `--assets`. |
 | `floated` | list of float | The floating major tags this run moved to the release commit, or in a dry run would move. |
+| `cleanup` | object | What `--cleanup` removed. Absent without `--cleanup`. |
 | `verification` | object | What `--verify` found. Absent without `--verify` and in a dry run. |
 
 Each release has `path`, `module`, `version`, `tag`, `level` and `release_url` (empty in a dry
 run). Each draft has `tag`, `release_url` (empty in a dry run that would create it) and `assets`
 (the names of the files attached). Each float has `tag` and `commit`. Every list is present, and
 empty rather than null when it holds nothing.
+
+`cleanup` has `branch` (`toleo/cleanup`, empty when nothing was removed), `pull_request` (`number` and
+`url`, absent when nothing was removed; zero in a dry run that would open it), `removed` (the
+replaces removed from `go.work`, each `<module> <version> => <dir>`, empty rather than null when
+none) and `merged` (true once the pull request is merged, false in a dry run). When the pull request
+is left open, the run fails with the code `cleanup` and the message names it.
 
 `verification` has:
 

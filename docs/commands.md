@@ -294,6 +294,28 @@ successful run with nothing to do, and a directory that is no module of the work
 error. `--module` goes with `--assets` or `--finalize` only, and excludes `--tags`. Without it, a
 run is unchanged.
 
+### Cleaning up go.work
+
+`--cleanup` removes the versioned `go.work` replaces that a release added for planned versions
+whose tags now exist ([release](#toleo-release)). It reads the `go.work` tracked at the tip of
+`--branch` on `origin`, and drops the `replace <module> <version> => ./<dir>` lines of the planned
+versions whose tag exists, keeping those of versions not yet tagged. Tags are read from the local
+repository, so fetch them first. It resets the branch `toleo/cleanup` to that tip, commits the
+removal there, force-pushes it, and opens the one pull request from it into `--branch` or updates
+the open one. It squash-merges that pull request only when its diff is exactly those removals, in
+`go.work` alone, and its head is the commit it pushed. Otherwise the pull request stays open and
+the run exits non-zero with the code `cleanup`. A `go.work` that is not tracked, or has nothing to
+remove, changes nothing: no branch is pushed and no pull request is opened. The working tree must
+be clean, and the branch checked out before the run is checked out again after it.
+
+`--cleanup` excludes `--plan`, `--assets`, `--finalize`, `--verify-only`, `--verify`, `--module`
+and `--tags`. With `--dry-run` it records the branch, commit, push, pull request and merge instead
+of making them.
+
+Merging the cleanup pull request moves the base branch, which makes an open release pull request
+stale. The next `toleo release` resets the release branch from the base, so the release pull
+request is rebuilt rather than merged out of date.
+
 ```sh
 toleo publish
 toleo publish --dry-run --json
@@ -303,6 +325,7 @@ toleo publish --plan --json
 toleo publish --assets dist
 toleo publish --finalize --verify
 toleo publish --assets dist --module services/b
+toleo publish --cleanup
 ```
 
 | Flag | Meaning |
@@ -312,12 +335,13 @@ toleo publish --assets dist --module services/b
 | `--assets` | Tag the pending versions and attach the files of `<dir>/<tag>/` to each pending or unfinished tag's draft Release, publishing none. |
 | `--finalize` | Publish the Release of every tag whose Release is a draft or missing, or of `--tags`, then move the floating tags. |
 | `--module` | With `--assets` or `--finalize`, publish only the planned release of the module in this directory, once the planned releases it requires are tagged. |
+| `--cleanup` | Remove the versioned `go.work` replaces of planned versions whose tag exists, through a pull request from `toleo/cleanup` that is squash-merged when its diff is exactly those removals. |
 | `--verify` | Verify that every version this run released is on its registry and matches its release: the hashes computed from the release commit for a Go module, the commit of a TypeScript package. |
 | `--build` | When verifying, also build every released dependent with a clean module cache. Needs HEAD checked out at the release commit of every tag. |
 | `--verify-only` | Publish nothing and verify the versions of `--tags`. |
 | `--tags` | The tags `--verify-only` verifies or `--finalize` publishes, separated by commas. |
 | `--timeout` | How long verifying waits for the versions to resolve; no single download, registry request or `--build` build runs longer. Default `5m0s`. |
-| `--dry-run` | Report the tags, releases, assets and floating tags that would be created. |
+| `--dry-run` | Report the tags, releases, assets, floating tags and cleanup changes that would be made. |
 | `--json` | Print the result as a JSON document. |
 
 ## toleo repo
