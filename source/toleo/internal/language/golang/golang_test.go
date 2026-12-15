@@ -45,6 +45,8 @@ func TestStagesHoldTheContract(t *testing.T) {
 		Config:   treeConfig(),
 		Units:    units(),
 		Unserved: language.Unit{Dir: "a", Name: "example.com/a", Version: "v0.2.0", Distribution: config.DistributionTag},
+		Run:      languagetest.TidyRunner,
+		Getenv:   func(string) string { return "" },
 	})
 }
 

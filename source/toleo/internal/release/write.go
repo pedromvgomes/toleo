@@ -2,6 +2,7 @@ package release
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -98,16 +99,31 @@ type Writer struct {
 	root    string
 	fsys    fs.FS
 	run     git.Runner
+	gorun   language.CmdRunner
 	files   files
 	fx      output.Effects
 	changes []Change
+	// Getenv reads the environment the languages' tools run in and TempDir is the CI
+	// runner's temporary directory, empty when the run has none.
+	Getenv  func(string) string
+	TempDir string
 }
 
 // NewWriter returns a Writer for the repository whose root directory is root, running git
-// through run and writing each file as a step of fx described as "write <file>". With an
-// [output.DryRun] nothing is written, and [Writer.Changes] still reports every file.
-func NewWriter(root string, run git.Runner, fx output.Effects) *Writer {
-	return &Writer{root: root, fsys: os.DirFS(root), run: run, files: osFiles{}, fx: fx}
+// through run, running each language's tool through gorun and writing each file as a step of
+// fx described as "write <file>". A nil gorun fails every run, and Getenv starts as the
+// environment of the process. With an [output.DryRun] nothing is written, and
+// [Writer.Changes] still reports every file.
+func NewWriter(root string, run git.Runner, gorun language.CmdRunner, fx output.Effects) *Writer {
+	if gorun == nil {
+		gorun = noTool
+	}
+	return &Writer{root: root, fsys: os.DirFS(root), run: run, gorun: gorun, files: osFiles{}, fx: fx, Getenv: os.Getenv}
+}
+
+// noTool is the runner of a Writer given none: every run fails.
+func noTool(context.Context, language.Cmd) ([]byte, error) {
+	return nil, errors.New("no runner for the language's tool")
 }
 
 // Changes returns the files the last Write wrote, or would write in a dry run, in the
@@ -272,13 +288,29 @@ func (w *Writer) prepare(s *staging, p Prepared) ([]preparation, error) {
 		if err != nil {
 			return nil, err
 		}
-		session, err := stages.Prepare(language.PrepareRequest{FS: s, Config: p.Config, Units: g.Items})
+		session, err := stages.Prepare(language.PrepareRequest{FS: s, Config: p.Config, Units: g.Items, Run: w.gorun, Getenv: w.Getenv, TempDir: w.TempDir,
+			Files: func(dir string) ([]string, error) { return w.releaseFiles(s, p.Result.Head, dir) }})
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, preparation{stages: stages, session: session, units: g.Items})
 	}
 	return out, nil
+}
+
+// releaseFiles lists the files under dir that the release commit holds: those head tracks
+// plus those staged in s.
+func (w *Writer) releaseFiles(s *staging, head, dir string) ([]string, error) {
+	files, err := git.NewWithRunner(w.root, w.run).ListTree(head, dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range s.changes {
+		if dir == "." || strings.HasPrefix(c.File, dir+"/") {
+			files = append(files, c.File)
+		}
+	}
+	return files, nil
 }
 
 // releaseTree is the [language.Tree] of a release: the scratch repository with the staged
@@ -358,9 +390,7 @@ func (w *Writer) tags(ws *workspace.Workspace) (map[string][]string, error) {
 }
 
 // staging is the working tree with the changes computed so far applied. Each file has one
-// change. A file staged again changes in place, which the scratch repository only sees
-// when it happens before the scratch's first commit: migrations and pinned requires are
-// staged before it, and each go.sum once.
+// change, and a file staged again changes in place.
 type staging struct {
 	base    fs.FS
 	changes []Change
@@ -408,10 +438,11 @@ func (s *staging) add(c Change) {
 // repository's own index, refs or working tree is touched. The blobs of the staged files are
 // written to the repository's object store, as `git add` would write them.
 type scratch struct {
-	w      *Writer
-	dir    string
-	repo   *git.Exec
-	staged int
+	w    *Writer
+	dir  string
+	repo *git.Exec
+	// staged is the content of each file in the index, by name.
+	staged map[string][]byte
 }
 
 // openScratch creates the scratch repository with base's tree in its index.
@@ -425,7 +456,7 @@ func (w *Writer) openScratch(base string) (*scratch, error) {
 	if err != nil {
 		return nil, err
 	}
-	sc := &scratch{w: w, dir: dir, repo: git.NewWithRunner(dir, w.run)}
+	sc := &scratch{w: w, dir: dir, repo: git.NewWithRunner(dir, w.run), staged: map[string][]byte{}}
 	if err := sc.init(objects, base); err != nil {
 		return nil, errors.Join(err, w.files.RemoveAll(dir))
 	}
@@ -444,13 +475,17 @@ func (sc *scratch) init(objects, base string) error {
 	return err
 }
 
-// commit stages every change not staged yet and returns a commit of the index's tree.
+// commit stages every change whose content the index does not hold yet, a file staged
+// again with new content included, and returns a commit of the index's tree.
 func (sc *scratch) commit(changes []Change) (string, error) {
-	for _, c := range changes[sc.staged:] {
+	for _, c := range changes {
+		if staged, ok := sc.staged[c.File]; ok && bytes.Equal(staged, c.After) {
+			continue
+		}
 		if err := sc.stage(c); err != nil {
 			return "", err
 		}
-		sc.staged++
+		sc.staged[c.File] = c.After
 	}
 	tree, err := gitIn(sc.w.run, sc.dir, "write-tree")
 	if err != nil {

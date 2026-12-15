@@ -16,6 +16,7 @@ import (
 	"github.com/pedromvgomes/toleo/internal/forge"
 	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/github"
+	"github.com/pedromvgomes/toleo/internal/language"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/planfile"
 	"github.com/pedromvgomes/toleo/internal/platform/githubactions"
@@ -29,6 +30,9 @@ const (
 	CodeUsage = "usage"
 	// CodeGuard is the error code of a release whose go.mod files the guardrails reject.
 	CodeGuard = "guard"
+	// CodeTidy is the error code of a release whose Go modules go mod tidy cannot tidy: the
+	// go command fails, or a releasing module requires a module distributed as assets.
+	CodeTidy = "tidy"
 )
 
 // The flags of the command. --bump, --skip, --migrate and --notes take a comma-separated list, because
@@ -126,6 +130,8 @@ type CommandDeps struct {
 	// Forge returns the forge client of the repository at dir, which run runs git in and getenv
 	// reads the environment of. Nil means [NewGitHub].
 	Forge func(dir string, run git.Runner, getenv func(string) string) (forge.Forge, error)
+	// Go runs the go command when a language's stages need it. Nil means every run fails.
+	Go language.CmdRunner
 }
 
 // NewGitHub returns a [forge.Forge] over the GitHub REST API for the repository the CI platform
@@ -198,7 +204,13 @@ func run(d CommandDeps, inv *spec.Invocation) (Report, error) {
 	}
 
 	fx := output.EffectsFor(inv)
-	w := NewWriter(dir, runner, fx)
+	getenv := func(key string) string {
+		v, _ := inv.Env.LookupEnv(key)
+		return v
+	}
+	w := NewWriter(dir, runner, d.Go, fx)
+	w.Getenv = getenv
+	w.TempDir, _ = githubactions.New(inv.Env.LookupEnv).TempDir()
 	deps := Deps{
 		FS:       os.DirFS(dir),
 		Git:      git.NewWithRunner(dir, runner),
@@ -218,10 +230,6 @@ func run(d CommandDeps, inv *spec.Invocation) (Report, error) {
 	newForge := d.Forge
 	if newForge == nil {
 		newForge = NewGitHub
-	}
-	getenv := func(key string) string {
-		v, _ := inv.Env.LookupEnv(key)
-		return v
 	}
 	gh := func() (forge.Forge, error) { return newForge(dir, runner, getenv) }
 	op, err := Open(OpenDeps{Deps: deps, Changes: w.Changes, Forge: gh, Effects: fx}, OpenOptions{Base: BaseFlag.Get(inv)})
@@ -311,12 +319,16 @@ func parsePairs(flagName, s string) (map[string]string, error) {
 	return out, nil
 }
 
-// classify gives an error of [Prepare] a stable code: [CodeGuard] for a rejected go.mod, and
-// the step that failed otherwise.
+// classify gives an error of [Prepare] a stable code: [CodeGuard] for a rejected go.mod,
+// [CodeTidy] for a module go mod tidy cannot tidy, and the step that failed otherwise.
 func classify(err error) error {
 	var ge *GuardError
 	if errors.As(err, &ge) {
 		return &output.Error{Code: CodeGuard, Message: err.Error()}
+	}
+	var oe *output.Error
+	if errors.As(err, &oe) && oe.Code == CodeTidy {
+		return &output.Error{Code: CodeTidy, Message: err.Error()}
 	}
 	var re *Error
 	if errors.As(err, &re) {

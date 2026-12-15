@@ -51,6 +51,9 @@ planned versions of `.toleo/release.yaml` from a local module proxy, exporting `
 `GOPROXY` and `GONOSUMDB`. The environment is appended to the file `GITHUB_ENV` names, or printed as
 `export` lines when it is unset. The proxy is served from `<runner temp>/toleo-proxy` when the
 runner reports a temporary directory, else from a new temporary directory.
+A `GONOPROXY` (else `GOPRIVATE`) of the environment is exported as `GONOPROXY`, with `GOPRIVATE`
+emptied, since the go command fetches a module it matches from its repository instead of the proxy;
+one that matches a planned module is refused with the code `usage`.
 
 ```sh
 toleo init --release
@@ -170,6 +173,18 @@ toleo release --no-pr --yes
 | `--json` | Print the result as a JSON document. |
 
 A release whose `go.mod` files the guardrails reject fails with the code `guard`.
+
+For each releasing Go module it also runs `go mod tidy` with `GOWORK=off`, against a file proxy seeded
+with the planned versions of the modules below it, so the `go.mod` and `go.sum` it writes are the ones
+CI's `go mod tidy -diff` accepts. Tidy needs the `go` binary, also under `--dry-run`, and the network for the third-party
+modules a module requires; it carries whatever third-party changes tidy makes into the release. When
+tidy fails, a releasing module requires a module distributed as assets, which the go command
+cannot resolve, or tidy adds a `go.sum` line for a version of a releasing module other than its
+planned one, or for any module under a releasing module's path, which the checksum database does not check, the release stops with the code `tidy` and writes nothing and opens no pull request.
+A nested module under a releasing module's path, for example a published sub-module the root module requires, has its new `go.sum` lines refused for the same reason; release that module as well, or commit the line, verified against the checksum database, to the base branch first.
+A `GONOPROXY` or `GOPRIVATE` that matches a releasing module is refused with the code `usage`, since
+the go command would fetch that module from its repository instead of the planned version.
+Tidy keeps a private module cache, so the planned versions never enter yours; each release therefore downloads the third-party modules of the releasing modules once, into that fresh cache shared by all its units, and a tidy of a release that exceeds 20 minutes in all, not per module, stops the release with the code `tidy`.
 
 ## toleo exec
 

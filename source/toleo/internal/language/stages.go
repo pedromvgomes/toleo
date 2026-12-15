@@ -75,15 +75,29 @@ type PrepareRequest struct {
 	Config config.Config
 	// Units are the language's modules that release, in release order.
 	Units []Unit
+	// Run runs the language's tool.
+	Run CmdRunner
+	// Getenv reads the environment the tool runs in, "" for an unset variable.
+	Getenv func(string) string
+	// TempDir is the CI runner's temporary directory, empty when the run has none.
+	TempDir string
+	// Files lists the files under dir, slash-separated and relative to the
+	// repository root, that the release commit holds: those of the base commit
+	// plus those the changes staged so far write. A file of FS it does not list,
+	// such as an untracked or ignored one, is not part of the release. Nil means
+	// every file of FS is.
+	Files func(dir string) ([]string, error)
 }
 
 // Session is the preparation of one release by one language. Whatever the
 // language computes along the way is kept in it.
 type Session interface {
 	// Pin returns the changes that rewrite the manifests and the requirements
-	// between the language's modules to the planned versions. It runs before
-	// the workspace is reloaded from the staged tree, and calling it again on
-	// a tree that holds its changes returns none.
+	// between the language's modules to the planned versions, together with
+	// whatever the language's tool then rewrites to leave the manifests and
+	// lock data consistent with them. It runs before the workspace is
+	// reloaded from the staged tree, and calling it again on a tree that holds
+	// its changes returns none.
 	Pin(staged fs.FS) ([]Change, error)
 	// Seal returns the changes that write the integrity and lock data of the
 	// units of one release level, after every lower level was sealed. tree

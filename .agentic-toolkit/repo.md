@@ -42,13 +42,21 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   stage is given only its own language's `Unit`s with their effective distribution, an `fs.FS` and
   the `config.Config`, never a workspace, so `language` imports neither `workspace`, `checkcmd` nor
   `publish`; it does nothing for a distribution it does not serve. `Prepare` returns a `Session`
-  holding one release: `Pin(staged)` rewrites the manifests and sibling requirements before the
+  holding one release; `PrepareRequest` also carries `Run` (the tool runner), `Getenv`, `TempDir` and
+  `Files` (the files the release commit holds under a directory, so an untracked or ignored file is
+  not part of the release). `Pin(staged)` rewrites the manifests and sibling requirements, plus
+  whatever the language's tool then rewrites to keep them consistent, before the
   workspace is reloaded, and `Seal(level, tree)` writes one level's integrity and lock data from a
   `Tree` snapshot. `languagetest.RunStages` is the stage half of the contract suite.
   `internal/language/golang` is the Go stages: it holds what moved out of `release` (go.sum
   sealing), `initcmd` (the seeded proxy and `GOFLAGS`, `GOPROXY`, `GONOSUMDB`), `publish` (resolving
   and building released versions) and `guard` (the guardrails as `Check`); `gosum`, `modrewrite`,
-  `major` and `guard` stay where they are, and `golang` reaches them. A command only one language has is a group mounted at the root as `toleo <language>`; `internal/app` mounts Go's by calling `golang.Commands()` directly, so a language has no command-group contract to implement, and only Go has a group, `toleo go`, whose `mirror export --module <dir> --out <dir>` (`mirror.go`, `commands.go`) writes the files of a module's planned release, the ones `gosum` hashed (the module directory at the release commit through `git archive`, plus the root `LICENSE` when the directory has none), for the module's mirror repository; it refuses with `plan`, `git`, `usage` or `drift`. `internal/language/generic` is
+  `major` and `guard` stay where they are, and `golang` reaches them. The Go `Pin` stage also runs
+  `go mod tidy` (`tidy.go`) for each releasing module, level by level, with `GOWORK=off`, a seeded file
+  proxy, a private module cache and one 20-minute deadline, and tidies only files tracked at the release
+  commit. It reports guardrail violations before tidying, and refuses a module that requires an
+  `assets`-distribution module, a tidy that adds `go.sum` lines under a releasing module's path, and a
+  `GONOPROXY` or `GOPRIVATE` that covers a releasing module. A command only one language has is a group mounted at the root as `toleo <language>`; `internal/app` mounts Go's by calling `golang.Commands()` directly, so a language has no command-group contract to implement, and only Go has a group, `toleo go`, whose `mirror export --module <dir> --out <dir>` (`mirror.go`, `commands.go`) writes the files of a module's planned release, the ones `gosum` hashed (the module directory at the release commit through `git archive`, plus the root `LICENSE` when the directory has none), for the module's mirror repository; it refuses with `plan`, `git`, `usage` or `drift`. `internal/language/generic` is
   the `generic` language, a folder with no manifest: its loader names the module after its directory
   and returns no requirements, no manifest and major 0 (every major admitted, never a migration),
   with `tag` as the default distribution and `assets` the other, and every stage returns nothing.
@@ -217,7 +225,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   versions and notes, from flags or prompts) and hands it to a `Writer`, which applies it to the
   working tree atomically (the manifests and lock data each language's `Prepare` session pins and
   seals, changelogs and `.toleo/release.yaml`). Its `compute` runs changelogs, migrations, each
-  session's `Pin`, a reload of the workspace, each language's `Check`, each session's `Seal` per
+  session's `Pin` (for Go this runs `go mod tidy`, restaging files whose staged content changes in the
+  scratch repository), a reload of the workspace, each language's `Check`, each session's `Seal` per
   level through a `language.Tree` over a scratch repository, the tree hashes, and the plan file. `Open` is the default: on a
   clean, up-to-date base branch (`--base`, else the default branch of `origin`) it resets the
   `release.branch` branch to the base, runs `Prepare` there, commits, force-pushes, and opens or

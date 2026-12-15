@@ -3,7 +3,9 @@ package languagetest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
+	"slices"
 	"testing"
 	"testing/fstest"
 
@@ -26,6 +28,10 @@ type StagesFixture struct {
 	// Unserved is a unit of the language whose distribution its stages do not
 	// serve.
 	Unserved language.Unit
+	// Run and Getenv are the [language.PrepareRequest] fields of the
+	// language's tool, nil for a language whose preparation runs none.
+	Run    language.CmdRunner
+	Getenv func(string) string
 }
 
 // errTreeUsed is returned by the tree the suite hands to a stage that has no
@@ -57,7 +63,7 @@ func RunStages(t testing.TB, f StagesFixture) {
 		t.Errorf("Seal of an empty level = %v, %v, want no changes", changes, err)
 	}
 
-	session, err := f.Stages.Prepare(language.PrepareRequest{FS: f.FS, Config: f.Config, Units: f.Units})
+	session, err := f.Stages.Prepare(language.PrepareRequest{FS: f.FS, Config: f.Config, Units: f.Units, Run: f.Run, Getenv: f.Getenv})
 	if err != nil {
 		t.Fatalf("Prepare: %v", err)
 	}
@@ -101,4 +107,13 @@ func RunStages(t testing.TB, f StagesFixture) {
 	if got, err := f.Stages.Verify(context.Background(), language.VerifyRequest{}); err != nil || len(got) != 0 {
 		t.Errorf("Verify of nothing = %v, %v, want nothing verified", got, err)
 	}
+}
+
+// TidyRunner is a [language.CmdRunner] that accepts `go mod tidy` and leaves the files as
+// they are. It fails any other command.
+func TidyRunner(_ context.Context, c language.Cmd) ([]byte, error) {
+	if slices.Equal(c.Args, []string{"mod", "tidy"}) {
+		return nil, nil
+	}
+	return nil, fmt.Errorf("languagetest: unexpected go %v", c.Args)
 }

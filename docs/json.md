@@ -209,7 +209,7 @@ An action has `file` (relative to the repository root) and `change` (`create` or
 | Field | Type | Meaning |
 |---|---|---|
 | `mode` | string | `release` or `release-dry-run`. |
-| `env` | object of string | The environment by variable: `GOWORK` always, and `GOFLAGS`, `GOPROXY` and `GONOSUMDB` when the plan has planned versions. |
+| `env` | object of string | The environment by variable: `GOWORK` always, and `GOFLAGS`, `GOPROXY` and `GONOSUMDB` when the plan has planned versions, plus `GONOPROXY` and an empty `GOPRIVATE` when the environment sets either. |
 | `github_env` | string | The file the environment is appended to. Absent when `GITHUB_ENV` is unset. |
 | `proxy_dir` | string | The module proxy directory. Absent when nothing is planned. |
 | `proxy` | list of version | The planned versions the proxy serves, in plan order. |
@@ -220,7 +220,7 @@ proxy's files for it, relative to the proxy directory).
 
 ## `release`
 
-Error codes: `usage`, `guard`.
+Error codes: `usage`, `guard`, `tidy` (`go mod tidy` failed in a releasing module, or the module requires one distributed as assets).
 
 | Field | Type | Meaning |
 |---|---|---|
