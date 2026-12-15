@@ -135,8 +135,8 @@ func TestMergePRMapsRefusals(t *testing.T) {
 	pr2, _ := r.CreatePR("h2", "b", "T", "B")
 	srv.SetHead("h2", "c2")
 	srv.Fail(githubtest.GetPull, 500, "down")
-	if _, err := r.MergePR(pr2.Number, "c2", "merge"); err == nil || !strings.Contains(err.Error(), "down") {
-		t.Errorf("failing read after the merge = %v", err)
+	if got, err := r.MergePR(pr2.Number, "c2", "merge"); err != nil || got == nil || got.Number != pr2.Number {
+		t.Errorf("failing read after the merge = %+v, %v, want the number and no error", got, err)
 	}
 }
 

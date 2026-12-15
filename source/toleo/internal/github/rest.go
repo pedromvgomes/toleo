@@ -154,6 +154,8 @@ func (r *REST) UpdatePR(number int, title, body string) (*forge.PR, error) {
 
 // MergePR merges pull request number with method (merge, squash or rebase) only if its
 // head is headSHA, then returns the pull request, which the merge endpoint does not.
+// Once the merge succeeds the error is nil: a failed read of the merged pull request
+// yields a PR holding only its number, so a retry never meets a merge that happened.
 func (r *REST) MergePR(number int, headSHA, method string) (*forge.PR, error) {
 	path := r.repoPath("/pulls/" + strconv.Itoa(number))
 	in := map[string]string{"sha": headSHA, "merge_method": method}
@@ -171,7 +173,7 @@ func (r *REST) MergePR(number int, headSHA, method string) (*forge.PR, error) {
 	}
 	var w wirePR
 	if _, err := r.send(http.MethodGet, path, nil, &w); err != nil {
-		return nil, err
+		return &forge.PR{Number: number}, nil
 	}
 	return w.pr(), nil
 }

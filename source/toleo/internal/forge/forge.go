@@ -89,7 +89,9 @@ type Forge interface {
 	// It returns ErrNotFound when no such pull request exists.
 	UpdatePR(number int, title, body string) (*PR, error)
 	// MergePR merges the pull request with the given number using method (the forge's
-	// own name for it, such as "squash") and returns it. It merges only while the head of
+	// own name for it, such as "squash") and returns it. A nil error means the merge
+	// happened, even when the returned PR holds only its number because the forge could
+	// not be read afterwards. It merges only while the head of
 	// the pull request is headSHA: ErrHeadMoved when it is another commit, ErrNotMergeable
 	// when the forge refuses the merge, and ErrNotFound when no such pull request exists.
 	MergePR(number int, headSHA, method string) (*PR, error)
