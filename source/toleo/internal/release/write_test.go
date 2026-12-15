@@ -6,12 +6,14 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/git"
@@ -299,6 +301,75 @@ func TestWriteTakesTheGoModAndGoSumGoModTidyLeaves(t *testing.T) {
 	}
 	if got := readFile(t, r, "libs/a/go.mod"); !strings.Contains(got, "example.com/ext") {
 		t.Errorf("libs/a/go.mod =\n%s\nwant it tidied too", got)
+	}
+}
+
+// execGo is a [language.CmdRunner] of the go binary on PATH.
+func execGo(ctx context.Context, c language.Cmd) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "go", c.Args...)
+	cmd.Dir = c.Dir
+	cmd.Env = append(os.Environ(), c.Env...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return out, errors.New(err.Error() + ": " + string(out))
+	}
+	return out, nil
+}
+
+// TestWriteLeavesGoModsThatGoModTidyAccepts releases two modules with the go binary, in which b
+// imports a but records it as an indirect requirement. The released tree must pass
+// `go mod tidy -diff` with GOWORK=off, and its tree hashes and go.sum lines must be the ones
+// computed from the commit.
+func TestWriteLeavesGoModsThatGoModTidyAccepts(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("no go binary on PATH")
+	}
+	r := gittest.NewRepo(t)
+	r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: libs/a\n    language: go\n    tag_prefix: libs/a/\n  - path: libs/b\n    language: go\n    tag_prefix: libs/b/\n")
+	r.Write("libs/a/go.mod", "module example.com/a\n\ngo 1.22\n")
+	r.Write("libs/a/a.go", "package a\n\n// Answer is the answer.\nfunc Answer() int { return 42 }\n")
+	r.Write("libs/b/go.mod", "module example.com/b\n\ngo 1.22\n\nrequire example.com/a v0.1.0 // indirect\n")
+	r.Write("libs/b/b.go", "package b\n\nimport \"example.com/a\"\n\n// Answer is a's answer.\nfunc Answer() int { return a.Answer() }\n")
+	r.Commit("chore: start", ".")
+	r.Tag("libs/a/v0.1.0")
+	r.Tag("libs/b/v0.1.0")
+
+	rels := releases()[:2]
+	if err := NewWriter(r.Path(), r.Runner(), execGo, output.Real{}).Write(preparedAt(t, r, rels)); err != nil {
+		t.Fatal(err)
+	}
+	r.Commit("chore: release", ".")
+
+	plan, err := planfile.Read(os.DirFS(r.Path()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range plan.Releases {
+		if want := r.Run("rev-parse", "HEAD:"+rel.Path); rel.Tree != want {
+			t.Errorf("tree of %s = %q, want %q as committed", rel.Path, rel.Tree, want)
+		}
+	}
+	if got, want := readFile(t, r, "libs/b/go.mod"), "module example.com/b\n\ngo 1.22\n\nrequire example.com/a v0.2.0\n"; got != want {
+		t.Errorf("libs/b/go.mod =\n%s\nwant\n%s", got, want)
+	}
+	lineA := goSumLines(t, r, "libs/a", "example.com/a", "v0.2.0")
+	if got := readFile(t, r, "libs/b/go.sum"); got != lineA {
+		t.Errorf("libs/b/go.sum =\n%s\nwant\n%s", got, lineA)
+	}
+
+	proxy := t.TempDir()
+	tree, err := gosum.Archive(r.Path(), "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	planned := []gosum.Planned{{Path: "example.com/a", Version: "v0.2.0", Dir: "libs/a", Time: time.Unix(0, 0).UTC(), GoMod: []byte(readFile(t, r, "libs/a/go.mod"))}}
+	if err := gosum.SeedProxy(proxy, planned, tree); err != nil {
+		t.Fatal(err)
+	}
+	out, err := execGo(t.Context(), language.Cmd{Dir: filepath.Join(r.Path(), "libs/b"), Args: []string{"mod", "tidy", "-diff"}, Env: []string{
+		"GOWORK=off", "GOFLAGS=-mod=mod", "GOPROXY=file://" + filepath.ToSlash(proxy), "GONOSUMDB=example.com/a", "GOTOOLCHAIN=local"}})
+	if err != nil {
+		t.Errorf("go mod tidy -diff: %v\n%s", err, out)
 	}
 }
 
@@ -732,7 +803,7 @@ func (g *scriptedGit) run(_ string, args ...string) ([]byte, error) {
 }
 
 func scratchWith(t *testing.T, g *scriptedGit) *scratch {
-	return &scratch{w: &Writer{root: t.TempDir(), run: g.run, files: osFiles{}}, dir: t.TempDir()}
+	return &scratch{w: &Writer{root: t.TempDir(), run: g.run, files: osFiles{}}, dir: t.TempDir(), staged: map[string][]byte{}}
 }
 
 func TestScratchCommitStagesEachChangeOnce(t *testing.T) {
@@ -752,6 +823,28 @@ func TestScratchCommitStagesEachChangeOnce(t *testing.T) {
 	}
 	if !slices.Equal(staged, []string{"x", "y"}) {
 		t.Errorf("staged %q, want each change once", staged)
+	}
+}
+
+func TestScratchCommitRestagesAFileChangedAfterACommit(t *testing.T) {
+	g := &scriptedGit{out: map[string]string{"hash-object": "blob\n", "write-tree": "tree\n", "commit-tree": "commit\n"}}
+	sc := scratchWith(t, g)
+	changes := []Change{{File: "x", After: []byte("x")}, {File: "y", After: []byte("y")}}
+	if _, err := sc.commit(changes); err != nil {
+		t.Fatal(err)
+	}
+	changes[0].After = []byte("sealed")
+	if _, err := sc.commit(changes); err != nil {
+		t.Fatal(err)
+	}
+	var staged []string
+	for _, cmd := range g.cmds {
+		if strings.HasPrefix(cmd, "update-index") {
+			staged = append(staged, cmd[strings.LastIndex(cmd, ",")+1:])
+		}
+	}
+	if !slices.Equal(staged, []string{"x", "y", "x"}) {
+		t.Errorf("staged %q, want x restaged with its new content and y once", staged)
 	}
 }
 

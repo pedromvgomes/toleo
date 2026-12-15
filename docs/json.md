@@ -220,7 +220,7 @@ proxy's files for it, relative to the proxy directory).
 
 ## `release`
 
-Error codes: `usage`, `guard`.
+Error codes: `usage`, `guard`, `tidy` (`go mod tidy` failed in a releasing module, or the module requires one distributed as assets).
 
 | Field | Type | Meaning |
 |---|---|---|

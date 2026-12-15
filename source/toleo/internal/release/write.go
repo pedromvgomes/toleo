@@ -374,9 +374,7 @@ func (w *Writer) tags(ws *workspace.Workspace) (map[string][]string, error) {
 }
 
 // staging is the working tree with the changes computed so far applied. Each file has one
-// change. A file staged again changes in place, which the scratch repository only sees
-// when it happens before the scratch's first commit: migrations and pinned requires are
-// staged before it, and each go.sum once.
+// change, and a file staged again changes in place.
 type staging struct {
 	base    fs.FS
 	changes []Change
@@ -424,10 +422,11 @@ func (s *staging) add(c Change) {
 // repository's own index, refs or working tree is touched. The blobs of the staged files are
 // written to the repository's object store, as `git add` would write them.
 type scratch struct {
-	w      *Writer
-	dir    string
-	repo   *git.Exec
-	staged int
+	w    *Writer
+	dir  string
+	repo *git.Exec
+	// staged is the content of each file in the index, by name.
+	staged map[string][]byte
 }
 
 // openScratch creates the scratch repository with base's tree in its index.
@@ -441,7 +440,7 @@ func (w *Writer) openScratch(base string) (*scratch, error) {
 	if err != nil {
 		return nil, err
 	}
-	sc := &scratch{w: w, dir: dir, repo: git.NewWithRunner(dir, w.run)}
+	sc := &scratch{w: w, dir: dir, repo: git.NewWithRunner(dir, w.run), staged: map[string][]byte{}}
 	if err := sc.init(objects, base); err != nil {
 		return nil, errors.Join(err, w.files.RemoveAll(dir))
 	}
@@ -460,13 +459,17 @@ func (sc *scratch) init(objects, base string) error {
 	return err
 }
 
-// commit stages every change not staged yet and returns a commit of the index's tree.
+// commit stages every change whose content the index does not hold yet, a file staged
+// again with new content included, and returns a commit of the index's tree.
 func (sc *scratch) commit(changes []Change) (string, error) {
-	for _, c := range changes[sc.staged:] {
+	for _, c := range changes {
+		if staged, ok := sc.staged[c.File]; ok && bytes.Equal(staged, c.After) {
+			continue
+		}
 		if err := sc.stage(c); err != nil {
 			return "", err
 		}
-		sc.staged++
+		sc.staged[c.File] = c.After
 	}
 	tree, err := gitIn(sc.w.run, sc.dir, "write-tree")
 	if err != nil {
