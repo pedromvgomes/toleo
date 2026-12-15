@@ -140,15 +140,21 @@ func untidyable(ws *workspace.Workspace, units []language.Unit) bool {
 
 // removeAll removes dir and everything under it. A directory the go command
 // leaves read-only, such as one of a downloaded toolchain in the module cache,
-// cannot be emptied, so each is made writable first; a failure to do so
-// surfaces as the removal's own.
+// cannot be emptied, so each gains the owner's permissions first, through a
+// root that keeps a symbolic link from reaching outside dir; a failure to do
+// so surfaces as the removal's own.
 func removeAll(dir string) error {
-	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err == nil && d.IsDir() {
-			_ = os.Chmod(p, 0o700)
-		}
-		return nil
-	})
+	if root, err := os.OpenRoot(dir); err == nil {
+		_ = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+			if err == nil && d.IsDir() {
+				if info, err := d.Info(); err == nil {
+					_ = root.Chmod(p, info.Mode().Perm()|0o700)
+				}
+			}
+			return nil
+		})
+		_ = root.Close()
+	}
 	return os.RemoveAll(dir)
 }
 
@@ -173,12 +179,13 @@ func (s *session) tidyUnit(ctx context.Context, staged fs.FS, tree string, u lan
 		return gosum.Planned{}, &output.Error{Code: CodeTidy, Message: msg}
 	}
 
-	mod, err := os.ReadFile(filepath.Join(tree, filepath.FromSlash(goMod)))
+	tidied := os.DirFS(tree)
+	mod, err := fs.ReadFile(tidied, goMod)
 	if err != nil {
 		return gosum.Planned{}, fmt.Errorf("tidy %s: %w", u.Dir, err)
 	}
 	*changes = record(*changes, goMod, before[goMod], mod)
-	sum, err := os.ReadFile(filepath.Join(tree, filepath.FromSlash(goSum)))
+	sum, err := fs.ReadFile(tidied, goSum)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:
