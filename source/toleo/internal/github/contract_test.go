@@ -139,3 +139,15 @@ func TestMergePRMapsRefusals(t *testing.T) {
 		t.Errorf("failing read after the merge = %v", err)
 	}
 }
+
+func TestStatusConflictIsNotAMergeRefusalElsewhere(t *testing.T) {
+	srv := githubtest.New(t)
+	r := rest(srv)
+	for _, status := range []int{409, 405} {
+		srv.Fail(githubtest.CreateRelease, status, "nope")
+		_, err := r.StageRelease("v1.0.0", "main", "n", "b")
+		if err == nil || errors.Is(err, forge.ErrHeadMoved) || errors.Is(err, forge.ErrNotMergeable) {
+			t.Errorf("status %d on StageRelease = %v, want a plain status error", status, err)
+		}
+	}
+}

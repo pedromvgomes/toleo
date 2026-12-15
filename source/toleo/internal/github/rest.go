@@ -158,6 +158,15 @@ func (r *REST) MergePR(number int, headSHA, method string) (*forge.PR, error) {
 	path := r.repoPath("/pulls/" + strconv.Itoa(number))
 	in := map[string]string{"sha": headSHA, "merge_method": method}
 	if _, err := r.send(http.MethodPut, path+"/merge", in, nil); err != nil {
+		var se *httpStatusError
+		if errors.As(err, &se) {
+			switch se.code {
+			case http.StatusConflict:
+				return nil, fmt.Errorf("%w: %w", forge.ErrHeadMoved, err)
+			case http.StatusMethodNotAllowed:
+				return nil, fmt.Errorf("%w: %w", forge.ErrNotMergeable, err)
+			}
+		}
 		return nil, err
 	}
 	var w wirePR
@@ -373,13 +382,18 @@ func statusError(method, path string, resp *http.Response, data []byte) error {
 		return fmt.Errorf("github: %s %s: %w: %s", method, path, forge.ErrUnauthorized, msg.Message)
 	case resp.StatusCode == http.StatusNotFound:
 		return fmt.Errorf("github: %s %s: %w: %s", method, path, forge.ErrNotFound, msg.Message)
-	case resp.StatusCode == http.StatusConflict:
-		return fmt.Errorf("github: %s %s: %w: %s", method, path, forge.ErrHeadMoved, msg.Message)
-	case resp.StatusCode == http.StatusMethodNotAllowed:
-		return fmt.Errorf("github: %s %s: %w: %s", method, path, forge.ErrNotMergeable, msg.Message)
 	}
-	return fmt.Errorf("github: %s %s: status %d: %s", method, path, resp.StatusCode, msg.Message)
+	return &httpStatusError{code: resp.StatusCode, text: fmt.Sprintf("github: %s %s: status %d: %s", method, path, resp.StatusCode, msg.Message)}
 }
+
+// httpStatusError is a response with no forge meaning of its own. A caller that gives a
+// status one for its endpoint reads it through the code.
+type httpStatusError struct {
+	code int
+	text string
+}
+
+func (e *httpStatusError) Error() string { return e.text }
 
 func rateLimited(h http.Header) bool {
 	return h.Get("X-RateLimit-Remaining") == "0" || h.Get("Retry-After") != ""
