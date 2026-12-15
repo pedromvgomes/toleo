@@ -171,20 +171,32 @@ func Command(run git.Runner) *spec.Command {
 			if ReleaseFlag.Get(inv) {
 				return runRelease(inv, osReleaseDeps())
 			}
-			return runCommand(inv, DirFS(inv.Env.WorkDir), goWorkTracked(inv.Env.WorkDir, run))
+			tracked, err := goWorkTracked(inv.Env.WorkDir, run)
+			if err != nil {
+				return output.PrinterFor(inv).PrintError(Name, err)
+			}
+			return runCommand(inv, DirFS(inv.Env.WorkDir), tracked)
 		},
 	}
 }
 
 // goWorkTracked reports whether the repository at root tracks go.work at HEAD.
-// A listing that fails, as in a directory that is no repository, means it does
-// not.
-func goWorkTracked(root string, run git.Runner) bool {
+// A directory that is not a git repository, and a repository whose HEAD does
+// not exist yet, track nothing. Any other failure of git is returned, since
+// guessing "untracked" would overwrite a tracked go.work.
+func goWorkTracked(root string, run git.Runner) (bool, error) {
 	if root == "" {
 		root = "."
 	}
-	files, _ := git.NewWithRunner(root, run).ListTree("HEAD", ".")
-	return slices.Contains(files, WorkFileName)
+	files, err := git.NewWithRunner(root, run).ListTree("HEAD", ".")
+	if err != nil {
+		msg := err.Error()
+		if strings.Contains(msg, "not a git repository") || strings.Contains(msg, "Not a valid object name HEAD") {
+			return false, nil
+		}
+		return false, fmt.Errorf("ask git whether %s is tracked: %w", WorkFileName, err)
+	}
+	return slices.Contains(files, WorkFileName), nil
 }
 
 // runCommand brings fsys up to date in the mode the flags of inv select and

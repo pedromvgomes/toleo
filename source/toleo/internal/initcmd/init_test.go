@@ -784,14 +784,46 @@ func TestInitRewritesAnUntrackedGoWork(t *testing.T) {
 
 func TestGoWorkTracked(t *testing.T) {
 	repo := trackedWorkRepo(t)
-	if !goWorkTracked(repo.Path(), repo.Runner()) {
-		t.Error("a tracked go.work is not reported")
+	unborn := gittest.NewRepo(t)
+	dubious := func(string, ...string) ([]byte, error) {
+		return nil, errors.New("exit status 128: fatal: detected dubious ownership in repository")
 	}
-	failing := func(string, ...string) ([]byte, error) { return nil, errors.New("not a repository") }
-	if goWorkTracked(repo.Path(), failing) {
-		t.Error("a failed listing counts as tracked")
+	for name, tc := range map[string]struct {
+		root string
+		run  git.Runner
+		want bool
+	}{
+		"tracked":           {repo.Path(), repo.Runner(), true},
+		"no repository":     {t.TempDir(), git.RunGit, false},
+		"unborn HEAD":       {unborn.Path(), unborn.Runner(), false},
+		"working directory": {"", func(string, ...string) ([]byte, error) { return []byte("go.work\x00"), nil }, true},
+	} {
+		got, err := goWorkTracked(tc.root, tc.run)
+		if err != nil || got != tc.want {
+			t.Errorf("%s: got %v, %v; want %v, nil", name, got, err, tc.want)
+		}
 	}
-	if goWorkTracked("", failing) {
-		t.Error("a failed listing in the working directory counts as tracked")
+	if got, err := goWorkTracked(repo.Path(), dubious); err == nil || got || !strings.Contains(err.Error(), "dubious ownership") {
+		t.Errorf("dubious ownership: got %v, %v; want an error", got, err)
+	}
+}
+
+func TestInitWritesNothingWhenGitFails(t *testing.T) {
+	dir := newRepo(t, twoModules())
+	before := snapshot(t, dir)
+	var stdout, stderr bytes.Buffer
+	app := cli.New(spec.Identity{Name: "toleo", Owner: "toleo", Repo: "toleo", EnvPrefix: "TOLEO", DirName: "toleo"})
+	app.Add(Command(func(string, ...string) ([]byte, error) {
+		return nil, errors.New("detected dubious ownership")
+	}))
+	env := &spec.Env{WorkDir: dir, Stdout: &stdout, Stderr: &stderr, Terminal: func(spec.Stream) bool { return false }}
+	for _, args := range [][]string{{Name}, {Name, "--json"}} {
+		stdout.Reset()
+		if code := app.ExecuteArgs(env, args); code == 0 || !strings.Contains(stdout.String()+stderr.String(), "dubious ownership") {
+			t.Errorf("init %v: exit %d, stdout %q, stderr %q", args, code, stdout.String(), stderr.String())
+		}
+	}
+	if after := snapshot(t, dir); !reflect.DeepEqual(after, before) {
+		t.Errorf("files changed:\n%v\nwas\n%v", after, before)
 	}
 }
