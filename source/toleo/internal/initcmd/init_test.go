@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -788,6 +790,7 @@ func TestGoWorkTracked(t *testing.T) {
 	dubious := func(string, ...string) ([]byte, error) {
 		return nil, errors.New("exit status 128: fatal: detected dubious ownership in repository")
 	}
+	noGit := func(string, ...string) ([]byte, error) { return nil, fmt.Errorf("git: %w", exec.ErrNotFound) }
 	for name, tc := range map[string]struct {
 		root string
 		run  git.Runner
@@ -796,6 +799,7 @@ func TestGoWorkTracked(t *testing.T) {
 		"tracked":           {repo.Path(), repo.Runner(), true},
 		"no repository":     {t.TempDir(), git.RunGit, false},
 		"unborn HEAD":       {unborn.Path(), unborn.Runner(), false},
+		"git not installed": {t.TempDir(), noGit, false},
 		"working directory": {"", func(string, ...string) ([]byte, error) { return []byte("go.work\x00"), nil }, true},
 	} {
 		got, err := goWorkTracked(tc.root, tc.run)
@@ -805,6 +809,20 @@ func TestGoWorkTracked(t *testing.T) {
 	}
 	if got, err := goWorkTracked(repo.Path(), dubious); err == nil || got || !strings.Contains(err.Error(), "dubious ownership") {
 		t.Errorf("dubious ownership: got %v, %v; want an error", got, err)
+	}
+}
+
+func TestInitWithoutGitWritesItsFiles(t *testing.T) {
+	dir := newRepo(t, twoModules())
+	var stdout, stderr bytes.Buffer
+	app := cli.New(spec.Identity{Name: "toleo", Owner: "toleo", Repo: "toleo", EnvPrefix: "TOLEO", DirName: "toleo"})
+	app.Add(Command(func(string, ...string) ([]byte, error) { return nil, fmt.Errorf("git: %w", exec.ErrNotFound) }))
+	env := &spec.Env{WorkDir: dir, Stdout: &stdout, Stderr: &stderr, Terminal: func(spec.Stream) bool { return false }}
+	if code := app.ExecuteArgs(env, []string{Name}); code != 0 {
+		t.Fatalf("init: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, WorkFileName)); err != nil {
+		t.Errorf("go.work not written: %v", err)
 	}
 }
 

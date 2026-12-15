@@ -20,6 +20,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -182,7 +183,7 @@ func Command(run git.Runner) *spec.Command {
 
 // goWorkTracked reports whether the repository at root tracks go.work at HEAD.
 // A directory that is not a git repository, and a repository whose HEAD does
-// not exist yet, track nothing. Any other failure of git is returned, since
+// not exist yet, track nothing, and neither does a machine without git. Any other failure of git is returned, since
 // guessing "untracked" would overwrite a tracked go.work.
 func goWorkTracked(root string, run git.Runner) (bool, error) {
 	if root == "" {
@@ -191,7 +192,7 @@ func goWorkTracked(root string, run git.Runner) (bool, error) {
 	files, err := git.NewWithRunner(root, run).ListTree("HEAD", ".")
 	if err != nil {
 		msg := err.Error()
-		if strings.Contains(msg, "not a git repository") || strings.Contains(msg, "Not a valid object name HEAD") {
+		if errors.Is(err, exec.ErrNotFound) || strings.Contains(msg, "not a git repository") || strings.Contains(msg, "Not a valid object name HEAD") {
 			return false, nil
 		}
 		return false, fmt.Errorf("ask git whether %s is tracked: %w", WorkFileName, err)
