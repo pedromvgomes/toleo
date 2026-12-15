@@ -183,7 +183,7 @@ cannot resolve, or tidy adds a `go.sum` line for a version of a releasing module
 planned one, which the checksum database does not check, the release stops with the code `tidy` and writes nothing and opens no pull request.
 A `GONOPROXY` or `GOPRIVATE` that matches a releasing module is refused with the code `usage`, since
 the go command would fetch that module from its repository instead of the planned version.
-Tidy keeps a private module cache, so the planned versions never enter yours, and reads the download directory of your own module cache (`GOMODCACHE`, else `GOPATH`'s `pkg/mod`) as a read-only proxy after the seeded one, so a third-party module you already have is not downloaded again.
+Tidy keeps a private module cache, so the planned versions never enter yours.
 
 ## toleo exec
 

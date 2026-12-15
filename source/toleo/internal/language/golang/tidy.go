@@ -89,11 +89,7 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 	if err != nil {
 		return nil, err
 	}
-	cache := userCacheProxy(s.getenv)
 	for _, v := range vars {
-		if seeded, rest, ok := strings.Cut(v.Value, ","); v.Key == "GOPROXY" && ok && cache != "" {
-			v.Value = seeded + "," + fileURL(cache) + "," + rest
-		}
 		env = append(env, v.Key+"="+v.Value)
 	}
 
@@ -119,30 +115,6 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 		units = units[n:]
 	}
 	return slices.DeleteFunc(changes, func(c language.Change) bool { return bytes.Equal(c.Before, c.After) }), nil
-}
-
-// userCacheProxy returns the download directory of the user's module cache
-// (GOMODCACHE, else the first GOPATH entry's pkg/mod, else ~/go/pkg/mod), which
-// tidy reads as a proxy so a third-party module is not downloaded again. It
-// returns "" when the directory does not exist or cannot appear in a GOPROXY
-// entry. The cache is only read: the go command writes to the private one.
-func userCacheProxy(getenv func(string) string) string {
-	mod := getenv("GOMODCACHE")
-	if mod == "" {
-		if gopath, _, _ := strings.Cut(getenv("GOPATH"), string(filepath.ListSeparator)); gopath != "" {
-			mod = filepath.Join(gopath, "pkg", "mod")
-		} else if home, err := os.UserHomeDir(); err == nil {
-			mod = filepath.Join(home, "go", "pkg", "mod")
-		}
-	}
-	if mod == "" {
-		return ""
-	}
-	dir := filepath.Join(mod, "cache", "download")
-	if info, err := os.Stat(dir); err != nil || !info.IsDir() || checkProxyDir(dir) != nil {
-		return ""
-	}
-	return dir
 }
 
 // untidyable reports whether a unit's go.mod carries a replace directive or a
