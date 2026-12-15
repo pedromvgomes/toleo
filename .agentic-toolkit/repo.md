@@ -23,7 +23,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   data is part of the JSON interface, so changing its shape bumps `SchemaVersion`.
 - `internal/git` is how toleo reaches a repository: a `Git` interface (tags, log, file and tree
   reads, `ListTree`, branches, fetching, tagging, pushing, moving a floating tag, status)
-  implemented by running the `git` binary through an injectable `Runner`. `git.FS(g, rev)` is an
+  implemented by running the `git` binary through an injectable `Runner` (`RunGit` runs it in the
+  C locale, so callers can match its English diagnostics). `git.FS(g, rev)` is an
   `fs.FS` over a revision, built from `ShowFile` and `ListTree`. Callers depend on the interface; tests use `internal/git/gittest`, which has an
   in-memory `Fake` and a helper that builds a real temporary repository. The contract test there
   holds the two to the same behaviour, so a change to one is a change to both.
@@ -44,7 +45,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   `publish`; it does nothing for a distribution it does not serve. `Prepare` returns a `Session`
   holding one release; `PrepareRequest` also carries `Run` (the tool runner), `Getenv`, `TempDir` and
   `Files` (the files the release commit holds under a directory, so an untracked or ignored file is
-  not part of the release). `Pin(staged)` rewrites the manifests and sibling requirements, plus
+  not part of the release) and `Tracked` (whether git tracks a path at the release base; nil means
+  none; the Go `Pin` stage adds versioned `replace` lines to a tracked `go.work`). `Pin(staged)` rewrites the manifests and sibling requirements, plus
   whatever the language's tool then rewrites to keep them consistent, before the
   workspace is reloaded, and `Seal(level, tree)` writes one level's integrity and lock data from a
   `Tree` snapshot. `languagetest.RunStages` is the stage half of the contract suite.
@@ -82,7 +84,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   over an `fs.FS` and never touches git.
 - `internal/initcmd` is `toleo init`: it writes `.toleo.yaml` (listing every Go module) when the
   repository has none, writes the `go.work` joining the configured modules, and keeps `/go.work`
-  and `/go.work.sum` in `.gitignore`. `--dry-run` prints what it would write, `--check` fails when
+  and `/go.work.sum` in `.gitignore`, except that a tracked `go.work` and its `.gitignore` lines
+  are left alone, and it fails rather than guess when git cannot say whether the file is tracked. `--dry-run` prints what it would write, `--check` fails when
   a file is out of date. It never writes `.agentic-toolkit.yaml`. `--release`
   writes none of that: it asks each language's `Resolve` stage for the environment (for Go
   `GOWORK=off`, and `GOFLAGS`, `GOPROXY` and `GONOSUMDB` with a file-based module proxy seeded with
@@ -162,7 +165,9 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   `Pin` stage calls it): `Rewrite` returns a `Change`
   (file, before, after) per `go.mod` whose requires of releasing modules differ from the planned
   versions, editing only the version so comments and formatting survive, and `Apply` writes them
-  through `output.Effects` to a `WritableFS`, so `--dry-run` changes nothing.
+  through `output.Effects` to a `WritableFS`, so `--dry-run` changes nothing. `AddWorkReplaces`
+  and `RemoveWorkReplaces` edit the versioned `replace <module> <version> => ./<dir>` lines of a
+  `go.work`.
 - `internal/forge` is how `release` and `publish` reach a code forge: a `Forge` interface shaped by
   the release flow, not by GitHub's API (ADR 0029). Pull requests are `FindOpenPR`, `CreatePR` and
   `UpdatePR`; a release is `FindRelease` (which reports `Final`), `StageRelease`, `AttachAsset`
