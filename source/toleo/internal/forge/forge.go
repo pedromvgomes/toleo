@@ -19,6 +19,12 @@ var (
 	// ErrUnauthorized is returned when the forge rejects the credential or the
 	// credential lacks permission for the operation.
 	ErrUnauthorized = errors.New("forge: unauthorized")
+	// ErrHeadMoved is returned by MergePR when the head of the pull request is not the
+	// commit the caller named.
+	ErrHeadMoved = errors.New("forge: head moved")
+	// ErrNotMergeable is returned by MergePR when the forge refuses to merge the pull
+	// request, because it is closed, already merged or blocked.
+	ErrNotMergeable = errors.New("forge: not mergeable")
 )
 
 // PR is a pull request.
@@ -82,6 +88,11 @@ type Forge interface {
 	// UpdatePR replaces the title and body of the pull request with the given number.
 	// It returns ErrNotFound when no such pull request exists.
 	UpdatePR(number int, title, body string) (*PR, error)
+	// MergePR merges the pull request with the given number using method (the forge's
+	// own name for it, such as "squash") and returns it. It merges only while the head of
+	// the pull request is headSHA: ErrHeadMoved when it is another commit, ErrNotMergeable
+	// when the forge refuses the merge, and ErrNotFound when no such pull request exists.
+	MergePR(number int, headSHA, method string) (*PR, error)
 
 	// FindRelease returns the release for tag, or ErrNotFound when the credential
 	// sees none. A release that is staged is returned with Final false, or not at

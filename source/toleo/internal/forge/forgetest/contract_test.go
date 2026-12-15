@@ -30,6 +30,25 @@ func TestAForgeWithoutDraftsMayShowAStagedReleaseNotFinal(t *testing.T) {
 	Run(t, func(testing.TB) forge.Forge { return shown{NewFake()} })
 }
 
+func TestAForgeThatCannotSetHeadsIsHeldToTheUnknownPullRequestOnly(t *testing.T) {
+	// The embedded interface hides the Fake's SetHead.
+	type plain struct{ forge.Forge }
+	Run(t, func(testing.TB) forge.Forge { return plain{NewFake()} })
+}
+
+func TestTheSuiteReportsAMergeThatLeavesThePullRequestOpen(t *testing.T) {
+	got := failures(func(testing.TB) forge.Forge {
+		return newFlawed(NewFake(), false, func(op, _ string, _ int, res any, err *error) {
+			if op == "MergePR" && *err == nil {
+				*err = errDown
+			}
+		})
+	})
+	if len(got) == 0 || !strings.Contains(got[len(got)-1], "MergePR") {
+		t.Fatalf("failures = %q, want MergePR reported", got)
+	}
+}
+
 // recorder is a testing.TB that records failures instead of failing the test that runs
 // the suite.
 type recorder struct {
@@ -82,7 +101,7 @@ func failures(newForge func(testing.TB) forge.Forge) []string {
 func TestEveryHelperOfTheSuiteMarksItself(t *testing.T) {
 	r := record(func(testing.TB) forge.Forge { return NewFake() })
 	for _, name := range []string{
-		"Run", "expect", "need", "pullRequests", "unknownRelease", "stageAttachFinalize",
+		"Run", "expect", "need", "pullRequests", "mergePullRequest", "unknownRelease", "stageAttachFinalize",
 		"attachReplaces", "publishInOneStep", "existingRelease", "unknownReleaseSteps",
 	} {
 		if !r.helpers[name] {
@@ -132,6 +151,12 @@ func (f *flawed) CreatePR(head, base, title, body string) (*forge.PR, error) {
 func (f *flawed) UpdatePR(n int, title, body string) (*forge.PR, error) {
 	pr, err := f.Fake.UpdatePR(n, title, body)
 	f.apply("UpdatePR", "", &pr, &err)
+	return pr, err
+}
+
+func (f *flawed) MergePR(n int, headSHA, method string) (*forge.PR, error) {
+	pr, err := f.Fake.MergePR(n, headSHA, method)
+	f.apply("MergePR", "", &pr, &err)
 	return pr, err
 }
 
