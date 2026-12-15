@@ -249,7 +249,7 @@ func copyModule(staged fs.FS, files func(string) ([]string, error), changes []la
 		if err != nil {
 			return nil, err
 		}
-		listed = make(map[string]bool, len(names)+len(changes))
+		listed = make(map[string]bool, len(names))
 		for _, n := range names {
 			listed[n] = true
 		}

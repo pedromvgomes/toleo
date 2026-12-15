@@ -330,6 +330,35 @@ func TestWriteTidiesOnlyTheFilesTheReleaseCommitHolds(t *testing.T) {
 	}
 }
 
+func TestReleaseFilesAddTheStagedFilesUnderTheDirectory(t *testing.T) {
+	r := releaseRepo(t)
+	w := NewWriter(r.Path(), r.Runner(), nil, output.Real{})
+	s := &staging{changes: []Change{{File: "libs/a/new.go"}, {File: "libs/b/CHANGELOG.md"}}}
+	head := r.Run("rev-parse", "HEAD")
+	for _, tt := range []struct {
+		dir       string
+		in, notIn []string
+	}{
+		{dir: ".", in: []string{"libs/a/new.go", "libs/b/CHANGELOG.md"}},
+		{dir: "libs/a", in: []string{"libs/a/new.go"}, notIn: []string{"libs/b/CHANGELOG.md"}},
+	} {
+		files, err := w.releaseFiles(s, head, tt.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range tt.in {
+			if !slices.Contains(files, f) {
+				t.Errorf("releaseFiles(%s) = %q, want %s", tt.dir, files, f)
+			}
+		}
+		for _, f := range tt.notIn {
+			if slices.Contains(files, f) {
+				t.Errorf("releaseFiles(%s) = %q, want no %s", tt.dir, files, f)
+			}
+		}
+	}
+}
+
 // execGo is a [language.CmdRunner] of the go binary on PATH.
 func execGo(ctx context.Context, c language.Cmd) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "go", c.Args...)

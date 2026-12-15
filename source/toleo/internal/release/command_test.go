@@ -355,6 +355,9 @@ func TestClassifyKeepsTheCodeOfAnError(t *testing.T) {
 	if got := classify(&Error{Step: StepGit, Err: plain}); !errors.As(got, &oe) || oe.Code != StepGit {
 		t.Errorf("classify(git) = %v", got)
 	}
+	if got := classify(&output.Error{Code: CodeUsage, Message: "usage"}); !errors.As(got, &oe) || oe.Code != CodeUsage {
+		t.Errorf("classify(usage) = %v", got)
+	}
 }
 
 func TestTreesOfReadsThePlanFileAmongTheChanges(t *testing.T) {

@@ -458,6 +458,7 @@ func TestPinAcceptsOnlyTheGoSumLinesOfReleasingModulesThatTidyAddsAtTheirPlanned
 	}{
 		{name: "planned versions and third-party modules", added: "example.com/a v0.2.0 h1:z=\nexample.com/a v0.2.0/go.mod h1:m=\nexample.com/ext v1.0.0 h1:x=\nnot-a-line\n"},
 		{name: "an unplanned version", added: "example.com/a v0.1.1/go.mod h1:m=\n", refused: `"example.com/a v0.1.1/go.mod h1:m="`, why: unplanned},
+		{name: "an unplanned version without a hash", added: "example.com/a v0.1.1\n", refused: `"example.com/a v0.1.1"`, why: unplanned},
 		{name: "an unplanned module zip", added: "example.com/a v0.1.0 h1:z=\n", refused: `"example.com/a v0.1.0 h1:z="`, why: unplanned},
 		{name: "a module under a releasing module's path", added: "example.com/a/tools v0.3.0 h1:t=\n", refused: `"example.com/a/tools v0.3.0 h1:t="`,
 			why: "sits under the path of a releasing module, so the checksum database is not consulted for it"},
