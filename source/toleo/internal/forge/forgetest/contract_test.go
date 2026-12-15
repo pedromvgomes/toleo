@@ -144,7 +144,7 @@ func (f *flawed) FindOpenPR(head, base string) (*forge.PR, error) {
 
 func (f *flawed) CreatePR(head, base, title, body string) (*forge.PR, error) {
 	pr, err := f.Fake.CreatePR(head, base, title, body)
-	f.apply("CreatePR", "", &pr, &err)
+	f.apply("CreatePR", head+">"+base, &pr, &err)
 	return pr, err
 }
 
@@ -252,15 +252,16 @@ func TestEachExpectationOfTheSuiteCatchesTheFlawItGuardsAgainst(t *testing.T) {
 		after    func(op, key string, n int, res any, err *error)
 		want     string
 	}{
-		{name: "CreatePR fails", after: failsOp("CreatePR", "", 1), want: "CreatePR: down"},
-		{name: "CreatePR without a number", after: editsPR("CreatePR", "", 1, func(p *forge.PR) { p.Number = 0 }), want: "want a number and a URL"},
-		{name: "CreatePR without a URL", after: editsPR("CreatePR", "", 1, func(p *forge.PR) { p.URL = "" }), want: "want a number and a URL"},
-		{name: "CreatePR with another head", after: editsPR("CreatePR", "", 1, func(p *forge.PR) { p.Head = "x" }), want: "the head, base, title and body"},
+		{name: "CreatePR fails", after: failsOp("CreatePR", "release>main", 1), want: "CreatePR: down"},
+		{name: "CreatePR without a number", after: editsPR("CreatePR", "release>main", 1, func(p *forge.PR) { p.Number = 0 }), want: "want a number and a URL"},
+		{name: "CreatePR without a URL", after: editsPR("CreatePR", "release>main", 1, func(p *forge.PR) { p.URL = "" }), want: "want a number and a URL"},
+		{name: "CreatePR with another head", after: editsPR("CreatePR", "release>main", 1, func(p *forge.PR) { p.Head = "x" }), want: "the head, base, title and body"},
 		{name: "FindOpenPR misses the pull request", after: dropsPR("FindOpenPR", pr, 2), want: "want pull request"},
 		{name: "FindOpenPR after UpdatePR fails", after: failsOp("FindOpenPR", pr, 3), want: "FindOpenPR after UpdatePR: down"},
 		{name: "FindOpenPR after UpdatePR has the old title", after: editsPR("FindOpenPR", pr, 3, func(p *forge.PR) { p.Title = "title" }), want: "want the new title"},
 		{name: "UpdatePR fails", after: failsOp("UpdatePR", "", 1), want: "UpdatePR: down"},
 		{name: "UpdatePR of an unknown pull request fails otherwise", after: failsOp("UpdatePR", "", 2), want: "want ErrNotFound"},
+		{name: "CreatePR of the pull request to merge fails", after: failsOp("CreatePR", "merge-me>main", 1), want: "CreatePR: down"},
 		{name: "MergePR of an unknown pull request must be ErrNotFound", after: failsOp("MergePR", "", 1), want: "want ErrNotFound"},
 		{name: "MergePR with a stale head must be ErrHeadMoved", after: succeeds("MergePR", "", 2), want: "want ErrHeadMoved"},
 		{name: "MergePR with no head must be refused", after: succeeds("MergePR", "", 3), want: "want an error other than ErrHeadMoved"},
