@@ -235,7 +235,10 @@ func TestCleanupMergesWhenADroppedReplaceHasATrailingComment(t *testing.T) {
 }
 
 func TestDroppedReadsLinesAsTheGoWorkParserDoes(t *testing.T) {
-	drop := []modrewrite.WorkReplace{{Path: "example.com/a", Version: "v0.2.0", Dir: "libs/my a"}}
+	drop := []modrewrite.WorkReplace{
+		{Path: "example.com/a", Version: "v0.2.0", Dir: "libs/my a"},
+		{Path: "example.com/c", Version: "v0.3.0", Dir: "libs/c"},
+	}
 	for line, want := range map[string]bool{
 		`example.com/a v0.2.0 => "./libs/my a"`:         true,
 		`replace example.com/a v0.2.0 => "./libs/my a"`: true,
@@ -244,6 +247,7 @@ func TestDroppedReadsLinesAsTheGoWorkParserDoes(t *testing.T) {
 		`example.com/a v0.2.0 => ./libs/other`:          false,
 		`example.com/a v0.2.0 -> ./libs/a`:              false,
 		`example.com/a v0.2.0 =>`:                       false,
+		`example.com/c v0.3.0 => ./libs/c`:              true,
 	} {
 		if got := dropped(line, drop); got != want {
 			t.Errorf("dropped(%q) = %v, want %v", line, got, want)
@@ -545,6 +549,20 @@ func TestCleanupMergesThroughTheFakes(t *testing.T) {
 	if b, _ := c.repo.CurrentBranch(); b != "main" {
 		t.Errorf("checked out %q, want main", b)
 	}
+	prs := c.gh.PRs()
+	wantBody := "Removes the go.work replaces of the versions whose tags exist:\n\n- `example.com/a v0.2.0 => ./libs/a`\n"
+	if len(prs) != 1 || prs[0].Body != wantBody {
+		t.Errorf("pull requests = %+v, want body %q", prs, wantBody)
+	}
+}
+
+func TestCleanupBranchReturnsNoCommitWhenThePushFails(t *testing.T) {
+	c := newFakeCleanup(t, cleanupWork)
+	c.repo.FailNext("Push", errors.New("boom"))
+	sha, err := cleanupBranch(c.deps, c.base, "origin/main", []byte(cleanupWork), "main")
+	if err == nil || sha != "" {
+		t.Errorf("cleanupBranch = %q, %v, want no commit and an error", sha, err)
+	}
 }
 
 func TestCleanupReportsEachFailure(t *testing.T) {
@@ -627,7 +645,8 @@ func TestCleanupCheckJudgesThePushedGoWork(t *testing.T) {
 		"a removed use":        {strings.Replace(string(removed), "\t./libs/a\n", "", 1), `removes "./libs/a"`},
 		"another removed replace": {strings.Replace(string(removed), "\texample.com/b v0.1.1 => ./services/b\n", "", 1),
 			`removes "example.com/b v0.1.1 => ./services/b"`},
-		"a blank line": {string(removed) + "\n", "not the expected removal"},
+		"a blank line":     {string(removed) + "\n", "not the expected removal"},
+		"a truncated file": {strings.TrimSuffix(strings.TrimSpace(string(removed)), ")"), "not the expected removal"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
