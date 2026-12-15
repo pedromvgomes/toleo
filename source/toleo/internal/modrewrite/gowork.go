@@ -18,6 +18,15 @@ type WorkReplace struct {
 	Dir string
 }
 
+// Target is the directory the replace points at, as [AddWorkReplaces] writes it: `./<dir>`, or
+// `./` for the go.work's own directory.
+func (r WorkReplace) Target() string {
+	if r.Dir == "." {
+		return "./"
+	}
+	return "./" + r.Dir
+}
+
 // AddWorkReplaces returns the go.work content with a `replace <path> <version> => ./<dir>` for
 // each of replaces. A replace of the same path and version is set to that directory, so adding
 // twice changes nothing. A go.work that already holds the replaces is returned unchanged; one that
@@ -35,13 +44,19 @@ func AddWorkReplaces(work []byte, replaces []WorkReplace) ([]byte, error) {
 	})
 }
 
-// RemoveWorkReplaces returns the go.work content without the replaces of the path and version
-// of each of replaces, the ones [AddWorkReplaces] writes. A go.work that lacks them is returned
+// RemoveWorkReplaces returns the go.work content without the replaces [AddWorkReplaces] writes
+// for replaces: those of an entry's path and version that point at its [WorkReplace.Target] with
+// no version. A replace of the same path and version that points elsewhere is kept. A go.work that lacks them is returned
 // unchanged; one that loses a replace is reformatted canonically.
 func RemoveWorkReplaces(work []byte, replaces []WorkReplace) ([]byte, error) {
 	return editWork(work, func(f *modfile.WorkFile) {
-		for _, r := range replaces {
-			_ = f.DropReplace(r.Path, r.Version)
+		for _, have := range slices.Clone(f.Replace) {
+			if slices.ContainsFunc(replaces, func(r WorkReplace) bool {
+				return r.Path == have.Old.Path && r.Version == have.Old.Version &&
+					have.New.Version == "" && have.New.Path == r.Target()
+			}) {
+				_ = f.DropReplace(have.Old.Path, have.Old.Version)
+			}
 		}
 	})
 }

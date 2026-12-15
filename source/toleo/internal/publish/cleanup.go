@@ -305,21 +305,24 @@ func nonBlank(data []byte) []string {
 	return out
 }
 
-// dropped reports whether line, whitespace-normalised, is a replace of the path and version of one of drop.
+// dropped reports whether line, whitespace-normalised, is a replace [modrewrite.RemoveWorkReplaces]
+// drops: of the path and version of one of drop, pointing at its target with no version.
 func dropped(line string, drop []modrewrite.WorkReplace) bool {
 	f := strings.Fields(strings.TrimPrefix(line, "replace "))
-	return len(f) >= 3 && f[2] == "=>" && slices.ContainsFunc(drop, func(r modrewrite.WorkReplace) bool {
-		return r.Path == f[0] && r.Version == f[1]
+	return len(f) == 4 && f[2] == "=>" && slices.ContainsFunc(drop, func(r modrewrite.WorkReplace) bool {
+		return r.Path == f[0] && r.Version == f[1] && r.Target() == f[3]
 	})
 }
 
-// removedReplaces lists the replaces of work whose path and version are those of one of drop,
+// removedReplaces lists the replaces of work that [modrewrite.RemoveWorkReplaces] drops for drop,
 // as `<module> <version> => <dir>`, in file order. work has already parsed.
 func removedReplaces(work []byte, drop []modrewrite.WorkReplace) []string {
 	f, _ := modfile.ParseWork(workFile, work, nil)
 	out := []string{}
 	for _, r := range f.Replace {
-		if slices.ContainsFunc(drop, func(d modrewrite.WorkReplace) bool { return d.Path == r.Old.Path && d.Version == r.Old.Version }) {
+		if slices.ContainsFunc(drop, func(d modrewrite.WorkReplace) bool {
+			return d.Path == r.Old.Path && d.Version == r.Old.Version && r.New.Version == "" && d.Target() == r.New.Path
+		}) {
 			out = append(out, strings.TrimSpace(fmt.Sprintf("%s %s => %s %s", r.Old.Path, r.Old.Version, r.New.Path, r.New.Version)))
 		}
 	}

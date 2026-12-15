@@ -232,6 +232,21 @@ func TestCleanupLeavesTheReplaceOfAnUntaggedVersion(t *testing.T) {
 	}
 }
 
+func TestCleanupLeavesAReplaceThatPointsElsewhere(t *testing.T) {
+	f := newCleanupFixture(t, "libs/a/v0.2.0")
+	work := strings.Replace(cleanupWork, "example.com/a v0.2.0 => ./libs/a", "example.com/a v0.2.0 => ../patched-a", 1)
+	f.repo.Write("go.work", work)
+	f.repo.Commit("chore: patch a", "go.work")
+	f.repo.Run("push", "-q", "origin", "main")
+	got := f.cleanup(t, "--json")
+	if got.code != 0 || !strings.Contains(got.stdout, `"removed": []`) {
+		t.Fatalf("run = %+v, want nothing removed", got)
+	}
+	if w := f.remoteWork(t); w != work {
+		t.Errorf("origin's go.work = %q, want it unchanged", w)
+	}
+}
+
 func TestCleanupWithNothingToRemoveChangesNothing(t *testing.T) {
 	f := newCleanupFixture(t)
 	got := f.cleanup(t, "--json")
@@ -567,7 +582,7 @@ func TestCleanupRefusesADetachedHead(t *testing.T) {
 }
 
 func TestCleanupCheckJudgesThePushedGoWork(t *testing.T) {
-	drop := []modrewrite.WorkReplace{{Path: "example.com/a", Version: "v0.2.0"}}
+	drop := []modrewrite.WorkReplace{{Path: "example.com/a", Version: "v0.2.0", Dir: "libs/a"}}
 	removed, err := modrewrite.RemoveWorkReplaces([]byte(cleanupWork), drop)
 	if err != nil {
 		t.Fatal(err)
@@ -595,6 +610,21 @@ func TestCleanupCheckJudgesThePushedGoWork(t *testing.T) {
 				t.Errorf("checkCleanup = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestCleanupCheckRefusesAPushedGoWorkThatRemovesAReplaceElsewhere(t *testing.T) {
+	drop := []modrewrite.WorkReplace{{Path: "example.com/a", Version: "v0.2.0", Dir: "libs/a"}}
+	before := strings.Replace(cleanupWork, "example.com/a v0.2.0 => ./libs/a", "example.com/a v0.2.0 => ../patched-a", 1)
+	pushed := strings.Replace(cleanupWork, "\texample.com/a v0.2.0 => ./libs/a\n", "", 1)
+	g := gittest.NewFake()
+	base := g.AddCommit("base", "", "go.work")
+	g.SetFile(base, "go.work", []byte(before))
+	sha := g.AddCommit(CleanupTitle, "", "go.work")
+	g.SetFile(sha, "go.work", []byte(pushed))
+	err := checkCleanup(g, base, sha, []byte(before), drop)
+	if err == nil || !strings.Contains(err.Error(), `removes "example.com/a v0.2.0 => ../patched-a"`) {
+		t.Errorf("checkCleanup = %v, want a refusal naming the replace", err)
 	}
 }
 
