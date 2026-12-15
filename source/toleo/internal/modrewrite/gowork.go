@@ -34,12 +34,8 @@ func (r WorkReplace) Target() string {
 func AddWorkReplaces(work []byte, replaces []WorkReplace) ([]byte, error) {
 	return editWork(work, func(f *modfile.WorkFile) {
 		for _, r := range replaces {
-			dir := "./" + r.Dir
-			if r.Dir == "." {
-				dir = "./"
-			}
 			// AddReplace and DropReplace of a WorkFile return nil whatever they are given.
-			_ = f.AddReplace(r.Path, r.Version, dir, "")
+			_ = f.AddReplace(r.Path, r.Version, r.Target(), "")
 		}
 	})
 }
