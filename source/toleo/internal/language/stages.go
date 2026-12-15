@@ -75,6 +75,12 @@ type PrepareRequest struct {
 	Config config.Config
 	// Units are the language's modules that release, in release order.
 	Units []Unit
+	// Run runs the language's tool.
+	Run CmdRunner
+	// Getenv reads the environment the tool runs in, "" for an unset variable.
+	Getenv func(string) string
+	// TempDir is the CI runner's temporary directory, empty when the run has none.
+	TempDir string
 }
 
 // Session is the preparation of one release by one language. Whatever the

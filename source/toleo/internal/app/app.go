@@ -133,7 +133,7 @@ func newApp(d Deps, updateCfg update.Config) *cli.App {
 	language.RegisterStages(config.LanguageTypeScript, typescript.Stages{})
 	a.Add(checkcmd.Command(checkcmd.Deps{}))
 	a.Add(verifycmd.Command(verifycmd.Deps{}))
-	a.Add(release.Command(release.CommandDeps{Now: d.Now}))
+	a.Add(release.Command(release.CommandDeps{Now: d.Now, Go: publish.RunGo}))
 	a.Add(execcmd.Command(execcmd.Deps{}))
 	a.Add(publish.Command(publish.CommandDeps{}))
 	pipeline := repocmd.Deps{SigningKey: SigningKey()}

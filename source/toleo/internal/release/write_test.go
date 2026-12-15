@@ -17,6 +17,7 @@ import (
 	"github.com/pedromvgomes/toleo/internal/git/gittest"
 	"github.com/pedromvgomes/toleo/internal/gosum"
 	"github.com/pedromvgomes/toleo/internal/guard"
+	"github.com/pedromvgomes/toleo/internal/language/languagetest"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/planfile"
 	"github.com/pedromvgomes/toleo/internal/workspace"
@@ -166,7 +167,7 @@ func (f *faults) RemoveAll(path string) error {
 }
 
 func newTestWriter(r *gittest.Repo, fail func(string) bool, f files, fx output.Effects) *Writer {
-	w := NewWriter(r.Path(), gitRunner(fail), fx)
+	w := NewWriter(r.Path(), gitRunner(fail), languagetest.TidyRunner, fx)
 	if f != nil {
 		w.files = f
 	}

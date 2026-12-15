@@ -98,16 +98,22 @@ type Writer struct {
 	root    string
 	fsys    fs.FS
 	run     git.Runner
+	gorun   language.CmdRunner
 	files   files
 	fx      output.Effects
 	changes []Change
+	// Getenv reads the environment the languages' tools run in and TempDir is the CI
+	// runner's temporary directory, empty when the run has none.
+	Getenv  func(string) string
+	TempDir string
 }
 
 // NewWriter returns a Writer for the repository whose root directory is root, running git
-// through run and writing each file as a step of fx described as "write <file>". With an
-// [output.DryRun] nothing is written, and [Writer.Changes] still reports every file.
-func NewWriter(root string, run git.Runner, fx output.Effects) *Writer {
-	return &Writer{root: root, fsys: os.DirFS(root), run: run, files: osFiles{}, fx: fx}
+// through run, running each language's tool through gorun and writing each file as a step of
+// fx described as "write <file>". With an [output.DryRun] nothing is written, and
+// [Writer.Changes] still reports every file.
+func NewWriter(root string, run git.Runner, gorun language.CmdRunner, fx output.Effects) *Writer {
+	return &Writer{root: root, fsys: os.DirFS(root), run: run, gorun: gorun, files: osFiles{}, fx: fx}
 }
 
 // Changes returns the files the last Write wrote, or would write in a dry run, in the
@@ -272,7 +278,7 @@ func (w *Writer) prepare(s *staging, p Prepared) ([]preparation, error) {
 		if err != nil {
 			return nil, err
 		}
-		session, err := stages.Prepare(language.PrepareRequest{FS: s, Config: p.Config, Units: g.Items})
+		session, err := stages.Prepare(language.PrepareRequest{FS: s, Config: p.Config, Units: g.Items, Run: w.gorun, Getenv: w.Getenv, TempDir: w.TempDir})
 		if err != nil {
 			return nil, err
 		}

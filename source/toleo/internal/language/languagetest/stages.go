@@ -3,7 +3,9 @@ package languagetest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
+	"slices"
 	"testing"
 	"testing/fstest"
 
@@ -101,4 +103,13 @@ func RunStages(t testing.TB, f StagesFixture) {
 	if got, err := f.Stages.Verify(context.Background(), language.VerifyRequest{}); err != nil || len(got) != 0 {
 		t.Errorf("Verify of nothing = %v, %v, want nothing verified", got, err)
 	}
+}
+
+// TidyRunner is a [language.CmdRunner] that accepts `go mod tidy` and leaves the files as
+// they are. It fails any other command.
+func TidyRunner(_ context.Context, c language.Cmd) ([]byte, error) {
+	if slices.Equal(c.Args, []string{"mod", "tidy"}) {
+		return nil, nil
+	}
+	return nil, fmt.Errorf("languagetest: unexpected go %v", c.Args)
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/pedromvgomes/toleo/internal/forge"
 	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/github"
+	"github.com/pedromvgomes/toleo/internal/language"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/planfile"
 	"github.com/pedromvgomes/toleo/internal/platform/githubactions"
@@ -126,6 +127,8 @@ type CommandDeps struct {
 	// Forge returns the forge client of the repository at dir, which run runs git in and getenv
 	// reads the environment of. Nil means [NewGitHub].
 	Forge func(dir string, run git.Runner, getenv func(string) string) (forge.Forge, error)
+	// Go runs the go command when a language's stages need it. Nil means every run fails.
+	Go language.CmdRunner
 }
 
 // NewGitHub returns a [forge.Forge] over the GitHub REST API for the repository the CI platform
@@ -198,7 +201,13 @@ func run(d CommandDeps, inv *spec.Invocation) (Report, error) {
 	}
 
 	fx := output.EffectsFor(inv)
-	w := NewWriter(dir, runner, fx)
+	getenv := func(key string) string {
+		v, _ := inv.Env.LookupEnv(key)
+		return v
+	}
+	w := NewWriter(dir, runner, d.Go, fx)
+	w.Getenv = getenv
+	w.TempDir, _ = githubactions.New(inv.Env.LookupEnv).TempDir()
 	deps := Deps{
 		FS:       os.DirFS(dir),
 		Git:      git.NewWithRunner(dir, runner),
@@ -218,10 +227,6 @@ func run(d CommandDeps, inv *spec.Invocation) (Report, error) {
 	newForge := d.Forge
 	if newForge == nil {
 		newForge = NewGitHub
-	}
-	getenv := func(key string) string {
-		v, _ := inv.Env.LookupEnv(key)
-		return v
 	}
 	gh := func() (forge.Forge, error) { return newForge(dir, runner, getenv) }
 	op, err := Open(OpenDeps{Deps: deps, Changes: w.Changes, Forge: gh, Effects: fx}, OpenOptions{Base: BaseFlag.Get(inv)})

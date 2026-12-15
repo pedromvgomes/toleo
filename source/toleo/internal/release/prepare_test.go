@@ -855,7 +855,7 @@ func migrationRepo(t *testing.T) *gittest.Repo {
 
 func TestMajorMigrationWritesTheMigratedModuleAndItsDependents(t *testing.T) {
 	r := migrationRepo(t)
-	w := NewWriter(r.Path(), r.Runner(), output.Real{})
+	w := NewWriter(r.Path(), r.Runner(), languagetest.TidyRunner, output.Real{})
 	d := Deps{FS: os.DirFS(r.Path()), Git: r.Git(), Prompter: scripted(prompt.ScriptedAnswers{Yes: true}),
 		Now: func() time.Time { return now }, Write: w.Write}
 

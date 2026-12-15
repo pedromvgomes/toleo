@@ -200,3 +200,12 @@ func TestNoTreeRefusesToSnapshot(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestTidyRunnerAcceptsOnlyGoModTidy(t *testing.T) {
+	if _, err := TidyRunner(t.Context(), language.Cmd{Args: []string{"mod", "tidy"}}); err != nil {
+		t.Errorf("go mod tidy: %v", err)
+	}
+	if _, err := TidyRunner(t.Context(), language.Cmd{Args: []string{"build"}}); err == nil {
+		t.Error("go build succeeded")
+	}
+}

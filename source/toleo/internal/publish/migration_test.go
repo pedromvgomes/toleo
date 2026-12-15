@@ -8,6 +8,7 @@ import (
 
 	"github.com/pedromvgomes/toleo/internal/forge/forgetest"
 	"github.com/pedromvgomes/toleo/internal/git/gittest"
+	"github.com/pedromvgomes/toleo/internal/language/languagetest"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/prompt"
 	"github.com/pedromvgomes/toleo/internal/release"
@@ -35,7 +36,7 @@ func migratedFixture(t *testing.T) fixture {
 		Git:      r.Git(),
 		Prompter: prompt.NewScripted(prompt.ScriptedAnswers{Yes: true}, nil),
 		Now:      func() time.Time { return time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC) },
-		Write:    release.NewWriter(r.Path(), r.Runner(), output.Real{}).Write,
+		Write:    release.NewWriter(r.Path(), r.Runner(), languagetest.TidyRunner, output.Real{}).Write,
 	}, release.Options{})
 	if err != nil {
 		t.Fatal(err)
