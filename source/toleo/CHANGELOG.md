@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.5.0 - 2026-12-16
+
+### Features
+
+- **pipeline:** render a cleanup job that runs as the org bot app (#182) (9e2a16d)
+- **publish:** add --cleanup to remove go.work replaces once the tags exist (#181) (100913b)
+- **forge:** add MergePR to the forge interface (#180) (383fee7)
+- **release:** add versioned go.work replaces for planned versions to a tracked go.work (#178) (75c3cd5)
+
 ## v0.4.0 - 2026-12-15
 
 ### Breaking changes
