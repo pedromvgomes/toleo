@@ -35,6 +35,7 @@ type renderer struct {
 	noToolchain   bool
 	anyToolchain  bool
 	noBot         bool
+	fixedBot      bool
 	calls         *int
 }
 
@@ -71,7 +72,9 @@ func (r renderer) Render(m pipeline.Model, _ platform.RenderInput) ([]platform.F
 			body.WriteString("path " + mod.Path + "\n")
 		}
 	}
-	if m.Bot != nil && !r.noBot {
+	if r.fixedBot {
+		body.WriteString("bot release-bot BOT_CLIENT_ID BOT_PEM\n")
+	} else if m.Bot != nil && !r.noBot {
 		body.WriteString("bot " + m.Bot.Environment + " " + m.Bot.IDVariable + " " + m.Bot.KeySecret + "\n")
 	}
 	if r.ghostModule {
@@ -172,6 +175,7 @@ func TestTheRenderSuiteReportsWhatARendererGetsWrong(t *testing.T) {
 		"toolchain":     {renderer{noToolchain: true}, "renders the same as one with none"},
 		"unknown ok":    {renderer{anyToolchain: true}, "returns <nil>, want an error naming it"},
 		"no bot":        {renderer{noBot: true}, "no managed file names the bot's release-bot"},
+		"same bot":      {renderer{fixedBot: true}, "a model with a bot renders the same as one with none"},
 	} {
 		got := strings.Join(recordRender(tc.r).failures, "\n")
 		if !strings.Contains(got, tc.want) {

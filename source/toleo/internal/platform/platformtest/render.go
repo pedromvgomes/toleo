@@ -202,7 +202,7 @@ func rejectsAToolchainItCannotSetUp(t testing.TB, r platform.Renderer) {
 func namesTheBot(t testing.TB, r platform.Renderer) {
 	t.Helper()
 	model := diamondModel()
-	model.Bot = &pipeline.Bot{Environment: "release-bot", IDVariable: "BOT_CLIENT_ID", KeySecret: "BOT_PRIVATE_KEY"}
+	model.Bot = &pipeline.Bot{Environment: "release-bot", IDVariable: "BOT_CLIENT_ID", KeySecret: "BOT_PEM"}
 	with := managedContent(render(t, r, model))
 	for _, name := range []string{model.Bot.Environment, model.Bot.IDVariable, model.Bot.KeySecret} {
 		expect(t, bytes.Contains(with, []byte(name)), "no managed file names the bot's %s", name)

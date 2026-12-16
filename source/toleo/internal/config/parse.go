@@ -305,14 +305,15 @@ func (p *parser) bot(n *yaml.Node) *Bot {
 	if !ok {
 		return nil
 	}
+	b := &Bot{}
 	bad := false
-	field := func(name string) string {
+	field := func(name string, dst *string) {
 		key := "pipeline.bot." + name
 		v, ok := m[name]
 		if !ok {
 			p.fail(n, key, "is required")
 			bad = true
-			return ""
+			return
 		}
 		s, ok := p.text(v, key)
 		if ok && strings.TrimSpace(s) == "" {
@@ -320,9 +321,13 @@ func (p *parser) bot(n *yaml.Node) *Bot {
 			ok = false
 		}
 		bad = bad || !ok
-		return s
+		if ok {
+			*dst = s
+		}
 	}
-	b := &Bot{Environment: field("environment"), IDVariable: field("id_variable"), KeySecret: field("key_secret")}
+	field("environment", &b.Environment)
+	field("id_variable", &b.IDVariable)
+	field("key_secret", &b.KeySecret)
 	if bad {
 		return nil
 	}
