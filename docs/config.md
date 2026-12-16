@@ -104,6 +104,10 @@ Optional, and additive at `version: 1`: a file without it takes every default be
 | `pipeline.default_branch` | non-empty string | `main` | The branch whose pushes publish releases. |
 | `pipeline.stages.build.permissions` | mapping of permission to `read` or `write` | empty | GitHub permissions the build stage holds beyond `contents: read`. |
 | `pipeline.stages.ship.permissions` | mapping of permission to `read` or `write` | empty | GitHub permissions the ship stage holds beyond `contents: read`. |
+| `pipeline.bot` | mapping | unset | The GitHub App the cleanup job runs as. When set, the generated workflow gains a final cleanup job that runs `toleo publish --cleanup` as that app. |
+| `pipeline.bot.environment` | non-empty string | required with `bot` | The GitHub environment that holds the app's credentials. |
+| `pipeline.bot.id_variable` | non-empty string | required with `bot` | The variable holding the app's client id. Its name must be a plain identifier, or rendering fails. |
+| `pipeline.bot.key_secret` | non-empty string | required with `bot` | The secret holding the app's private key. Its name must be a plain identifier, or rendering fails. |
 
 ```yaml
 pipeline:
@@ -344,3 +348,4 @@ A problem is reported with the line it is on. Examples of messages:
 | `pipeline.stages.ship.permissions.contents: must be "read" or "write", not "none": ...` | A permission value that would narrow the baseline. |
 | `pipeline.stages.build.permissions.contents: the stage is credential-free and may not write` | A write permission on the build stage. |
 | `pipeline.default_branch: must not be empty` | An empty branch. |
+| `pipeline.bot.key_secret: is required` | A `bot` that lacks `environment`, `id_variable` or `key_secret`; each must also be non-empty. |

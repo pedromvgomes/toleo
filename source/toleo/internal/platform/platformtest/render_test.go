@@ -34,6 +34,8 @@ type renderer struct {
 	staleContract bool
 	noToolchain   bool
 	anyToolchain  bool
+	noBot         bool
+	fixedBot      bool
 	calls         *int
 }
 
@@ -69,6 +71,11 @@ func (r renderer) Render(m pipeline.Model, _ platform.RenderInput) ([]platform.F
 		if !r.noPaths {
 			body.WriteString("path " + mod.Path + "\n")
 		}
+	}
+	if r.fixedBot && m.Bot != nil {
+		body.WriteString("bot release-bot BOT_CLIENT_ID BOT_PEM\n")
+	} else if m.Bot != nil && !r.noBot {
+		body.WriteString("bot " + m.Bot.Environment + " " + m.Bot.IDVariable + " " + m.Bot.KeySecret + "\n")
 	}
 	if r.ghostModule {
 		body.WriteString("build-libs-a\n")
@@ -133,7 +140,7 @@ func TestEveryHelperOfTheRenderSuiteMarksItself(t *testing.T) {
 		"RunRender", "render", "rendersDeterministically", "rendersFilesAtRelativePaths",
 		"marksManagedFiles", "rendersAChainPerModule", "rendersAFixedSetOfScaffolds",
 		"checksThePipelineIsCurrent", "namesTheScaffoldContract",
-		"setsUpOnlyTheToolchainsOfTheModules", "rejectsAToolchainItCannotSetUp",
+		"setsUpOnlyTheToolchainsOfTheModules", "rejectsAToolchainItCannotSetUp", "namesTheBot",
 	} {
 		if !r.helpers[name] {
 			t.Errorf("%s never calls Helper", name)
@@ -167,6 +174,8 @@ func TestTheRenderSuiteReportsWhatARendererGetsWrong(t *testing.T) {
 		"stale":         {renderer{staleContract: true}, "names contract 0 (named: true)"},
 		"toolchain":     {renderer{noToolchain: true}, "renders the same as one with none"},
 		"unknown ok":    {renderer{anyToolchain: true}, "returns <nil>, want an error naming it"},
+		"no bot":        {renderer{noBot: true}, "no managed file names the bot's release-bot"},
+		"same bot":      {renderer{fixedBot: true}, "not the model's bot"},
 	} {
 		got := strings.Join(recordRender(tc.r).failures, "\n")
 		if !strings.Contains(got, tc.want) {

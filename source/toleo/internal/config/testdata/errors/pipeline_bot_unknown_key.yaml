@@ -1,0 +1,7 @@
+version: 1
+pipeline:
+  bot:
+    environment: e
+    id_variable: v
+    key_secret: s
+    token: x

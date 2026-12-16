@@ -1,0 +1,2 @@
+.toleo.yaml:4: pipeline.bot.id_variable: is required
+.toleo.yaml:4: pipeline.bot.key_secret: is required

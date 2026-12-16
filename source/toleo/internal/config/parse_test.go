@@ -39,6 +39,7 @@ func TestParseFullFileAppliesEveryKey(t *testing.T) {
 			DefaultBranch: "trunk",
 			Build:         Stage{Permissions: map[string]string{"packages": "read"}},
 			Ship:          Stage{Permissions: map[string]string{"contents": "write", "id-token": "write"}},
+			Bot:           &Bot{Environment: "release-bot", IDVariable: "BOT_CLIENT_ID", KeySecret: "BOT_PRIVATE_KEY"},
 		},
 		Exclude: []string{"tools/scratch"},
 		Modules: []Module{

@@ -19,8 +19,20 @@ type Model struct {
 	// Build and Ship are the permissions the build and ship stages hold, by name.
 	Build map[string]string
 	Ship  map[string]string
+	// Bot is the app the cleanup job acts as, nil when none is configured.
+	Bot *Bot
 	// Modules are the workspace modules, ordered by path.
 	Modules []Module
+}
+
+// Bot names the app the cleanup job acts as.
+type Bot struct {
+	// Environment is the environment holding the app's credentials.
+	Environment string
+	// IDVariable is the variable holding the app's client id.
+	IDVariable string
+	// KeySecret is the secret holding the app's private key.
+	KeySecret string
 }
 
 // Module is one module of the pipeline: it gets a chain of stages of its own.
@@ -62,6 +74,9 @@ func FromWorkspace(cfg config.Config, ws *workspace.Workspace) (Model, error) {
 		Build:         cfg.Pipeline.Build.Resolved(),
 		Ship:          cfg.Pipeline.Ship.Resolved(),
 		Modules:       make([]Module, 0, len(mods)),
+	}
+	if b := cfg.Pipeline.Bot; b != nil {
+		model.Bot = &Bot{Environment: b.Environment, IDVariable: b.IDVariable, KeySecret: b.KeySecret}
 	}
 	for _, m := range mods {
 		requires := []string{}
