@@ -300,9 +300,46 @@ The workflow holds no permission at the top level, and each job names its own:
 | `build-<id>` | `contents: read`, plus `pipeline.stages.build.permissions`, none of it `write` |
 | `tag-<id>`, `announce-<id>` | `contents: write` |
 | `ship-<id>` | `contents: read`, plus `pipeline.stages.ship.permissions` |
+| `cleanup` | `contents: read`; its app token holds `contents: write` and `pull-requests: write` ([the cleanup job](#the-cleanup-job)) |
 
 `pipeline.stages` is additive: every stage starts at `contents: read`, and a permission listed there
 is added to it, never subtracted.
+
+## The cleanup job
+
+A repository that tracks a `go.work` with versioned `replace` lines can have them removed once the
+tags exist. The generated workflow gains a `cleanup` job only when `pipeline.bot` is set:
+
+```yaml
+pipeline:
+  bot:
+    environment: release-bot
+    id_variable: BOT_APP_ID
+    key_secret: BOT_APP_KEY
+```
+
+The names of the variable and the secret must be plain identifiers (letters, digits and
+underscores), since they are written into the workflow as `vars.<name>` and `secrets.<name>`.
+
+- **When it runs.** It needs `plan` and every module's `announce-<id>` job, and runs once the plan
+  succeeded and no announce job failed or was cancelled. A module the plan does not list has its
+  jobs skipped, which is not a failure, so a `workflow_dispatch` re-run with an empty plan reruns a
+  failed cleanup. It is idempotent. It does not run on pull requests.
+- **What it does.** In the configured environment it mints an app token with
+  `actions/create-github-app-token`, narrowed to `contents: write` and `pull-requests: write`,
+  checks out the default branch with full history and tags, and runs `toleo publish --cleanup`.
+  `TOLEO_TOKEN` is not used.
+
+Setup:
+
+- Create a GitHub environment restricted to the default branch, holding the variable with the app's
+  client id and the secret with its private key.
+- Give the app `contents` and `pull requests` write access, and let it bypass the default branch's
+  protection, since the squash merge has no reviewer.
+
+The bypass is limited by `publish --cleanup` itself: it refuses unless the diff is exactly the
+expected `go.work` removals, and it merges at the head SHA it pushed. See
+[ADR 0032](adr/0032-release-tidies-the-go-modules-and-a-bot-app-cleans-up-go-work.md).
 
 ## Releasing toleo itself
 

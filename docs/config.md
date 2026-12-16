@@ -106,8 +106,8 @@ Optional, and additive at `version: 1`: a file without it takes every default be
 | `pipeline.stages.ship.permissions` | mapping of permission to `read` or `write` | empty | GitHub permissions the ship stage holds beyond `contents: read`. |
 | `pipeline.bot` | mapping | unset | The GitHub App the cleanup job runs as. When set, the generated workflow gains a final cleanup job that runs `toleo publish --cleanup` as that app. |
 | `pipeline.bot.environment` | non-empty string | required with `bot` | The GitHub environment that holds the app's credentials. |
-| `pipeline.bot.id_variable` | non-empty string | required with `bot` | The variable holding the app's client id. |
-| `pipeline.bot.key_secret` | non-empty string | required with `bot` | The secret holding the app's private key. |
+| `pipeline.bot.id_variable` | non-empty string | required with `bot` | The variable holding the app's client id. Its name must be a plain identifier, or rendering fails. |
+| `pipeline.bot.key_secret` | non-empty string | required with `bot` | The secret holding the app's private key. Its name must be a plain identifier, or rendering fails. |
 
 ```yaml
 pipeline:
