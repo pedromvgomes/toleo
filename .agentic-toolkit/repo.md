@@ -213,7 +213,9 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   refuses to tag unless the build succeeded and exactly those files arrived. Every job that installs toleo runs `toleo repo
   check` next, a `validate` job calls `toleo-validate.yml` after `release-pr`, and the announce job
   of a module with a toolchain sets it up (`toolchains` maps `go` to a pinned `actions/setup-go`,
-  its version read at run time from `toleo graph --json`; an unmapped name is a render error).
+  its version read at run time from `toleo graph --json`; an unmapped name is a render error). When `pipeline.bot` is set the
+  workflow ends with a `cleanup` job that needs every module's stage jobs, mints a token from the
+  App and runs `toleo publish --cleanup`.
   `platformtest.RunRender` is the contract suite of a renderer.
 - `internal/pipeline` is the neutral model of the release pipeline: `FromWorkspace(cfg, ws)` returns
   a `Model{DefaultBranch, Build, Ship, Modules}` whose modules, ordered by path, carry a `Path`, an
@@ -314,7 +316,9 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   module declares its `language` and may declare its `distribution`; `config.Distributions` lists the
   distributions each language supports, and a pair outside it is an error.
   The optional `pipeline` key (`default_branch` and the additive `stages.build` and `stages.ship`
-  `permissions`) is what `internal/pipeline` carries into the rendering.
+  `permissions`) is what `internal/pipeline` carries into the rendering, with the opt-in
+  `pipeline.bot` (`environment`, `id_variable`, `key_secret`, all required): the GitHub App the
+  generated `cleanup` job acts as. Without it no `cleanup` job is rendered.
 - Releases are signed with the minisign key embedded from `internal/app/minisign.pub`.
 - `docs/config.md`, `docs/commands.md`, `docs/json.md` and `docs/versioning.md` are the user
   reference. A test in `internal/app` (`docs_test.go`) fails when a command or flag of the App is
