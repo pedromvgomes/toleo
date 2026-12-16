@@ -115,6 +115,25 @@ func TestFromWorkspaceCarriesBranchAndPermissions(t *testing.T) {
 	}
 }
 
+func TestFromWorkspaceCarriesTheBot(t *testing.T) {
+	ws := func(cfg config.Config) Model {
+		w := load(t, cfg, fstest.MapFS{"a/go.mod": gomodFile("example.com/a")}, "a")
+		m, err := FromWorkspace(cfg, w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	if m := ws(config.Config{}); m.Bot != nil {
+		t.Errorf("Bot = %+v, want nil", m.Bot)
+	}
+	cfg := config.Config{Pipeline: config.Pipeline{Bot: &config.Bot{Environment: "env", IDVariable: "ID", KeySecret: "KEY"}}}
+	want := &Bot{Environment: "env", IDVariable: "ID", KeySecret: "KEY"}
+	if m := ws(cfg); !reflect.DeepEqual(m.Bot, want) {
+		t.Errorf("Bot = %+v, want %+v", m.Bot, want)
+	}
+}
+
 func TestFromWorkspaceNamesTheToolchainOfEachModule(t *testing.T) {
 	languagetest.Use(t, gomod.Loader{}, generic.Loader{})
 	cfg := config.Config{}
