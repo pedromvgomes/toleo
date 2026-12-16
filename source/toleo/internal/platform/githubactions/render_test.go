@@ -878,14 +878,18 @@ func TestThereIsNoCleanupJobWithoutABot(t *testing.T) {
 	}
 }
 
-func TestTheCleanupJobRunsAsTheBotAfterEveryAnnounce(t *testing.T) {
+func TestTheCleanupJobRunsAsTheBotAfterEveryStage(t *testing.T) {
 	model := withBot(diamond())
 	model.DefaultBranch = "trunk"
 	j, ok := workflowOf(t, model).Jobs["cleanup"]
 	if !ok {
 		t.Fatal("no cleanup job")
 	}
-	if want := []string{"plan", "announce-libs-a", "announce-libs-b", "announce-libs-c", "announce-services-d"}; !reflect.DeepEqual(j.Needs, want) {
+	if want := []string{"plan",
+		"build-libs-a", "tag-libs-a", "ship-libs-a", "announce-libs-a",
+		"build-libs-b", "tag-libs-b", "ship-libs-b", "announce-libs-b",
+		"build-libs-c", "tag-libs-c", "ship-libs-c", "announce-libs-c",
+		"build-services-d", "tag-services-d", "ship-services-d", "announce-services-d"}; !reflect.DeepEqual(j.Needs, want) {
 		t.Errorf("cleanup needs %v, want %v", j.Needs, want)
 	}
 	if want := "${{ !cancelled() && needs.plan.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}"; j.If != want {
@@ -963,7 +967,7 @@ func evalCleanupGate(t *testing.T, gate string, cancelled bool, results map[stri
 }
 
 // A module the plan does not list has its jobs skipped, so the cleanup runs after a plan that
-// lists some modules or none, and never after an announce that failed or was cancelled, a
+// lists some modules or none, and never after a stage job that failed or was cancelled, a
 // cancelled run, or a pull request, on which plan is skipped. The plan's result is read before
 // anything else, so the gate never reads a plan output a skipped plan leaves empty.
 func TestTheCleanupGateRunsAfterEveryModuleThatDidNotFail(t *testing.T) {
@@ -974,19 +978,31 @@ func TestTheCleanupGateRunsAfterEveryModuleThatDidNotFail(t *testing.T) {
 	if !strings.HasPrefix(gate, "${{ !cancelled() && needs.plan.result == 'success' && ") {
 		t.Errorf("the cleanup gate does not start with the plan's result: %q", gate)
 	}
+	run := func(plan, build, tag, ship, announce string) map[string]string {
+		return map[string]string{"plan": plan, "build-x": build, "tag-x": tag, "ship-x": ship, "announce-x": announce, "build-y": "success", "tag-y": "success", "ship-y": "success", "announce-y": "success"}
+	}
+	skipY := func(m map[string]string) map[string]string {
+		for _, stage := range []string{"build", "tag", "ship", "announce"} {
+			m[stage+"-y"] = "skipped"
+		}
+		return m
+	}
 	for name, tc := range map[string]struct {
 		cancelled bool
 		results   map[string]string
 		want      bool
 	}{
-		"every module":       {false, map[string]string{"plan": "success", "announce-x": "success", "announce-y": "success"}, true},
-		"some modules":       {false, map[string]string{"plan": "success", "announce-x": "success", "announce-y": "skipped"}, true},
-		"empty plan":         {false, map[string]string{"plan": "success", "announce-x": "skipped", "announce-y": "skipped"}, true},
-		"failed announce":    {false, map[string]string{"plan": "success", "announce-x": "failure", "announce-y": "success"}, false},
-		"cancelled announce": {false, map[string]string{"plan": "success", "announce-x": "cancelled", "announce-y": "success"}, false},
-		"failed plan":        {false, map[string]string{"plan": "failure", "announce-x": "skipped", "announce-y": "skipped"}, false},
-		"pull request":       {false, map[string]string{"plan": "skipped", "announce-x": "skipped", "announce-y": "skipped"}, false},
-		"cancelled run":      {true, map[string]string{"plan": "success", "announce-x": "success", "announce-y": "success"}, false},
+		"every module":       {false, run("success", "success", "success", "success", "success"), true},
+		"some modules":       {false, skipY(run("success", "success", "success", "success", "success")), true},
+		"empty plan":         {false, skipY(run("success", "skipped", "skipped", "skipped", "skipped")), true},
+		"failed announce":    {false, run("success", "success", "success", "success", "failure"), false},
+		"cancelled announce": {false, run("success", "success", "success", "success", "cancelled"), false},
+		"failed ship":        {false, run("success", "success", "success", "failure", "skipped"), false},
+		"failed tag":         {false, run("success", "success", "failure", "skipped", "skipped"), false},
+		"failed build":       {false, run("success", "failure", "skipped", "skipped", "skipped"), false},
+		"failed plan":        {false, skipY(run("failure", "skipped", "skipped", "skipped", "skipped")), false},
+		"pull request":       {false, skipY(run("skipped", "skipped", "skipped", "skipped", "skipped")), false},
+		"cancelled run":      {true, run("success", "success", "success", "success", "success"), false},
 	} {
 		if got := evalCleanupGate(t, gate, tc.cancelled, tc.results); got != tc.want {
 			t.Errorf("%s: cleanup runs = %v, want %v", name, got, tc.want)

@@ -321,10 +321,10 @@ pipeline:
 The names of the variable and the secret must be plain identifiers (letters, digits and
 underscores), since they are written into the workflow as `vars.<name>` and `secrets.<name>`.
 
-- **When it runs.** It needs `plan` and every module's `announce-<id>` job, and runs once the plan
-  succeeded and no announce job failed or was cancelled. A module the plan does not list has its
-  jobs skipped, which is not a failure, so a `workflow_dispatch` re-run with an empty plan reruns a
-  failed cleanup. It is idempotent. It does not run on pull requests.
+- **When it runs.** It needs `plan` and every module's `build-<id>`, `tag-<id>`, `ship-<id>` and
+  `announce-<id>` jobs, and runs once the plan succeeded and none of them failed or was cancelled.
+  A module the plan does not list has all its jobs skipped, which is not a failure, so a
+  `workflow_dispatch` re-run with an empty plan reruns a failed cleanup. It is idempotent. It does not run on pull requests.
 - **What it does.** In the configured environment it mints an app token with
   `actions/create-github-app-token`, narrowed to `contents: write` and `pull-requests: write`,
   checks out the default branch with full history and tags, and runs `toleo publish --cleanup`.

@@ -241,10 +241,12 @@ func buildData(model pipeline.Model, in platform.RenderInput) (templateData, err
 var contextName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // cleanupJob returns the cleanup job of model, nil when the model names no bot. It needs the plan
-// and every announce job, and runs when the plan succeeded and no announce job failed or was
-// cancelled: a module the plan does not list has its announce job skipped, so a run that releases
-// some modules, or none, still cleans up. A variable or secret name GitHub would not accept is an
-// error, as is an environment name holding an expression, since GitHub evaluates one there.
+// and the build, tag, ship and announce job of every module, and runs when the plan succeeded and
+// none of them failed or was cancelled. A stage that fails leaves the later stages of its module
+// skipped, so only the failed job itself shows it. A module the plan does not list has all its jobs
+// skipped, so a run that releases some modules, or none, still cleans up. A variable or secret
+// name GitHub would not accept is an error, as is an environment name holding an expression, since
+// GitHub evaluates one there.
 func cleanupJob(model pipeline.Model) (*cleanupData, error) {
 	b := model.Bot
 	if b == nil {
@@ -260,7 +262,9 @@ func cleanupJob(model pipeline.Model) (*cleanupData, error) {
 	}
 	list := []string{"plan"}
 	for _, m := range model.Modules {
-		list = append(list, "announce-"+m.ID)
+		for _, stage := range []string{"build", "tag", "ship", "announce"} {
+			list = append(list, stage+"-"+m.ID)
+		}
 	}
 	return &cleanupData{
 		Needs:       "[" + strings.Join(list, ", ") + "]",

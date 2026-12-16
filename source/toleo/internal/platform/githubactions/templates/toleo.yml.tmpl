@@ -291,7 +291,7 @@ jobs:
   # branch, through a pull request it merges once its diff is exactly those removals. It acts as the
   # GitHub App whose credentials its environment holds, with a token narrowed to contents and pull
   # requests: the app bypasses branch protection, which a merge nobody reviews needs. It runs once
-  # no announce job failed or was cancelled, so a run whose plan lists some modules, or none, still
+  # the plan succeeded and no stage job failed or was cancelled, so a run whose plan lists some modules, or none, still
   # cleans up what is tagged.
   cleanup:
     needs: <%.Needs%>
