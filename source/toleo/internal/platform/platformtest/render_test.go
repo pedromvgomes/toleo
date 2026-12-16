@@ -72,7 +72,7 @@ func (r renderer) Render(m pipeline.Model, _ platform.RenderInput) ([]platform.F
 			body.WriteString("path " + mod.Path + "\n")
 		}
 	}
-	if r.fixedBot {
+	if r.fixedBot && m.Bot != nil {
 		body.WriteString("bot release-bot BOT_CLIENT_ID BOT_PEM\n")
 	} else if m.Bot != nil && !r.noBot {
 		body.WriteString("bot " + m.Bot.Environment + " " + m.Bot.IDVariable + " " + m.Bot.KeySecret + "\n")
@@ -175,7 +175,7 @@ func TestTheRenderSuiteReportsWhatARendererGetsWrong(t *testing.T) {
 		"toolchain":     {renderer{noToolchain: true}, "renders the same as one with none"},
 		"unknown ok":    {renderer{anyToolchain: true}, "returns <nil>, want an error naming it"},
 		"no bot":        {renderer{noBot: true}, "no managed file names the bot's release-bot"},
-		"same bot":      {renderer{fixedBot: true}, "a model with a bot renders the same as one with none"},
+		"same bot":      {renderer{fixedBot: true}, "not the model's bot"},
 	} {
 		got := strings.Join(recordRender(tc.r).failures, "\n")
 		if !strings.Contains(got, tc.want) {

@@ -208,4 +208,14 @@ func namesTheBot(t testing.TB, r platform.Renderer) {
 		expect(t, bytes.Contains(with, []byte(name)), "no managed file names the bot's %s", name)
 	}
 	expect(t, !bytes.Equal(with, managedContent(render(t, r, diamondModel()))), "a model with a bot renders the same as one with none")
+
+	other := diamondModel()
+	other.Bot = &pipeline.Bot{Environment: "other-env", IDVariable: "OTHER_ID", KeySecret: "OTHER_PEM"}
+	swapped := managedContent(render(t, r, other))
+	for _, name := range []string{other.Bot.Environment, other.Bot.IDVariable, other.Bot.KeySecret} {
+		expect(t, bytes.Contains(swapped, []byte(name)), "no managed file names the bot's %s", name)
+	}
+	for _, name := range []string{model.Bot.Environment, model.Bot.IDVariable, model.Bot.KeySecret} {
+		expect(t, !bytes.Contains(swapped, []byte(name)), "the managed files name %s, not the model's bot", name)
+	}
 }
