@@ -276,7 +276,7 @@ var permissionNames = []string{
 }
 
 func (p *parser) pipeline(n *yaml.Node, cfg *Config) {
-	m, ok := p.mapping(n, "pipeline", "default_branch", "stages")
+	m, ok := p.mapping(n, "pipeline", "default_branch", "stages", "bot")
 	if !ok {
 		return
 	}
@@ -293,6 +293,40 @@ func (p *parser) pipeline(n *yaml.Node, cfg *Config) {
 	if v, ok := m["stages"]; ok {
 		p.stages(v, pl)
 	}
+	if v, ok := m["bot"]; ok {
+		pl.Bot = p.bot(v)
+	}
+}
+
+// bot reads the cleanup app. It returns nil unless all three keys are present
+// and non-empty.
+func (p *parser) bot(n *yaml.Node) *Bot {
+	m, ok := p.mapping(n, "pipeline.bot", "environment", "id_variable", "key_secret")
+	if !ok {
+		return nil
+	}
+	bad := false
+	field := func(name string) string {
+		key := "pipeline.bot." + name
+		v, ok := m[name]
+		if !ok {
+			p.fail(n, key, "is required")
+			bad = true
+			return ""
+		}
+		s, ok := p.text(v, key)
+		if ok && strings.TrimSpace(s) == "" {
+			p.fail(v, key, "must not be empty")
+			ok = false
+		}
+		bad = bad || !ok
+		return s
+	}
+	b := &Bot{Environment: field("environment"), IDVariable: field("id_variable"), KeySecret: field("key_secret")}
+	if bad {
+		return nil
+	}
+	return b
 }
 
 func (p *parser) stages(n *yaml.Node, pl *Pipeline) {

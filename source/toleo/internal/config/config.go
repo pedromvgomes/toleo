@@ -118,6 +118,17 @@ type Pipeline struct {
 	DefaultBranch string
 	Build         Stage
 	Ship          Stage
+	// Bot is the GitHub App the cleanup job runs as. It is nil when unset.
+	Bot *Bot
+}
+
+// Bot names the GitHub App the cleanup job acts as: the environment holding
+// its credentials, the variable with its client id and the secret with its
+// private key.
+type Bot struct {
+	Environment string
+	IDVariable  string
+	KeySecret   string
 }
 
 // Stage is one stage of the pipeline.

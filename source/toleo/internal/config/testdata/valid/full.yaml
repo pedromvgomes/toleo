@@ -6,6 +6,10 @@ release:
   branch: release/next
 pipeline:
   default_branch: trunk
+  bot:
+    environment: release-bot
+    id_variable: BOT_CLIENT_ID
+    key_secret: BOT_PRIVATE_KEY
   stages:
     build:
       permissions:
