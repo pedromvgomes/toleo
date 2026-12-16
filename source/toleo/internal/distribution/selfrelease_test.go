@@ -845,3 +845,40 @@ func TestSelfReleaseValidateRunsAfterReleasePROnlyOnPullRequests(t *testing.T) {
 		t.Errorf("validate permissions = %v, want contents: read", j.Permissions)
 	}
 }
+
+// This repository names no bot, so its pipeline has no cleanup job; a bot added to its model gives
+// one that mints the app token with the same pinned action the repository's other workflows use.
+func TestSelfReleaseCleansUpOnlyWithABotAndMintsWithThePinnedAction(t *testing.T) {
+	s, _ := loadSelfWorkflow(t, orchestratorPath)
+	if _, ok := s.Jobs["cleanup"]; ok {
+		t.Error("toleo.yml has a cleanup job, but .toleo.yaml names no bot")
+	}
+	model := pipeline.Model{
+		DefaultBranch: "main",
+		Modules:       []pipeline.Module{{Path: "source/toleo", ID: selfID, Requires: []string{}}},
+		Bot:           &pipeline.Bot{Environment: "release-bot", IDVariable: "BOT_CLIENT_ID", KeySecret: "BOT_PRIVATE_KEY"},
+	}
+	files, err := githubactions.Renderer{}.Render(model, platform.RenderInput{SigningKey: app.SigningKey(), Repository: selfRepository})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rendered string
+	for _, f := range files {
+		if f.Path == githubactions.WorkflowPath {
+			rendered = string(f.Content)
+		}
+	}
+	pin := regexp.MustCompile(`uses: (actions/create-github-app-token@[0-9a-f]{40} # v\S+)`)
+	want := pin.FindStringSubmatch(readFile(t, repoRoot+"/.github/workflows/dependabot-auto-merge.yml"))
+	got := pin.FindStringSubmatch(rendered)
+	if want == nil || got == nil || got[1] != want[1] {
+		t.Errorf("the cleanup job mints its token with %v, dependabot-auto-merge.yml with %v", got, want)
+	}
+	var w selfWorkflow
+	if err := yaml.Unmarshal([]byte(rendered), &w); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.Jobs["cleanup"].If; !strings.HasPrefix(got, "${{ !cancelled() && needs.plan.result == 'success' && ") {
+		t.Errorf("the cleanup gate = %q, want it to read the plan's result first", got)
+	}
+}

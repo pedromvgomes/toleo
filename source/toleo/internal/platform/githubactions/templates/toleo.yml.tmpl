@@ -286,3 +286,46 @@ jobs:
           MODULE: <%.Path%>
         run: toleo publish --finalize --verify --module "$MODULE" --branch "$DEFAULT_BRANCH"
 <%- end%>
+<%- with .Cleanup%>
+  # cleanup removes the versioned go.work replaces of the released versions from the default
+  # branch, through a pull request it merges once its diff is exactly those removals. It acts as the
+  # GitHub App whose credentials its environment holds, with a token narrowed to contents and pull
+  # requests: the app bypasses branch protection, which a merge nobody reviews needs. It runs once
+  # no announce job failed or was cancelled, so a run whose plan lists some modules, or none, still
+  # cleans up what is tagged.
+  cleanup:
+    needs: <%.Needs%>
+    if: <%.Gate%>
+    runs-on: ubuntu-latest
+    environment: <%.Environment%>
+    permissions:
+      contents: read
+    steps:
+      - id: app-token
+        name: Mint a token from the GitHub App
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: <%.ClientID%>
+          private-key: <%.PrivateKey%>
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: <%$.DefaultBranch%>
+          fetch-depth: 0
+          persist-credentials: false
+          token: ${{ steps.app-token.outputs.token }}
+      - uses: ./.github/actions/toleo
+      - name: Check the pipeline is up to date
+        run: toleo repo check
+      - name: Configure git for publishing
+        run: |
+          git config --local user.name 'github-actions[bot]'
+          git config --local user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config --local "credential.${GITHUB_SERVER_URL}.helper" '!gh auth git-credential'
+      - name: Remove the go.work replaces of the released versions
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          DEFAULT_BRANCH: <%$.DefaultBranch%>
+        run: toleo publish --cleanup --branch "$DEFAULT_BRANCH"
+<%- end%>

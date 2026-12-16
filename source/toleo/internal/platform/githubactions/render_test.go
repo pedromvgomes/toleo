@@ -3,6 +3,7 @@ package githubactions
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,6 +46,12 @@ func diamond() pipeline.Model {
 	)
 }
 
+// withBot is model with a bot the cleanup job runs as.
+func withBot(model pipeline.Model) pipeline.Model {
+	model.Bot = &pipeline.Bot{Environment: "release-bot", IDVariable: "BOT_CLIENT_ID", KeySecret: "BOT_PRIVATE_KEY"}
+	return model
+}
+
 func renderAll(t *testing.T, model pipeline.Model, repository string) map[string][]byte {
 	t.Helper()
 	files, err := Renderer{}.Render(model, platform.RenderInput{SigningKey: embeddedKey(t), Repository: repository})
@@ -73,6 +80,8 @@ type workflow struct {
 type job struct {
 	Needs       []string          `yaml:"needs"`
 	If          string            `yaml:"if"`
+	Environment string            `yaml:"environment"`
+	RunsOn      string            `yaml:"runs-on"`
 	Uses        string            `yaml:"uses"`
 	With        map[string]string `yaml:"with"`
 	Secrets     any               `yaml:"secrets"`
@@ -151,7 +160,7 @@ func TestRenderProducesTheWorkflowTheActionAndTheScaffolds(t *testing.T) {
 func TestEveryUsesIsPinnedToACommitWithAVersionComment(t *testing.T) {
 	pinned := regexp.MustCompile(`^\s*-?\s*uses: [\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$`)
 	for _, repository := range []string{"o/r", SourceRepository} {
-		for path, content := range renderAll(t, diamond(), repository) {
+		for path, content := range renderAll(t, withBot(diamond()), repository) {
 			for _, line := range strings.Split(string(content), "\n") {
 				trimmed := strings.TrimSpace(line)
 				if !strings.Contains(trimmed, "uses:") || strings.HasPrefix(trimmed, "#") {
@@ -170,7 +179,7 @@ func TestEveryUsesIsPinnedToACommitWithAVersionComment(t *testing.T) {
 
 func TestNoExpressionReachesARunScript(t *testing.T) {
 	for _, repository := range []string{"o/r", SourceRepository} {
-		files := renderAll(t, diamond(), repository)
+		files := renderAll(t, withBot(diamond()), repository)
 		w := parseWorkflow(t, files[WorkflowPath])
 		for name, j := range w.Jobs {
 			for _, s := range j.Steps {
@@ -854,5 +863,159 @@ func TestAModuleWaitsForItsRequirementsAtEveryStageWhateverThePaths(t *testing.T
 		if got := w.Jobs[stage+"-runner"].Needs; !slices.Contains(got, stage+"-go") {
 			t.Errorf("%s-runner needs %v, want it to include %s-go", stage, got, stage)
 		}
+	}
+}
+
+func TestThereIsNoCleanupJobWithoutABot(t *testing.T) {
+	content := renderAll(t, diamond(), "o/r")[WorkflowPath]
+	if _, ok := parseWorkflow(t, content).Jobs["cleanup"]; ok {
+		t.Error("a model with no bot renders a cleanup job")
+	}
+	for _, s := range []string{"cleanup", "create-github-app-token", "environment:"} {
+		if bytes.Contains(content, []byte(s)) {
+			t.Errorf("a model with no bot renders %q", s)
+		}
+	}
+}
+
+func TestTheCleanupJobRunsAsTheBotAfterEveryAnnounce(t *testing.T) {
+	model := withBot(diamond())
+	model.DefaultBranch = "trunk"
+	j, ok := workflowOf(t, model).Jobs["cleanup"]
+	if !ok {
+		t.Fatal("no cleanup job")
+	}
+	if want := []string{"plan", "announce-libs-a", "announce-libs-b", "announce-libs-c", "announce-services-d"}; !reflect.DeepEqual(j.Needs, want) {
+		t.Errorf("cleanup needs %v, want %v", j.Needs, want)
+	}
+	if want := "${{ !cancelled() && needs.plan.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}"; j.If != want {
+		t.Errorf("cleanup if = %q, want %q", j.If, want)
+	}
+	if j.Environment != "release-bot" || j.RunsOn != "ubuntu-latest" {
+		t.Errorf("cleanup runs on %q in environment %q", j.RunsOn, j.Environment)
+	}
+	if want := map[string]string{"contents": "read"}; !reflect.DeepEqual(j.Permissions, want) {
+		t.Errorf("cleanup permissions = %v, want %v", j.Permissions, want)
+	}
+	if len(j.Steps) != 6 {
+		t.Fatalf("cleanup has %d steps, want 6: %+v", len(j.Steps), j.Steps)
+	}
+	token := j.Steps[0]
+	wantWith := map[string]string{
+		"client-id":                "${{ vars.BOT_CLIENT_ID }}",
+		"private-key":              "${{ secrets.BOT_PRIVATE_KEY }}",
+		"permission-contents":      "write",
+		"permission-pull-requests": "write",
+	}
+	if token.ID != "app-token" || token.Uses != "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc" || !reflect.DeepEqual(token.With, wantWith) {
+		t.Errorf("token step = %+v, want app-token minted with %v", token, wantWith)
+	}
+	checkout := j.Steps[1]
+	wantCheckout := map[string]string{
+		"ref":                 "trunk",
+		"fetch-depth":         "0",
+		"persist-credentials": "false",
+		"token":               "${{ steps.app-token.outputs.token }}",
+	}
+	if !strings.HasPrefix(checkout.Uses, "actions/checkout@") || !reflect.DeepEqual(checkout.With, wantCheckout) {
+		t.Errorf("checkout step = %+v, want %v", checkout, wantCheckout)
+	}
+	if j.Steps[2].Uses != "./.github/actions/toleo" || j.Steps[3].Run != "toleo repo check" {
+		t.Errorf("cleanup does not install toleo and check the pipeline: %+v", j.Steps[2:4])
+	}
+	if !strings.Contains(j.Steps[4].Run, "'!gh auth git-credential'") {
+		t.Errorf("cleanup does not configure git for publishing: %q", j.Steps[4].Run)
+	}
+	cleanup := j.Steps[5]
+	wantEnv := map[string]string{"GH_TOKEN": "${{ steps.app-token.outputs.token }}", "DEFAULT_BRANCH": "trunk"}
+	if cleanup.Run != `toleo publish --cleanup --branch "$DEFAULT_BRANCH"` || !reflect.DeepEqual(cleanup.Env, wantEnv) {
+		t.Errorf("cleanup step = %+v, want publish --cleanup with %v", cleanup, wantEnv)
+	}
+	raw := renderAll(t, model, "o/r")[WorkflowPath]
+	_, job, _ := bytes.Cut(raw, []byte("\n  cleanup:\n"))
+	if bytes.Contains(job, []byte("TOLEO_TOKEN")) {
+		t.Error("the cleanup job reads TOLEO_TOKEN")
+	}
+}
+
+// evalCleanupGate evaluates gate, which must be a conjunction of the terms it knows, for a run
+// whose needed jobs ended with results and which was cancelled or not.
+func evalCleanupGate(t *testing.T, gate string, cancelled bool, results map[string]string) bool {
+	t.Helper()
+	all := slices.Collect(maps.Values(results))
+	terms := map[string]bool{
+		"!cancelled()":                           !cancelled,
+		"needs.plan.result == 'success'":         results["plan"] == "success",
+		"!contains(needs.*.result, 'failure')":   !slices.Contains(all, "failure"),
+		"!contains(needs.*.result, 'cancelled')": !slices.Contains(all, "cancelled"),
+	}
+	body := strings.TrimSuffix(strings.TrimPrefix(gate, "${{ "), " }}")
+	for _, term := range strings.Split(body, " && ") {
+		v, ok := terms[term]
+		if !ok {
+			t.Fatalf("the cleanup gate holds the term %q, which this test cannot evaluate", term)
+		}
+		if !v {
+			return false
+		}
+	}
+	return true
+}
+
+// A module the plan does not list has its jobs skipped, so the cleanup runs after a plan that
+// lists some modules or none, and never after an announce that failed or was cancelled, a
+// cancelled run, or a pull request, on which plan is skipped. The plan's result is read before
+// anything else, so the gate never reads a plan output a skipped plan leaves empty.
+func TestTheCleanupGateRunsAfterEveryModuleThatDidNotFail(t *testing.T) {
+	gate := workflowOf(t, withBot(modules(mod("x", "x"), mod("y", "y")))).Jobs["cleanup"].If
+	if strings.Contains(gate, "fromJSON") {
+		t.Errorf("the cleanup gate reads a plan output: %q", gate)
+	}
+	if !strings.HasPrefix(gate, "${{ !cancelled() && needs.plan.result == 'success' && ") {
+		t.Errorf("the cleanup gate does not start with the plan's result: %q", gate)
+	}
+	for name, tc := range map[string]struct {
+		cancelled bool
+		results   map[string]string
+		want      bool
+	}{
+		"every module":       {false, map[string]string{"plan": "success", "announce-x": "success", "announce-y": "success"}, true},
+		"some modules":       {false, map[string]string{"plan": "success", "announce-x": "success", "announce-y": "skipped"}, true},
+		"empty plan":         {false, map[string]string{"plan": "success", "announce-x": "skipped", "announce-y": "skipped"}, true},
+		"failed announce":    {false, map[string]string{"plan": "success", "announce-x": "failure", "announce-y": "success"}, false},
+		"cancelled announce": {false, map[string]string{"plan": "success", "announce-x": "cancelled", "announce-y": "success"}, false},
+		"failed plan":        {false, map[string]string{"plan": "failure", "announce-x": "skipped", "announce-y": "skipped"}, false},
+		"pull request":       {false, map[string]string{"plan": "skipped", "announce-x": "skipped", "announce-y": "skipped"}, false},
+		"cancelled run":      {true, map[string]string{"plan": "success", "announce-x": "success", "announce-y": "success"}, false},
+	} {
+		if got := evalCleanupGate(t, gate, tc.cancelled, tc.results); got != tc.want {
+			t.Errorf("%s: cleanup runs = %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+func TestABotTheWorkflowCannotNameIsARenderError(t *testing.T) {
+	for name, tc := range map[string]struct {
+		bot  pipeline.Bot
+		want string
+	}{
+		"variable":    {pipeline.Bot{Environment: "e", IDVariable: "ID }}${{ github.token", KeySecret: "K"}, `"ID }}${{ github.token"`},
+		"secret":      {pipeline.Bot{Environment: "e", IDVariable: "ID", KeySecret: "1KEY"}, `"1KEY"`},
+		"environment": {pipeline.Bot{Environment: "${{ github.ref }}", IDVariable: "ID", KeySecret: "K"}, "holds an expression"},
+	} {
+		model := diamond()
+		model.Bot = &tc.bot
+		_, err := Renderer{}.Render(model, platform.RenderInput{SigningKey: "k", Repository: "o/r"})
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: Render = %v, want an error containing %s", name, err, tc.want)
+		}
+	}
+}
+
+func TestTheBotEnvironmentIsAYAMLScalar(t *testing.T) {
+	model := withBot(diamond())
+	model.Bot.Environment = "release: bot"
+	if got := workflowOf(t, model).Jobs["cleanup"].Environment; got != "release: bot" {
+		t.Errorf("environment = %q", got)
 	}
 }

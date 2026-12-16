@@ -16,7 +16,8 @@ import (
 // renders the same files, every module has a chain in the managed files, every managed file
 // carries the managed marker and checks the pipeline is current, every scaffold names the contract
 // the managed files call, the scaffolds are the same whatever the modules, a module's toolchain is
-// set up only where the module has one, and a toolchain the renderer cannot set up is an error. It takes a
+// set up only where the module has one, a toolchain the renderer cannot set up is an error, and a
+// model's bot is named by the managed files, which differ from those of the model without it. It takes a
 // testing.TB, so a test of the suite itself can hand it a recorder and watch it fail.
 func RunRender(t testing.TB, r platform.Renderer) {
 	t.Helper()
@@ -30,6 +31,7 @@ func RunRender(t testing.TB, r platform.Renderer) {
 		namesTheScaffoldContract,
 		setsUpOnlyTheToolchainsOfTheModules,
 		rejectsAToolchainItCannotSetUp,
+		namesTheBot,
 	} {
 		c(t, r)
 	}
@@ -195,4 +197,15 @@ func rejectsAToolchainItCannotSetUp(t testing.TB, r platform.Renderer) {
 	_, err := r.Render(model, renderInput)
 	expect(t, err != nil && strings.Contains(err.Error(), "no-such-toolchain"),
 		"Render of a module with an unknown toolchain returns %v, want an error naming it", err)
+}
+
+func namesTheBot(t testing.TB, r platform.Renderer) {
+	t.Helper()
+	model := diamondModel()
+	model.Bot = &pipeline.Bot{Environment: "release-bot", IDVariable: "BOT_CLIENT_ID", KeySecret: "BOT_PRIVATE_KEY"}
+	with := managedContent(render(t, r, model))
+	for _, name := range []string{model.Bot.Environment, model.Bot.IDVariable, model.Bot.KeySecret} {
+		expect(t, bytes.Contains(with, []byte(name)), "no managed file names the bot's %s", name)
+	}
+	expect(t, !bytes.Equal(with, managedContent(render(t, r, diamondModel()))), "a model with a bot renders the same as one with none")
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	// text/template, not html/template: the output is YAML, which HTML escaping would corrupt.
@@ -115,6 +116,16 @@ type moduleData struct {
 	Toolchain *toolchainSetup
 }
 
+// cleanupData is the view of the cleanup job the workflow template renders. Every value
+// interpolated into YAML is already a YAML scalar.
+type cleanupData struct {
+	Needs       string
+	Gate        string
+	Environment string
+	ClientID    string
+	PrivateKey  string
+}
+
 // templateData is the view the templates render.
 type templateData struct {
 	Marker string
@@ -128,6 +139,8 @@ type templateData struct {
 	Build   []entry
 	Ship    []entry
 	Modules []moduleData
+	// Cleanup is the cleanup job, nil when the model names no bot.
+	Cleanup *cleanupData
 }
 
 // Render returns the files of the pipeline of model, sorted by path. The install action builds
@@ -203,6 +216,10 @@ func buildData(model pipeline.Model, in platform.RenderInput) (templateData, err
 			Toolchain:     setup,
 		}
 	}
+	cleanup, err := cleanupJob(model)
+	if err != nil {
+		return templateData{}, err
+	}
 	// A list of two string fields always marshals.
 	list, _ := json.Marshal(chains)
 	return templateData{
@@ -215,6 +232,42 @@ func buildData(model pipeline.Model, in platform.RenderInput) (templateData, err
 		Build:         permissions(model.Build),
 		Ship:          permissions(model.Ship),
 		Modules:       mods,
+		Cleanup:       cleanup,
+	}, nil
+}
+
+// contextName is a name GitHub accepts for a variable or a secret, which is also one an expression
+// reads as `vars.<name>` or `secrets.<name>` without any quoting.
+var contextName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// cleanupJob returns the cleanup job of model, nil when the model names no bot. It needs the plan
+// and every announce job, and runs when the plan succeeded and no announce job failed or was
+// cancelled: a module the plan does not list has its announce job skipped, so a run that releases
+// some modules, or none, still cleans up. A variable or secret name GitHub would not accept is an
+// error, as is an environment name holding an expression, since GitHub evaluates one there.
+func cleanupJob(model pipeline.Model) (*cleanupData, error) {
+	b := model.Bot
+	if b == nil {
+		return nil, nil
+	}
+	for _, name := range []string{b.IDVariable, b.KeySecret} {
+		if !contextName.MatchString(name) {
+			return nil, fmt.Errorf("the bot names the variable or secret %q, which is not a GitHub variable or secret name", name)
+		}
+	}
+	if strings.Contains(b.Environment, "${{") {
+		return nil, fmt.Errorf("the bot names the environment %q, which holds an expression", b.Environment)
+	}
+	list := []string{"plan"}
+	for _, m := range model.Modules {
+		list = append(list, "announce-"+m.ID)
+	}
+	return &cleanupData{
+		Needs:       "[" + strings.Join(list, ", ") + "]",
+		Gate:        yamlScalar("${{ !cancelled() && needs.plan.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}"),
+		Environment: yamlScalar(b.Environment),
+		ClientID:    yamlScalar("${{ vars." + b.IDVariable + " }}"),
+		PrivateKey:  yamlScalar("${{ secrets." + b.KeySecret + " }}"),
 	}, nil
 }
 
