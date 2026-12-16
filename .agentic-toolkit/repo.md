@@ -22,7 +22,7 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   add `JSONFlag` and `DryRunFlag` and read them with `PrinterFor` and `EffectsFor`. Each command's
   data is part of the JSON interface, so changing its shape bumps `SchemaVersion`.
 - `internal/git` is how toleo reaches a repository: a `Git` interface (tags, log, file and tree
-  reads, `ListTree`, branches, fetching, tagging, pushing, moving a floating tag, status)
+  reads, `ListTree`, branches, fetching, tagging, pushing, moving a floating tag, restoring paths, status)
   implemented by running the `git` binary through an injectable `Runner` (`RunGit` runs it in the
   C locale, so callers can match its English diagnostics). `git.FS(g, rev)` is an
   `fs.FS` over a revision, built from `ShowFile` and `ListTree`. Callers depend on the interface; tests use `internal/git/gittest`, which has an
@@ -288,6 +288,11 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   a verification that cannot finish after the push still prints the releases, with the failure as
   `verification.error`. Every go run gets a context bound by `--timeout`; the go command, clock,
   sleep and temp dirs are seams on `CommandDeps`.
+  `--cleanup` (cleanup.go) is a phase of its own: it removes the versioned `go.work` replaces of
+  released planned versions from a tracked `go.work` through a guarded commit on `toleo/cleanup`,
+  opens a pull request and squash-merges it at the head SHA it pushed. It refuses with `CodeCleanup`
+  when the diff is not exactly the expected removals, the head moved, the forge refuses the merge, or
+  HEAD is detached; it restores `go.work` when a step fails before the branch switches back.
 - `internal/repocmd` is `toleo repo sync` and `toleo repo check`: it loads `.toleo.yaml` and the
   workspace, builds the `pipeline.Model` and renders it through a `platform.Renderer` (default
   `githubactions.Renderer`), after gt's split between managed and scaffold files. The workflow

@@ -46,6 +46,12 @@ type MadeCommit struct {
 	SHA     string
 }
 
+// Restored records one Restore call.
+type Restored struct {
+	Rev   string
+	Paths []string
+}
+
 // Fake is an in-memory git.Git over a linear history: each commit's parent is the one added
 // before it, and HEAD is the newest commit. Its methods follow git.Exec: the same tag
 // filtering, the same log ordering and path matching, and a *git.ShallowError where the
@@ -55,7 +61,7 @@ type MadeCommit struct {
 // "<rev>^!", the commit rev names without its ancestors.
 type Fake struct {
 	// CreatedTags, MovedTags, DeletedTags, PushedTags, ForcePushedTags, PushedBranches, CreatedBranches, ResetBranches,
-	// Switches, Fetches and MadeCommits record the mutating calls in the order they were
+	// Switches, Fetches, MadeCommits and Restores record the mutating calls in the order they were
 	// made.
 	CreatedTags     []CreatedTag
 	MovedTags       []CreatedTag
@@ -68,6 +74,7 @@ type Fake struct {
 	Switches        []string
 	Fetches         []string
 	MadeCommits     []MadeCommit
+	Restores        []Restored
 
 	commits       []git.Commit
 	tags          map[string]string
@@ -581,6 +588,22 @@ func (f *Fake) Commit(message string, paths []string) (string, error) {
 	sha := f.AddCommit(subject, body, paths...)
 	f.MadeCommits = append(f.MadeCommits, MadeCommit{Message: message, Paths: slices.Clone(paths), SHA: sha})
 	return sha, nil
+}
+
+// Restore records the restore. The Fake holds no working tree, so nothing else changes. No
+// paths, or a revision that does not resolve, is an error.
+func (f *Fake) Restore(rev string, paths []string) error {
+	if err := f.fail("Restore"); err != nil {
+		return err
+	}
+	if len(paths) == 0 {
+		return errors.New("no paths to restore")
+	}
+	if _, err := f.resolve(rev); err != nil {
+		return err
+	}
+	f.Restores = append(f.Restores, Restored{Rev: rev, Paths: slices.Clone(paths)})
+	return nil
 }
 
 // splitMessage splits message as `git commit -m` stores it and `git log` prints it. git

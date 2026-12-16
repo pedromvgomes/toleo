@@ -850,3 +850,23 @@ func TestHeadLinesFailureReportsNoBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestRestoreResetsTheIndexAndWorkingTree(t *testing.T) {
+	dir := newRepo(t)
+	commitFiles(t, dir, "chore: base", map[string]string{"f": "x"})
+	if err := os.WriteFile(filepath.Join(dir, "f"), []byte("y"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, dir, "add", "f")
+	g := New(dir)
+
+	if err := g.Restore("HEAD", []string{"f"}); err != nil {
+		t.Fatal(err)
+	}
+	if clean, err := g.StatusClean(); err != nil || !clean {
+		t.Errorf("StatusClean = %v, %v; want clean", clean, err)
+	}
+	if err := g.Restore("HEAD", nil); err == nil {
+		t.Error("Restore with no paths succeeded")
+	}
+}

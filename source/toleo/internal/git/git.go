@@ -108,6 +108,9 @@ type Git interface {
 	// Commit commits the changes to paths with message and returns the new commit's SHA.
 	Commit(message string, paths []string) (string, error)
 
+	// Restore restores paths in the index and working tree to their content at rev.
+	Restore(rev string, paths []string) error
+
 	// Push pushes branch to remote, forcing the update when force is set.
 	Push(remote, branch string, force bool) error
 
