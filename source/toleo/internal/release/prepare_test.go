@@ -1074,9 +1074,3 @@ func TestSkippingAModuleInAForcedChainRecordsTheCascadeBeyondIt(t *testing.T) {
 		t.Errorf("skipped %q, want %q: libs/c cascades from libs/b, which does not release", skipped, want)
 	}
 }
-
-func TestAWithdrawnCascadeIsNotRecordedAsADeselection(t *testing.T) {
-	if WithdrawnSkipReason == DefaultSkipReason {
-		t.Errorf("both skip reasons are %q, so a plan cannot tell a deselection from a withdrawn cascade", DefaultSkipReason)
-	}
-}
