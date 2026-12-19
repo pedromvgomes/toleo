@@ -285,7 +285,7 @@ func TestSkippedChangedModuleIsRecordedAndSoIsTheCascadeItWithdraws(t *testing.T
 			if got := dirs(res.Releases); !reflect.DeepEqual(got, []string{"libs/d@v0.1.1/changed"}) {
 				t.Errorf("releases %q", got)
 			}
-			want := []planfile.Skip{{Path: "libs/a", Reason: tc.want}, {Path: "libs/b", Reason: WithdrawnSkipReason}, {Path: "libs/c", Reason: WithdrawnSkipReason}}
+			want := []planfile.Skip{{Path: "libs/a", Reason: tc.want}, {Path: "libs/b", Reason: "its bump_on dependency does not release"}, {Path: "libs/c", Reason: "its bump_on dependency does not release"}}
 			if !reflect.DeepEqual(res.Skipped, want) {
 				t.Errorf("skipped %v, want %v: the plan covers the cascade the withdrawn release leaves", res.Skipped, want)
 			}
@@ -1072,5 +1072,11 @@ func TestSkippingAModuleInAForcedChainRecordsTheCascadeBeyondIt(t *testing.T) {
 	}
 	if want := []string{"libs/b", "libs/c"}; !reflect.DeepEqual(skipped, want) {
 		t.Errorf("skipped %q, want %q: libs/c cascades from libs/b, which does not release", skipped, want)
+	}
+}
+
+func TestAWithdrawnCascadeIsNotRecordedAsADeselection(t *testing.T) {
+	if WithdrawnSkipReason == DefaultSkipReason {
+		t.Errorf("both skip reasons are %q, so a plan cannot tell a deselection from a withdrawn cascade", DefaultSkipReason)
 	}
 }

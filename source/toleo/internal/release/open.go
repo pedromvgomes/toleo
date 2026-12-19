@@ -114,7 +114,7 @@ func Open(deps OpenDeps, opts OpenOptions) (_ Opened, err error) {
 		return Opened{}, &Error{Step: StepGitHub, Err: err}
 	}
 
-	if err := checkForceNames(deps.FS, cfg, opts.Force); err != nil {
+	if err := checkWorkspace(deps.FS, cfg, opts.Force); err != nil {
 		return Opened{}, err
 	}
 
@@ -153,13 +153,11 @@ func Open(deps OpenDeps, opts OpenOptions) (_ Opened, err error) {
 	return out, nil
 }
 
-// checkForceNames fails with a [StepForce] error when force names a directory that is not a
-// module of the workspace the base branch holds, before the release branch is reset, and with
-// a [StepWorkspace] error when that workspace cannot be loaded or released.
-func checkForceNames(fsys fs.FS, cfg config.Config, force []string) error {
-	if len(force) == 0 {
-		return nil
-	}
+// checkWorkspace fails with a [StepWorkspace] error when the workspace the base branch holds
+// cannot be loaded or released, and with a [StepForce] error when force names a directory that
+// is not one of its modules. [Open] calls it before the release branch is reset, so a release
+// that cannot be prepared leaves the branch where it was.
+func checkWorkspace(fsys fs.FS, cfg config.Config, force []string) error {
 	ws, err := loadWorkspace(fsys, cfg)
 	if err != nil {
 		return err
