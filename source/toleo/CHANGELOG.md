@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.6.0 - 2026-12-19
+
+### Features
+
+- **release:** add --force to release modules that have no changes (#186) (445bdca)
+
+### Fixes
+
+- **pipeline:** download built files only when the build reports assets (#184) (461b8ec)
+
 ## v0.5.0 - 2026-12-16
 
 ### Features
