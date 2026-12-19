@@ -94,9 +94,12 @@ type step struct {
 	ID   string            `yaml:"id"`
 	Name string            `yaml:"name"`
 	Uses string            `yaml:"uses"`
+	If   string            `yaml:"if"`
 	Run  string            `yaml:"run"`
 	Env  map[string]string `yaml:"env"`
 	With map[string]string `yaml:"with"`
+
+	ContinueOnError bool `yaml:"continue-on-error"`
 }
 
 func parseWorkflow(t *testing.T, content []byte) workflow {
@@ -443,6 +446,24 @@ func TestTheTagJobChecksTheBuiltFilesThroughEnvBeforePublishing(t *testing.T) {
 	if download < 0 || publish < 0 || download >= checked || checked >= publish {
 		t.Errorf("download %d, check %d, publish %d: the check belongs between the download and publish", download, checked, publish)
 	}
+}
+
+func TestTheTagJobDownloadsOnlyWhatTheBuildReports(t *testing.T) {
+	j := workflowOf(t, diamond()).Jobs["tag-libs-b"]
+	for _, s := range j.Steps {
+		if !strings.HasPrefix(s.Uses, "actions/download-artifact@") {
+			continue
+		}
+		want := "needs.build-libs-b.result == 'success' && needs.build-libs-b.outputs.assets != '[]' && needs.build-libs-b.outputs.assets != ''"
+		if s.If != want {
+			t.Errorf("if = %q, want %q", s.If, want)
+		}
+		if s.ContinueOnError {
+			t.Error("the download tolerates failure, so a missing artifact of a build that reports files would go unnoticed")
+		}
+		return
+	}
+	t.Fatal("tag-libs-b has no download step")
 }
 
 // runTagCheck runs the check script of the tag job of libs/b with the build result, the build's
