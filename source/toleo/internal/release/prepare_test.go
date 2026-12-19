@@ -1074,3 +1074,10 @@ func TestSkippingAModuleInAForcedChainRecordsTheCascadeBeyondIt(t *testing.T) {
 		t.Errorf("skipped %q, want %q: libs/c cascades from libs/b, which does not release", skipped, want)
 	}
 }
+
+func TestForcingSeveralUnknownModulesNamesTheFirstInDirectoryOrder(t *testing.T) {
+	_, err := Prepare(deps(workspaceFiles(), tagged(), &fake{}, &writes{}), Options{Force: []string{"libs/z", "libs/y"}})
+	if err == nil || !strings.Contains(err.Error(), "--force libs/y:") {
+		t.Errorf("err = %v, want it to name libs/y, the first in directory order", err)
+	}
+}

@@ -112,7 +112,7 @@ func TestPRBodyListsTheDependentsThatDoNotReleaseWithAForcedModule(t *testing.T)
 		Unreleased: []Dependent{{Dir: "libs/d", Requires: "libs/a", Version: "v0.1.0"}},
 	}
 	body := PRBody(res)
-	for _, want := range []string{"| libs/a | v0.1.0 | v0.1.1 | 0 | override |\n", "- libs/d requires libs/a v0.1.0\n"} {
+	for _, want := range []string{"| libs/a | v0.1.0 | v0.1.1 | 0 | override |\n", "\nNot released, and still requiring a forced module's earlier version:\n\n- libs/d requires libs/a v0.1.0\n"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("body lacks %q:\n%s", want, body)
 		}
