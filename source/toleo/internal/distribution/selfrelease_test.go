@@ -522,7 +522,7 @@ func TestSelfReleaseBuildUploadsTheAssetsTheTagStageAttaches(t *testing.T) {
 	artifact := s.Jobs["build-"+selfID].With["artifact"]
 	var downloads bool
 	for _, st := range s.Jobs["tag-"+selfID].Steps {
-		if strings.HasPrefix(st.Uses, "actions/download-artifact@") && st.With["name"] == artifact {
+		if strings.HasPrefix(st.Uses, "actions/download-artifact@") && st.With["pattern"] == artifact {
 			downloads = true
 		}
 	}

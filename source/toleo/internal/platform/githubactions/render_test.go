@@ -94,9 +94,12 @@ type step struct {
 	ID   string            `yaml:"id"`
 	Name string            `yaml:"name"`
 	Uses string            `yaml:"uses"`
+	If   string            `yaml:"if"`
 	Run  string            `yaml:"run"`
 	Env  map[string]string `yaml:"env"`
 	With map[string]string `yaml:"with"`
+
+	ContinueOnError bool `yaml:"continue-on-error"`
 }
 
 func parseWorkflow(t *testing.T, content []byte) workflow {
@@ -343,7 +346,7 @@ func TestTheStagesCallTheScaffoldsWithTheModulesInputs(t *testing.T) {
 	tag := w.Jobs["tag-libs-b"]
 	var downloads bool
 	for _, s := range tag.Steps {
-		if strings.HasPrefix(s.Uses, "actions/download-artifact@") && s.With["name"] == "toleo-assets-libs-b" {
+		if strings.HasPrefix(s.Uses, "actions/download-artifact@") && s.With["pattern"] == "toleo-assets-libs-b" {
 			downloads = true
 		}
 	}
@@ -443,6 +446,23 @@ func TestTheTagJobChecksTheBuiltFilesThroughEnvBeforePublishing(t *testing.T) {
 	if download < 0 || publish < 0 || download >= checked || checked >= publish {
 		t.Errorf("download %d, check %d, publish %d: the check belongs between the download and publish", download, checked, publish)
 	}
+}
+
+func TestTheTagJobDownloadsByPatternSoAnAbsentArtifactIsNotAnError(t *testing.T) {
+	j := workflowOf(t, diamond()).Jobs["tag-libs-b"]
+	for _, s := range j.Steps {
+		if !strings.HasPrefix(s.Uses, "actions/download-artifact@") {
+			continue
+		}
+		if s.If != "" || s.ContinueOnError {
+			t.Errorf("the download is conditional or tolerates failure (if %q, continue-on-error %v)", s.If, s.ContinueOnError)
+		}
+		if s.With["pattern"] != "toleo-assets-libs-b" || s.With["merge-multiple"] != "true" || s.With["name"] != "" {
+			t.Errorf("with = %v, want the artifact selected by pattern and merged", s.With)
+		}
+		return
+	}
+	t.Fatal("tag-libs-b has no download step")
 }
 
 // runTagCheck runs the check script of the tag job of libs/b with the build result, the build's
