@@ -57,6 +57,8 @@ const (
 	StepMigrate = "migrate"
 	// StepWrite is a failure of [Deps.Write].
 	StepWrite = "write"
+	// StepForce is a module named to be forced that is not a workspace module.
+	StepForce = "force"
 )
 
 // DefaultSkipReason is the reason recorded for a deselected changed module that
@@ -109,6 +111,10 @@ type Options struct {
 	// release when it is deselected. A deselected module without an entry is recorded with
 	// [DefaultSkipReason].
 	SkipReasons map[string]string
+	// Force lists the directories of the modules that release whether or not they changed.
+	// A forced module is always part of the release: the prompter is not asked whether to
+	// select it.
+	Force []string
 }
 
 // Prepared is everything a writer needs: the decisions and the configuration and workspace
@@ -134,6 +140,20 @@ type Result struct {
 	Releases []Release
 	// Skipped are the changed modules deselected from the release, ordered by directory.
 	Skipped []planfile.Skip
+	// Unreleased are the direct dependents of a forced module that do not release with it,
+	// so they still require the version it replaces, ordered by dependent, then by forced
+	// module.
+	Unreleased []Dependent
+}
+
+// Dependent is a module that requires a forced module without releasing with it.
+type Dependent struct {
+	// Dir is the dependent's directory.
+	Dir string
+	// Requires is the directory of the forced module.
+	Requires string
+	// Version is the version of the forced module the dependent requires.
+	Version string
 }
 
 // Release is one module's confirmed release.
@@ -154,8 +174,9 @@ type Release struct {
 	Version string
 	// Level is the module's release level in the workspace.
 	Level int
-	// Reason is [planfile.ReasonChanged] for a module with commits of its own and
-	// [planfile.ReasonCascade] for one released because a bump_on dependency releases.
+	// Reason is [planfile.ReasonChanged] for a module with commits of its own,
+	// [planfile.ReasonCascade] for one released because a bump_on dependency releases and
+	// [planfile.ReasonOverride] for one released only because it was forced.
 	Reason string
 	// Notes are the module's release notes as the prompter returned them.
 	Notes string
@@ -235,7 +256,13 @@ func Prepare(deps Deps, opts Options) (Result, error) {
 		return Result{}, &Error{Step: StepGit, Err: err}
 	}
 
-	p := plan.Compute(*ws, cfg, hist)
+	for _, dir := range opts.Force {
+		if ws.Module(dir) == nil {
+			return Result{}, &Error{Step: StepForce, Err: fmt.Errorf("--force %s: not a module of the workspace", dir)}
+		}
+	}
+
+	p := plan.ComputeForced(*ws, cfg, hist, opts.Force)
 	res := Result{Head: p.Head}
 	modules := byLevel(p)
 	var candidates []plan.Module
@@ -248,20 +275,24 @@ func Prepare(deps Deps, opts Options) (Result, error) {
 		return res, nil
 	}
 
-	dirs := make([]string, len(candidates))
-	for i, c := range candidates {
-		dirs[i] = c.Dir
+	var dirs []string
+	for _, c := range candidates {
+		if !c.Forced {
+			dirs = append(dirs, c.Dir)
+		}
 	}
-	chosen, err := deps.Prompter.SelectModules(SelectTitle, dirs, dirs)
-	if err != nil {
-		return Result{}, &Error{Step: StepPrompt, Err: err}
+	var chosen []string
+	if len(dirs) > 0 {
+		if chosen, err = deps.Prompter.SelectModules(SelectTitle, dirs, dirs); err != nil {
+			return Result{}, &Error{Step: StepPrompt, Err: err}
+		}
 	}
 
 	d := newDecider(deps, cfg, ws)
 	for _, c := range modules {
 		_, forced := d.forced[c.Dir]
 		switch {
-		case forced:
+		case forced, c.Forced:
 		case c.Bump == version.None:
 			continue
 		case !slices.Contains(chosen, c.Dir):
@@ -279,6 +310,7 @@ func Prepare(deps Deps, opts Options) (Result, error) {
 		}
 	}
 	slices.SortFunc(res.Skipped, func(a, b planfile.Skip) int { return cmp.Compare(a.Path, b.Path) })
+	res.Unreleased = d.unreleased(opts.Force)
 
 	if len(res.Releases) == 0 || deps.Write == nil {
 		return res, nil
@@ -360,6 +392,8 @@ func (d *decider) decide(pm plan.Module) (Release, bool, error) {
 		rel.Reason = planfile.ReasonChanged
 	case len(cascadeFrom) > 0 || isForced:
 		rel.Reason = planfile.ReasonCascade
+	case pm.Forced:
+		rel.Reason = planfile.ReasonOverride
 	default:
 		return Release{}, false, nil
 	}
@@ -374,6 +408,9 @@ func (d *decider) decide(pm plan.Module) (Release, bool, error) {
 	}
 	reasons = append(reasons, cascadeFrom...)
 	reasons = append(reasons, forced...)
+	if pm.Forced {
+		reasons = append(reasons, "forced with --force")
+	}
 
 	v, err := d.deps.Prompter.ConfirmVersion(pm.Dir, current, suggested, reasons)
 	if err != nil {
@@ -398,6 +435,13 @@ func (d *decider) decide(pm plan.Module) (Release, bool, error) {
 	d.releasing[pm.Dir] = v
 
 	section := notes.Generate(v, d.date, msgs, shas)
+	if pm.Forced && !pm.Changed {
+		line := "- Forced release"
+		if pm.Current != "" {
+			line += "; no changes since " + pm.Current
+		}
+		section.Other = append(section.Other, line)
+	}
 	for _, dep := range d.ws.Dependencies(m) {
 		if dv, ok := d.releasing[dep.Dir]; ok {
 			section.Other = append(section.Other, "- Require "+dep.Name+" "+dv)
@@ -407,6 +451,29 @@ func (d *decider) decide(pm plan.Module) (Release, bool, error) {
 		return Release{}, false, &Error{Step: StepPrompt, Err: err}
 	}
 	return rel, true, nil
+}
+
+// unreleased returns the direct dependents of the forced modules, which always release, that
+// do not release themselves, with the version of the forced module each one requires.
+func (d *decider) unreleased(forced []string) []Dependent {
+	var out []Dependent
+	for _, dir := range forced {
+		m := d.ws.Module(dir)
+		for _, dep := range d.ws.DirectDependents(m) {
+			if _, ok := d.releasing[dep.Dir]; ok {
+				continue
+			}
+			for _, r := range dep.Requires {
+				if r.Path == m.Name {
+					out = append(out, Dependent{Dir: dep.Dir, Requires: dir, Version: r.Version})
+				}
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b Dependent) int {
+		return cmp.Or(cmp.Compare(a.Dir, b.Dir), cmp.Compare(a.Requires, b.Requires))
+	})
+	return out
 }
 
 // migrate confirms and applies the migration of m to major version to, which its release at

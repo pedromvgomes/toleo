@@ -79,6 +79,27 @@ message includes the body.
   name it. The edges of a `typescript` package are its requirements on other packages of its
   workspace, in any dependency section and whatever the specifier.
 
+## Forced releases
+
+([ADR 0033](adr/0033-a-forced-release-re-releases-an-unchanged-module.md).) A published version is
+immutable: the go command and the checksum database hold the bytes of the first tag, so a tag whose
+served files differ from what they recorded can never be repaired, and no newer version exists to
+move to while the module has no changes. `toleo release --force libs/foo` releases the module anyway.
+
+- A forced module releases as at least a patch of its latest version, or as its initial version when
+  it has none. `--bump` still chooses another version. A forced module is not offered in the
+  selection.
+- Its changelog section says `Forced release; no changes since vX.Y.Z`, and the plan records the
+  reason `override`. A forced module that also changed or cascades keeps that reason.
+- A forced module counts as releasing, so the `bump_on` rules above apply: its `bump_on`
+  dependents cascade, and a dependent that releases in the same plan has its `require` rewritten.
+  A dependent that only requires it does not release and keeps the broken version; `toleo release`
+  lists it in `unreleased_dependents` and in the pull request, and force it too to move it.
+- `go mod tidy` resolves every module that does not release from the checksum database, so a
+  releasing module that requires a broken version fails with the code `tidy`. Force every module
+  whose version is broken, and the modules that require them, in one run.
+- `toleo status` shows an unchanged module as it is, forced or not: forcing is a choice of one run.
+
 ## First releases
 
 ([ADR 0009](adr/0009-initial-release.md).) A module with no tags has no previous release to measure

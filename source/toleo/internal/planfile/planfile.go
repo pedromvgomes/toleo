@@ -36,7 +36,7 @@ const (
 	ReasonChanged = "changed"
 	// ReasonCascade marks a module released because a dependency was.
 	ReasonCascade = "cascade"
-	// ReasonOverride marks a module whose release was forced by hand.
+	// ReasonOverride marks a module released only because it was forced with --force.
 	ReasonOverride = "override"
 )
 

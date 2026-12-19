@@ -780,3 +780,67 @@ func TestReportOfNamesThePathAMigratedModuleLeft(t *testing.T) {
 		t.Errorf("ordinary release JSON = %s, %v", data, err)
 	}
 }
+
+func TestReleaseForceReleasesAnUnchangedModuleAsAnOverride(t *testing.T) {
+	r := commandRepo(t)
+	got := executeIn(t, r.Path(), "--no-pr", "--yes", "--json", "--skip", "libs/a,services/c", "--force", "libs/b")
+	if got.code != 0 {
+		t.Fatalf("exit code = %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
+	}
+	rep := report(t, got.stdout)
+	if len(rep.Releases) != 1 || rep.Releases[0].Path != "libs/b" || rep.Releases[0].Version != "v0.1.1" || rep.Releases[0].Reason != "override" {
+		t.Errorf("releases = %+v", rep.Releases)
+	}
+	if rep.UnreleasedDependents == nil || len(rep.UnreleasedDependents) != 0 {
+		t.Errorf("unreleased dependents = %+v, want an empty list", rep.UnreleasedDependents)
+	}
+}
+
+func TestReleaseForceReportsTheDependentsThatDoNotReleaseWithIt(t *testing.T) {
+	r := commandRepo(t)
+	args := []string{"--no-pr", "--yes", "--skip", "libs/b,services/c", "--force", "libs/a"}
+	got := executeIn(t, r.Path(), append([]string{"--json"}, args...)...)
+	if got.code != 0 {
+		t.Fatalf("exit code = %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
+	}
+	want := []ReportDependent{{Path: "libs/b", Requires: "libs/a", Version: "v0.1.0"}}
+	if rep := report(t, got.stdout); !reflect.DeepEqual(rep.UnreleasedDependents, want) {
+		t.Errorf("unreleased dependents = %+v, want %+v", rep.UnreleasedDependents, want)
+	}
+
+	r = commandRepo(t)
+	human := executeIn(t, r.Path(), args...)
+	if want := "not released: libs/b still requires libs/a v0.1.0\n"; !strings.Contains(human.stdout, want) {
+		t.Errorf("stdout %q lacks %q", human.stdout, want)
+	}
+}
+
+func TestReleaseForceRejectsAModuleThatIsAlsoSkipped(t *testing.T) {
+	r := commandRepo(t)
+	got := executeIn(t, r.Path(), "--no-pr", "--yes", "--json", "--skip", "libs/b", "--force", "libs/b")
+	if got.code == 0 || errorCode(t, got.stdout) != CodeUsage || !strings.Contains(got.stdout, "libs/b") {
+		t.Errorf("exit code = %d, stdout %q", got.code, got.stdout)
+	}
+	assertClean(t, r)
+}
+
+func TestReleaseForceRejectsAnUnknownModule(t *testing.T) {
+	r := commandRepo(t)
+	got := executeIn(t, r.Path(), "--no-pr", "--yes", "--json", "--force", "libs/nope")
+	if got.code == 0 || errorCode(t, got.stdout) != StepForce {
+		t.Errorf("exit code = %d, stdout %q", got.code, got.stdout)
+	}
+	assertClean(t, r)
+}
+
+func TestReleaseForceOpensThePullRequestWithTheForcedModuleMarked(t *testing.T) {
+	r, _, gh := prRepo(t)
+	got := executeWith(t, prDeps(r, gh), r.Path(), "--yes", "--json", "--skip", "libs/b,services/c", "--force", "libs/a")
+	if got.code != 0 {
+		t.Fatalf("exit code = %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
+	}
+	prs := gh.PRs()
+	if len(prs) != 1 || !strings.Contains(prs[0].Body, "- libs/b requires libs/a v0.1.0\n") {
+		t.Errorf("PRs = %+v", prs)
+	}
+}

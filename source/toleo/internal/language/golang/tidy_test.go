@@ -562,3 +562,15 @@ func TestPinTidiesAFileAChangeWritesThoughTheBaseCommitHasNone(t *testing.T) {
 		t.Errorf("b's tidy saw go.mod %q, want the pinned one its change writes", f.calls[len(f.calls)-1].goMod)
 	}
 }
+
+func TestPinSuggestsForcingTheReleaseOfAModuleWhoseChecksumMismatches(t *testing.T) {
+	fsys := tree()
+	f := &fakeTidy{tidy: func(string) ([]byte, error) {
+		return []byte("verifying module: checksum mismatch\n\tSECURITY ERROR\n"), errors.New("exit status 1")
+	}}
+	_, err := tidyPrepare(t, fsys, treeConfig(), units(), f, t.TempDir(), nil).Pin(fsys)
+	var oe *output.Error
+	if !errors.As(err, &oe) || oe.Code != CodeTidy || !strings.Contains(oe.Message, "--force") {
+		t.Errorf("err = %v, want a tidy error that suggests --force", err)
+	}
+}

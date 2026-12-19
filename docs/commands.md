@@ -150,6 +150,10 @@ the pull request instead of changing anything.
 A version entering a major version of 2 or higher moves the module to the path of that major and
 rewrites its dependents once confirmed, or with `--migrate` ([versioning](versioning.md#major-migrations)).
 
+`--force` releases the modules it names although they have no changes since their latest tag, as
+at least a patch, with the reason `override` ([versioning](versioning.md#forced-releases)). A
+forced module is not offered in the selection, and one that was also skipped is refused.
+
 On a terminal it asks each question; with `--yes`, or when standard input is not a terminal, it
 answers from the flags and fails naming the flag that would have answered a question it cannot.
 
@@ -158,6 +162,7 @@ toleo release
 toleo release --dry-run
 toleo release --yes --bump libs/foo=minor,libs/bar=v1.0.0 --skip libs/baz
 toleo release --yes --migrate libs/foo --bump libs/foo=major
+toleo release --yes --force libs/foo,libs/bar
 toleo release --no-pr --yes
 ```
 
@@ -166,6 +171,7 @@ toleo release --no-pr --yes
 | `--base` | The branch the release pull request merges into. The default branch of `origin` when unset. |
 | `--bump` | Versions as `module=major\|minor\|patch\|vX.Y.Z`, comma-separated. |
 | `--skip` | Modules to leave out of the release, comma-separated. |
+| `--force` | Modules to release although they have no changes since their latest tag, comma-separated. |
 | `--notes` | Release notes as `module=file`, comma-separated. Relative files are read from the working directory. |
 | `--migrate` | Modules whose module path may move to a new major version, comma-separated. |
 | `--yes` | Accept every suggested selection, version and notes text. |
@@ -173,7 +179,9 @@ toleo release --no-pr --yes
 | `--dry-run` | Report what would change without changing it. |
 | `--json` | Print the result as a JSON document. |
 
-A release whose `go.mod` files the guardrails reject fails with the code `guard`.
+A release whose `go.mod` files the guardrails reject fails with the code `guard`. A `--force` that
+names no module of the workspace fails with the code `force`, and one that also names a skipped
+module with the code `usage`.
 
 For each releasing Go module it also runs `go mod tidy` with `GOWORK=off`, against a file proxy seeded
 with the planned versions of the modules below it, so the `go.mod` and `go.sum` it writes are the ones

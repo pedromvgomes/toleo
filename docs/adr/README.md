@@ -38,3 +38,4 @@ another is recorded as a new ADR that supersedes it.
 | [0030](0030-a-command-only-one-language-has-lives-under-that-language.md) | A command only one language has lives under that language | accepted |
 | [0031](0031-a-go-module-served-through-a-mirror-is-a-registry-module.md) | A Go module served through a mirror is a registry module | accepted |
 | [0032](0032-release-tidies-the-go-modules-and-a-bot-app-cleans-up-go-work.md) | Release tidies the Go modules, and a bot app cleans up go.work | accepted |
+| [0033](0033-a-forced-release-re-releases-an-unchanged-module.md) | A forced release re-releases an unchanged module | accepted |

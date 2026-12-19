@@ -176,6 +176,9 @@ func (s *session) tidyUnit(ctx context.Context, staged fs.FS, tree string, u lan
 		if out := bytes.TrimSpace(out); len(out) > 0 {
 			msg += "\n" + string(out)
 		}
+		if strings.Contains(msg, "checksum mismatch") {
+			msg += "\nA released version whose files differ from the checksum database cannot be fixed in place: release the module that publishes it again with --force, together with every module that requires it"
+		}
 		return gosum.Planned{}, &output.Error{Code: CodeTidy, Message: msg}
 	}
 

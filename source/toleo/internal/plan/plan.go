@@ -51,13 +51,15 @@ type Module struct {
 	Changed bool
 	// AffectedBy lists the changed modules the module reaches through any chain of
 	// requires, sorted by directory. A module can be affected without releasing: only
-	// its own commits and Cascade make it release.
+	// its own commits, Cascade and Forced make it release.
 	AffectedBy []string
 	// Cascade is true when a dependency the module's bump_on names releases in this plan,
-	// whether that dependency changed or cascaded itself.
+	// whether that dependency changed, cascaded or was forced itself.
 	Cascade bool
+	// Forced is true when the module was named to release whether or not it changed.
+	Forced bool
 	// Bump is the suggested bump: the one the module's commits call for, at least Patch
-	// under Cascade, and None when the module does not release.
+	// under Cascade or Forced, and None when the module does not release.
 	Bump version.Bump
 	// Next is the version the module would release as, empty when Bump is None. An
 	// untagged module releases as its initial_version. Next is also empty when Current is
@@ -82,6 +84,14 @@ type Module struct {
 // Go modules nested in a module directory that are neither workspace modules nor excluded
 // are not visible from these values; their files count for the enclosing module.
 func Compute(ws workspace.Workspace, cfg config.Config, hist history.History) Plan {
+	return ComputeForced(ws, cfg, hist, nil)
+}
+
+// ComputeForced is [Compute] with the modules in forced, named by directory, released whether
+// or not they changed: each releases as at least a patch, and counts as a releasing
+// dependency for the modules whose bump_on names it. A directory that is not a workspace
+// module is ignored.
+func ComputeForced(ws workspace.Workspace, cfg config.Config, hist history.History, forced []string) Plan {
 	modules := slices.Clone(ws.Modules)
 	slices.SortFunc(modules, func(a, b *workspace.Module) int { return strings.Compare(a.Dir, b.Dir) })
 
@@ -101,6 +111,7 @@ func Compute(ws workspace.Workspace, cfg config.Config, hist history.History) Pl
 			}
 		}
 		e.Changed = len(e.Commits) > 0
+		e.Forced = slices.Contains(forced, m.Dir)
 		entries[m] = e
 	}
 
@@ -144,7 +155,7 @@ func cascade(ws *workspace.Workspace, modules []*workspace.Module, entries map[*
 				continue
 			}
 			for _, dep := range ws.BumpOn(m) {
-				if d := entries[dep]; d.Changed || d.Cascade {
+				if d := entries[dep]; d.Changed || d.Cascade || d.Forced {
 					entries[m].Cascade = true
 					marked = true
 					break
@@ -160,7 +171,7 @@ func suggest(e *Module) version.Bump {
 		msgs[i] = commits.Parse(c.Subject, c.Body)
 	}
 	b := version.Suggest(msgs)
-	if e.Cascade {
+	if e.Cascade || e.Forced {
 		b = max(b, version.Patch)
 	}
 	return b

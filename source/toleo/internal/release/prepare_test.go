@@ -921,3 +921,113 @@ func TestAModuleWhoseNamePinsNoMajorReleasesAnyMajorWithoutMigrating(t *testing.
 		t.Errorf("release %+v, want v2.0.0 without a migration", got)
 	}
 }
+
+func TestForcedModuleReleasesWithoutChangesAndCascadesAndReportsTheDependentsItLeaves(t *testing.T) {
+	g := tagged()
+	w := &writes{}
+	p := &fake{}
+
+	res, err := Prepare(deps(workspaceFiles(), g, p, w), Options{Force: []string{"libs/a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := dirs(res.Releases), []string{"libs/a@v0.1.1/override", "libs/b@v0.1.1/cascade", "libs/c@v0.1.1/cascade"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("releases %q, want %q", got, want)
+	}
+	if want := "## v0.1.1 - 2026-12-02\n\n### Other changes\n\n- Forced release; no changes since v0.1.0\n"; res.Releases[0].Notes != want {
+		t.Errorf("notes %q, want %q", res.Releases[0].Notes, want)
+	}
+	if want := []Dependent{{Dir: "libs/d", Requires: "libs/a", Version: "v0.1.0"}}; !reflect.DeepEqual(res.Unreleased, want) {
+		t.Errorf("unreleased %+v, want %+v", res.Unreleased, want)
+	}
+	if want := []string{"forced with --force"}; !reflect.DeepEqual(p.reasons["libs/a"], want) {
+		t.Errorf("reasons of libs/a %q, want %q", p.reasons["libs/a"], want)
+	}
+	if want := "select " + SelectTitle + ": libs/b,libs/c"; p.asked[0] != want {
+		t.Errorf("first question %q, want %q: a forced module is not offered", p.asked[0], want)
+	}
+}
+
+func TestForcedModuleThatOnlyForcedModulesReleaseIsNeverSelectedByThePrompter(t *testing.T) {
+	g := tagged()
+	p := &fake{}
+
+	res, err := Prepare(deps(workspaceFiles(), g, p, &writes{}), Options{Force: []string{"libs/d"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := dirs(res.Releases), []string{"libs/d@v0.1.1/override"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("releases %q, want %q", got, want)
+	}
+	if res.Unreleased != nil {
+		t.Errorf("unreleased %+v, want none: nothing requires libs/d", res.Unreleased)
+	}
+	for _, q := range p.asked {
+		if strings.HasPrefix(q, "select") {
+			t.Errorf("asked %q, want no selection", q)
+		}
+	}
+}
+
+func TestForcedModuleThatChangedOrCascadesKeepsItsNaturalReason(t *testing.T) {
+	g := tagged()
+	g.AddCommit("fix(a): repair", "", "libs/a/a.go")
+
+	res, err := Prepare(deps(workspaceFiles(), g, &fake{}, &writes{}), Options{Force: []string{"libs/a", "libs/b"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := dirs(res.Releases), []string{"libs/a@v0.1.1/changed", "libs/b@v0.1.1/cascade", "libs/c@v0.1.1/cascade"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("releases %q, want %q", got, want)
+	}
+	if strings.Contains(res.Releases[0].Notes, "Forced release") {
+		t.Errorf("notes %q mention a forced release of a module that changed", res.Releases[0].Notes)
+	}
+}
+
+func TestForcedModuleTakesAScriptedBumpAndNeedsAnAnswerWithoutYes(t *testing.T) {
+	g := tagged()
+	opts := Options{Force: []string{"libs/d"}}
+
+	_, err := Prepare(deps(workspaceFiles(), g, scripted(prompt.ScriptedAnswers{}), &writes{}), opts)
+	var pe *Error
+	if !errors.As(err, &pe) || pe.Step != StepPrompt {
+		t.Errorf("err = %v, want a prompt error: --force answers no question", err)
+	}
+
+	res, err := Prepare(deps(workspaceFiles(), g, scripted(prompt.ScriptedAnswers{Yes: true, Bump: map[string]string{"libs/d": "minor"}}), &writes{}), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := dirs(res.Releases), []string{"libs/d@v0.2.0/override"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("releases %q, want %q", got, want)
+	}
+}
+
+func TestForcingAnUnknownModuleFailsBeforeAnythingIsAsked(t *testing.T) {
+	p := &fake{}
+	_, err := Prepare(deps(workspaceFiles(), tagged(), p, &writes{}), Options{Force: []string{"libs/missing"}})
+	var pe *Error
+	if !errors.As(err, &pe) || pe.Step != StepForce || !strings.Contains(err.Error(), "libs/missing") {
+		t.Errorf("err = %v, want a force error naming libs/missing", err)
+	}
+	if p.asked != nil {
+		t.Errorf("asked %q", p.asked)
+	}
+}
+
+func TestUnreleasedDependentsAreOrderedByDependentThenByForcedModule(t *testing.T) {
+	res, err := Prepare(deps(workspaceFiles(), tagged(), scripted(prompt.ScriptedAnswers{Yes: true, Skip: []string{"libs/c"}}), &writes{}),
+		Options{Force: []string{"libs/b", "libs/a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Dependent{
+		{Dir: "libs/c", Requires: "libs/a", Version: "v0.1.0"},
+		{Dir: "libs/c", Requires: "libs/b", Version: "v0.1.0"},
+		{Dir: "libs/d", Requires: "libs/a", Version: "v0.1.0"},
+	}
+	if !reflect.DeepEqual(res.Unreleased, want) {
+		t.Errorf("unreleased %+v, want %+v", res.Unreleased, want)
+	}
+}

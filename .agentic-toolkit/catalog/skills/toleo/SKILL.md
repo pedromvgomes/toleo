@@ -32,7 +32,7 @@ Every `toleo` command below runs from the repository root.
   for it; its distribution is `tag` (the default) or `assets`. A directory with a `go.mod` that is not a released
   module goes under `exclude:`. For a Go module, `distribution: registry` means the go command resolves it
   (through a mirror or not) and `assets` means it does not. `toleo check` fails on a `go.mod` that is in neither list.
-- Flags that take modules (`--bump`, `--skip`, `--migrate`, `--notes`, and `--module` of
+- Flags that take modules (`--bump`, `--skip`, `--force`, `--migrate`, `--notes`, and `--module` of
   `toleo exec`) take these folders, comma-separated.
 - Run `toleo init` after cloning and after adding a module. It writes `go.work`, which uses
   every listed Go module, and the `/go.work` and `/go.work.sum` lines of `.gitignore`. When
@@ -102,6 +102,9 @@ flag answers fails the command with the flag that would:
 
 - `--bump libs/a=minor,libs/b=v1.0.0` sets versions (`major`, `minor`, `patch` or `vX.Y.Z`);
 - `--skip libs/c` leaves changed modules out;
+- `--force libs/d` releases an unchanged module as a patch, the remedy for a published version that
+  cannot be used (a checksum the go command rejects). Force every module whose version is broken
+  together; `unreleased_dependents` lists the modules that still require the old version;
 - `--notes libs/a=notes.md` replaces a module's generated notes with a file's content;
 - `--migrate libs/a` accepts a major-version migration;
 - `--yes` accepts every suggestion that no other flag answers, migrations included.

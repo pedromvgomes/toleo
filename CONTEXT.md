@@ -32,6 +32,10 @@ _Avoid_: Split repo, vanity repo
 A command only one **Language** has, run as `toleo <language> …`; the commands that release a repository are never one.
 _Avoid_: Plugin command, language flag
 
+**Forced release**:
+A release of a **Module** the user names that has no changes since its latest tag, because the tag cannot be reused: a published version is immutable, so the only remedy for a tag whose served files are wrong is a new version.
+_Avoid_: Re-release, republish, retag
+
 **Pipeline**:
 The generated release workflow of a repository: a chain of jobs (build, tag, ship, announce) for each **Module**, gated by the release plan, in which a **Module** waits for the **Modules** it requires.
 
