@@ -844,3 +844,12 @@ func TestReleaseForceOpensThePullRequestWithTheForcedModuleMarked(t *testing.T) 
 		t.Errorf("PRs = %+v", prs)
 	}
 }
+
+func TestReleaseForceRejectsAListThatNamesNoModule(t *testing.T) {
+	r := commandRepo(t)
+	got := executeIn(t, r.Path(), "--no-pr", "--yes", "--json", "--force", ",")
+	if got.code == 0 || errorCode(t, got.stdout) != CodeUsage {
+		t.Errorf("exit code = %d, stdout %q", got.code, got.stdout)
+	}
+	assertClean(t, r)
+}

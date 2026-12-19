@@ -3,11 +3,13 @@ package release
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/forge"
 	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/output"
+	"github.com/pedromvgomes/toleo/internal/workspace"
 )
 
 // Remote is the remote the release branch is pushed to and the base branch is compared with.
@@ -113,6 +115,10 @@ func Open(deps OpenDeps, opts OpenOptions) (_ Opened, err error) {
 		return Opened{}, &Error{Step: StepGitHub, Err: err}
 	}
 
+	if err := checkForceNames(deps.FS, cfg, opts.Force); err != nil {
+		return Opened{}, err
+	}
+
 	switched := false
 	err = deps.Effects.Do("reset branch "+out.Branch+" to "+base, func() error {
 		if err := g.ResetBranch(out.Branch, base); err != nil {
@@ -146,6 +152,21 @@ func Open(deps OpenDeps, opts OpenOptions) (_ Opened, err error) {
 		return Opened{}, err
 	}
 	return out, nil
+}
+
+// checkForceNames fails with a [StepForce] error when force names a directory that is not a
+// module of the workspace the base branch holds, before the release branch is reset. A
+// workspace that cannot be loaded is [Prepare]'s to report.
+func checkForceNames(fsys fs.FS, cfg config.Config, force []string) error {
+	if len(force) == 0 {
+		return nil
+	}
+	ws, err := workspace.Load(fsys, cfg)
+	if err != nil {
+		return nil
+	}
+	_, err = checkForce(ws, force)
+	return err
 }
 
 // checkBase returns the base branch, base or the default branch of [Remote] when base is

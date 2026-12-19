@@ -95,6 +95,10 @@ func ComputeForced(ws workspace.Workspace, cfg config.Config, hist history.Histo
 	modules := slices.Clone(ws.Modules)
 	slices.SortFunc(modules, func(a, b *workspace.Module) int { return strings.Compare(a.Dir, b.Dir) })
 
+	forcedDirs := map[string]bool{}
+	for _, dir := range forced {
+		forcedDirs[dir] = true
+	}
 	owners := ownerDirs(modules, cfg.Exclude)
 	byDir := map[string]history.Module{}
 	for _, hm := range hist.Modules {
@@ -111,7 +115,7 @@ func ComputeForced(ws workspace.Workspace, cfg config.Config, hist history.Histo
 			}
 		}
 		e.Changed = len(e.Commits) > 0
-		e.Forced = slices.Contains(forced, m.Dir)
+		e.Forced = forcedDirs[m.Dir]
 		entries[m] = e
 	}
 

@@ -481,14 +481,16 @@ func TestComputeForcedReleasesAnUnchangedModuleAndCascadesFromIt(t *testing.T) {
 		"libs/e": {Forced: true, Bump: version.Patch, Next: "v0.3.0"},
 		"libs/f": {Forced: true, Changed: true, Bump: version.Minor, Next: "v1.1.0"},
 	}
+	seen := map[string]bool{}
 	for _, m := range p.Modules {
-		g := got{m.Forced, m.Cascade, m.Changed, m.Bump, m.Next}
-		if g != want[m.Dir] {
-			t.Errorf("%s = %+v, want %+v", m.Dir, g, want[m.Dir])
+		w, ok := want[m.Dir]
+		if g := (got{m.Forced, m.Cascade, m.Changed, m.Bump, m.Next}); !ok || seen[m.Dir] || g != w {
+			t.Errorf("%s = %+v, want %+v (expected %v, repeated %v)", m.Dir, g, w, ok, seen[m.Dir])
 		}
+		seen[m.Dir] = true
 	}
-	if len(p.Modules) != len(want) {
-		t.Errorf("%d modules, want %d", len(p.Modules), len(want))
+	if len(seen) != len(want) {
+		t.Errorf("%d modules, want %d", len(seen), len(want))
 	}
 }
 

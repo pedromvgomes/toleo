@@ -323,7 +323,7 @@ func TestSkippedModulesAreOrderedByDirectory(t *testing.T) {
 	}
 }
 
-func TestDeselectedCascadeModuleNeitherReleasesNorIsSkipped(t *testing.T) {
+func TestDeselectedCascadeModuleWhoseDependencyReleasesIsRecordedAsSkipped(t *testing.T) {
 	g := tagged()
 	g.AddCommit("feat: add a", "", "libs/a/a.go")
 	p := &fake{selectFn: func([]string) ([]string, error) { return []string{"libs/a", "libs/c"}, nil }}
@@ -335,8 +335,8 @@ func TestDeselectedCascadeModuleNeitherReleasesNorIsSkipped(t *testing.T) {
 	if got := dirs(res.Releases); !reflect.DeepEqual(got, []string{"libs/a@v0.2.0/changed", "libs/c@v0.1.1/cascade"}) {
 		t.Errorf("releases %q", got)
 	}
-	if res.Skipped != nil {
-		t.Errorf("skipped %v", res.Skipped)
+	if want := []planfile.Skip{{Path: "libs/b", Reason: DefaultSkipReason}}; !reflect.DeepEqual(res.Skipped, want) {
+		t.Errorf("skipped %v, want %v: the plan covers every module that releases at HEAD", res.Skipped, want)
 	}
 	if got := p.reasons["libs/c"]; !reflect.DeepEqual(got, []string{"bump_on libs/a, releasing as v0.2.0"}) {
 		t.Errorf("libs/c reasons %q", got)
@@ -1028,6 +1028,28 @@ func TestUnreleasedDependentsAreOrderedByDependentThenByForcedModule(t *testing.
 		{Dir: "libs/d", Requires: "libs/a", Version: "v0.1.0"},
 	}
 	if !reflect.DeepEqual(res.Unreleased, want) {
+		t.Errorf("unreleased %+v, want %+v", res.Unreleased, want)
+	}
+}
+
+func TestDeselectedDependentOfAForcedModuleIsRecordedAsSkipped(t *testing.T) {
+	p := &fake{selectFn: func([]string) ([]string, error) { return []string{"libs/c"}, nil }}
+
+	res, err := Prepare(deps(workspaceFiles(), tagged(), p, &writes{}), Options{Force: []string{"libs/a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []planfile.Skip{{Path: "libs/b", Reason: DefaultSkipReason}}; !reflect.DeepEqual(res.Skipped, want) {
+		t.Errorf("skipped %v, want %v", res.Skipped, want)
+	}
+}
+
+func TestForcingAModuleTwiceReportsEachUnreleasedDependentOnce(t *testing.T) {
+	res, err := Prepare(deps(workspaceFiles(), tagged(), &fake{}, &writes{}), Options{Force: []string{"libs/a", "libs/a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []Dependent{{Dir: "libs/d", Requires: "libs/a", Version: "v0.1.0"}}; !reflect.DeepEqual(res.Unreleased, want) {
 		t.Errorf("unreleased %+v, want %+v", res.Unreleased, want)
 	}
 }

@@ -215,6 +215,9 @@ func run(d CommandDeps, inv *spec.Invocation) (Report, error) {
 		return Report{}, err
 	}
 	force := splitList(ForceFlag.Get(inv))
+	if raw := ForceFlag.Get(inv); raw != "" && len(force) == 0 {
+		return Report{}, &output.Error{Code: CodeUsage, Message: fmt.Sprintf("--force %q names no module", raw)}
+	}
 	for _, m := range force {
 		if slices.Contains(answers.Skip, m) {
 			return Report{}, &output.Error{Code: CodeUsage, Message: fmt.Sprintf("%s is both forced and skipped", m)}

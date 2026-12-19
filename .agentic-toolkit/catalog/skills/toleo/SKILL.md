@@ -102,9 +102,10 @@ flag answers fails the command with the flag that would:
 
 - `--bump libs/a=minor,libs/b=v1.0.0` sets versions (`major`, `minor`, `patch` or `vX.Y.Z`);
 - `--skip libs/c` leaves changed modules out;
-- `--force libs/d` releases an unchanged module as a patch, the remedy for a published version that
-  cannot be used (a checksum the go command rejects). Force every module whose version is broken
-  together; `unreleased_dependents` lists the modules that still require the old version;
+- `--force libs/d` is not an answer: in a terminal and with `--yes` alike it releases an unchanged
+  module as a patch without offering it in the selection. It is the remedy for a published version
+  that cannot be used (a checksum the go command rejects). Force every module whose version is
+  broken together; `unreleased_dependents` lists the modules that still require the old version;
 - `--notes libs/a=notes.md` replaces a module's generated notes with a file's content;
 - `--migrate libs/a` accepts a major-version migration;
 - `--yes` accepts every suggestion that no other flag answers, migrations included.

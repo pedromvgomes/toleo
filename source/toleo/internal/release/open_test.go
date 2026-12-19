@@ -335,3 +335,23 @@ func TestOpenFailsAtTheGitHubCallThatFails(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenChecksTheForcedModulesBeforeResettingTheReleaseBranch(t *testing.T) {
+	g, _, d := openFixture()
+	_, err := Open(d, OpenOptions{Options: Options{Force: []string{"libs/nope"}}})
+	if stepOf(err) != StepForce {
+		t.Errorf("err = %v (step %q), want a force error", err, stepOf(err))
+	}
+	if n := len(g.ResetBranches) + len(g.Switches); n != 0 {
+		t.Errorf("resets %v, switches %v: the release branch was touched", g.ResetBranches, g.Switches)
+	}
+}
+
+func TestOpenLeavesAnUnloadableWorkspaceToPrepareWhenModulesAreForced(t *testing.T) {
+	_, _, d := openFixture()
+	delete(d.FS.(fstest.MapFS), "libs/a/go.mod")
+	_, err := Open(d, OpenOptions{Options: Options{Force: []string{"libs/a"}}})
+	if stepOf(err) != StepWorkspace {
+		t.Errorf("err = %v (step %q), want a workspace error", err, stepOf(err))
+	}
+}

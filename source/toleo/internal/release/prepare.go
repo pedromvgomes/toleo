@@ -204,12 +204,14 @@ func (r Result) File() planfile.File {
 // The candidates are the modules the plan releases: those with commits of their own and
 // those a bump_on dependency cascades to. With no candidate, Prepare returns a Result
 // without releases and asks nothing. Otherwise the prompter selects among the candidates,
-// and every deselected changed module is recorded as skipped.
+// and every deselected module that changed, or that a releasing bump_on dependency cascades
+// to, is recorded as skipped.
 //
 // The selected modules are then visited in level order. A changed module releases. A
 // cascade module releases only when a module its bump_on names releases in this run, so
-// deselecting a dependency withdraws the cascade it caused; a deselected cascade module does
-// not release and is not recorded as skipped. Each releasing module's version is confirmed,
+// deselecting a dependency withdraws the cascade it caused; a deselected cascade module whose
+// dependency releases does not release and is recorded as skipped, since the plan must cover
+// every module that releases at HEAD. Each releasing module's version is confirmed,
 // starting from the plan's suggestion, and must exceed its previous version without
 // entering a new major version of 2 or higher unless the module migrates to it. Its notes are
 // then edited, starting from notes generated from its commits and the releasing workspace
@@ -256,13 +258,12 @@ func Prepare(deps Deps, opts Options) (Result, error) {
 		return Result{}, &Error{Step: StepGit, Err: err}
 	}
 
-	for _, dir := range opts.Force {
-		if ws.Module(dir) == nil {
-			return Result{}, &Error{Step: StepForce, Err: fmt.Errorf("--force %s: not a module of the workspace", dir)}
-		}
+	force, err := checkForce(ws, opts.Force)
+	if err != nil {
+		return Result{}, err
 	}
 
-	p := plan.ComputeForced(*ws, cfg, hist, opts.Force)
+	p := plan.ComputeForced(*ws, cfg, hist, force)
 	res := Result{Head: p.Head}
 	modules := byLevel(p)
 	var candidates []plan.Module
@@ -296,7 +297,7 @@ func Prepare(deps Deps, opts Options) (Result, error) {
 		case c.Bump == version.None:
 			continue
 		case !slices.Contains(chosen, c.Dir):
-			if c.Changed {
+			if c.Changed || len(d.cascadeFrom(d.ws.Module(c.Dir))) > 0 {
 				res.Skipped = append(res.Skipped, planfile.Skip{Path: c.Dir, Reason: cmp.Or(opts.SkipReasons[c.Dir], DefaultSkipReason)})
 			}
 			continue
@@ -310,7 +311,7 @@ func Prepare(deps Deps, opts Options) (Result, error) {
 		}
 	}
 	slices.SortFunc(res.Skipped, func(a, b planfile.Skip) int { return cmp.Compare(a.Path, b.Path) })
-	res.Unreleased = d.unreleased(opts.Force)
+	res.Unreleased = d.unreleased(force)
 
 	if len(res.Releases) == 0 || deps.Write == nil {
 		return res, nil
@@ -367,16 +368,37 @@ func newDecider(deps Deps, cfg config.Config, ws *workspace.Workspace) *decider 
 	}
 }
 
+// cascadeFrom describes, for each module m's bump_on names that is decided to release, why it
+// makes m release.
+func (d *decider) cascadeFrom(m *workspace.Module) []string {
+	var out []string
+	for _, dep := range d.ws.BumpOn(m) {
+		if v, ok := d.releasing[dep.Dir]; ok {
+			out = append(out, fmt.Sprintf("bump_on %s, releasing as %s", dep.Dir, v))
+		}
+	}
+	return out
+}
+
+// checkForce returns the sorted, distinct directories of force, or a [StepForce] error naming
+// the first that is not a module of ws.
+func checkForce(ws *workspace.Workspace, force []string) ([]string, error) {
+	out := slices.Clone(force)
+	slices.Sort(out)
+	out = slices.Compact(out)
+	for _, dir := range out {
+		if ws.Module(dir) == nil {
+			return nil, &Error{Step: StepForce, Err: fmt.Errorf("--force %s: not a module of the workspace", dir)}
+		}
+	}
+	return out, nil
+}
+
 // decide confirms the version and notes of the selected module pm, and reports false when
 // it has no reason to release. A dependent of a migrated module always has one.
 func (d *decider) decide(pm plan.Module) (Release, bool, error) {
 	m := d.ws.Module(pm.Dir)
-	var cascadeFrom []string
-	for _, dep := range d.ws.BumpOn(m) {
-		if v, ok := d.releasing[dep.Dir]; ok {
-			cascadeFrom = append(cascadeFrom, fmt.Sprintf("bump_on %s, releasing as %s", dep.Dir, v))
-		}
-	}
+	cascadeFrom := d.cascadeFrom(m)
 	forced, isForced := d.forced[pm.Dir]
 	current := cmp.Or(pm.Current, untaggedBase)
 	suggested := pm.Next

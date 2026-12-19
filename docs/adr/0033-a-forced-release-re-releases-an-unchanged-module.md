@@ -15,8 +15,9 @@ them existed to move to.
 ## Decision
 
 - **`toleo release --force <modules>` releases the named modules whether or not they changed.** Each
-  releases as at least a patch, or as its initial version when untagged, with the reason `override`
-  the plan file already accepted, and a generated changelog line saying why.
+  releases as at least a patch, or as its initial version when untagged, with the reason `override`,
+  which marks a module released solely because it was forced: one that also changed or cascades keeps
+  that reason. The changelog carries a generated line saying why.
 - **A forced module counts as releasing**, so [0005](0005-dependents-policy.md) applies unchanged:
   `bump_on` dependents cascade, and a dependent that releases in the same plan has its require
   rewritten. A dependent that only requires it is not released, and the release reports it.
