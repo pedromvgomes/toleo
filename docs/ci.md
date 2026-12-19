@@ -171,9 +171,8 @@ fails `repo check` until its owner adds the line.
   nothing. The rendered stub outputs `[]`. `upload-artifact` skips hidden files by default, so a
   dotfile listed in the output never arrives and fails the check below.
 
-The `tag` job downloads the artifact only when the build succeeded and its `assets` output is
-neither `[]` nor empty, since a module that uploads nothing has no artifact; a missing artifact for
-a build that reports files fails the job. It then runs a check of the download. It
+The `tag` job downloads the artifact by `pattern`, which matches none and downloads nothing, without
+failing, for a module that uploads nothing, and then runs a check of what arrived. It
 refuses to tag, and so creates no tag and no draft Release, unless the build's result is `success`,
 its `assets` output is a JSON array of strings, and the regular files under the download directory
 are exactly the files that array lists. A build that declares no `assets` output fails the check; `[]` passes only when nothing

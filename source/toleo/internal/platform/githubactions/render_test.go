@@ -346,7 +346,7 @@ func TestTheStagesCallTheScaffoldsWithTheModulesInputs(t *testing.T) {
 	tag := w.Jobs["tag-libs-b"]
 	var downloads bool
 	for _, s := range tag.Steps {
-		if strings.HasPrefix(s.Uses, "actions/download-artifact@") && s.With["name"] == "toleo-assets-libs-b" {
+		if strings.HasPrefix(s.Uses, "actions/download-artifact@") && s.With["pattern"] == "toleo-assets-libs-b" {
 			downloads = true
 		}
 	}
@@ -448,18 +448,17 @@ func TestTheTagJobChecksTheBuiltFilesThroughEnvBeforePublishing(t *testing.T) {
 	}
 }
 
-func TestTheTagJobDownloadsOnlyWhatTheBuildReports(t *testing.T) {
+func TestTheTagJobDownloadsByPatternSoAnAbsentArtifactIsNotAnError(t *testing.T) {
 	j := workflowOf(t, diamond()).Jobs["tag-libs-b"]
 	for _, s := range j.Steps {
 		if !strings.HasPrefix(s.Uses, "actions/download-artifact@") {
 			continue
 		}
-		want := "needs.build-libs-b.result == 'success' && needs.build-libs-b.outputs.assets != '[]' && needs.build-libs-b.outputs.assets != ''"
-		if s.If != want {
-			t.Errorf("if = %q, want %q", s.If, want)
+		if s.If != "" || s.ContinueOnError {
+			t.Errorf("the download is conditional or tolerates failure (if %q, continue-on-error %v)", s.If, s.ContinueOnError)
 		}
-		if s.ContinueOnError {
-			t.Error("the download tolerates failure, so a missing artifact of a build that reports files would go unnoticed")
+		if s.With["pattern"] != "toleo-assets-libs-b" || s.With["merge-multiple"] != "true" || s.With["name"] != "" {
+			t.Errorf("with = %v, want the artifact selected by pattern and merged", s.With)
 		}
 		return
 	}
