@@ -100,6 +100,7 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 	defer cancel()
 	tree := filepath.Join(work, tidyTree)
 	changes := slices.Clone(pinned)
+	releasing := strings.Join(mods, ",")
 	var below []gosum.Planned
 	for len(units) > 0 {
 		n := 1
@@ -111,7 +112,7 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 		}
 		below = nil
 		for _, u := range units[:n] {
-			p, err := s.tidyUnit(ctx, staged, tree, u, env, planned, strings.Join(mods, ","), &changes)
+			p, err := s.tidyUnit(ctx, staged, tree, u, env, planned, releasing, &changes)
 			if err != nil {
 				return nil, err
 			}
@@ -176,7 +177,7 @@ func (s *session) tidyUnit(ctx context.Context, staged fs.FS, tree string, u lan
 		if out := bytes.TrimSpace(out); len(out) > 0 {
 			msg += "\n" + string(out)
 		}
-		if strings.Contains(msg, "checksum mismatch") && strings.Contains(msg, "checksum database") {
+		if diag := string(out) + err.Error(); strings.Contains(diag, "checksum mismatch") && strings.Contains(diag, "checksum database") {
 			msg += "\nA released version whose files differ from the checksum database cannot be fixed in place: when that module is part of this workspace, release it again with --force, together with every module that requires it; a module outside it needs a version its publisher has fixed"
 		}
 		return gosum.Planned{}, &output.Error{Code: CodeTidy, Message: msg}

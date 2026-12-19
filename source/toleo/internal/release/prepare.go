@@ -65,6 +65,10 @@ const (
 // [Options.SkipReasons] gives none.
 const DefaultSkipReason = "deselected when preparing the release"
 
+// WithdrawnSkipReason is the reason recorded for a selected module that changed or cascades and
+// does not release because the bump_on dependency that cascaded to it does not release.
+const WithdrawnSkipReason = "its bump_on dependency does not release"
+
 // SelectTitle is the title of the module selection question.
 const SelectTitle = "Modules to release"
 
@@ -239,15 +243,9 @@ func Prepare(deps Deps, opts Options) (Result, error) {
 	if err != nil {
 		return Result{}, &Error{Step: StepConfig, Err: err}
 	}
-	ws, err := workspace.Load(deps.FS, cfg)
-	if err == nil {
-		err = ws.Validate()
-	}
-	if err == nil {
-		_, err = ws.Levels()
-	}
+	ws, err := loadWorkspace(deps.FS, cfg)
 	if err != nil {
-		return Result{}, &Error{Step: StepWorkspace, Err: err}
+		return Result{}, err
 	}
 	head, err := deps.Git.ResolveRev("HEAD")
 	var hist history.History
@@ -310,7 +308,7 @@ func Prepare(deps Deps, opts Options) (Result, error) {
 		case ok:
 			res.Releases = append(res.Releases, rel)
 		case c.Changed || c.Cascade:
-			res.Skipped = append(res.Skipped, planfile.Skip{Path: c.Dir, Reason: cmp.Or(opts.SkipReasons[c.Dir], DefaultSkipReason)})
+			res.Skipped = append(res.Skipped, planfile.Skip{Path: c.Dir, Reason: cmp.Or(opts.SkipReasons[c.Dir], WithdrawnSkipReason)})
 		}
 	}
 	slices.SortFunc(res.Skipped, func(a, b planfile.Skip) int { return cmp.Compare(a.Path, b.Path) })
@@ -323,6 +321,23 @@ func Prepare(deps Deps, opts Options) (Result, error) {
 		return Result{}, &Error{Step: StepWrite, Err: err}
 	}
 	return res, nil
+}
+
+// loadWorkspace loads the workspace cfg configures from fsys and checks it can be released: its
+// bump_on entries name dependencies and its modules have release levels. A failure is a
+// [StepWorkspace] error.
+func loadWorkspace(fsys fs.FS, cfg config.Config) (*workspace.Workspace, error) {
+	ws, err := workspace.Load(fsys, cfg)
+	if err == nil {
+		err = ws.Validate()
+	}
+	if err == nil {
+		_, err = ws.Levels()
+	}
+	if err != nil {
+		return nil, &Error{Step: StepWorkspace, Err: err}
+	}
+	return ws, nil
 }
 
 // byLevel returns the modules of p ordered by level, then directory.

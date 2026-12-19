@@ -358,3 +358,15 @@ func TestOpenReportsAnUnloadableWorkspaceBeforeResettingTheReleaseBranchWhenModu
 		t.Errorf("resets %v, switches %v: the release branch was touched", g.ResetBranches, g.Switches)
 	}
 }
+
+func TestOpenReportsAWorkspaceThatCannotBeReleasedBeforeResettingTheReleaseBranchWhenModulesAreForced(t *testing.T) {
+	g, _, d := openFixture()
+	d.FS.(fstest.MapFS)[".toleo.yaml"] = &fstest.MapFile{Data: []byte(strings.Replace(toleoYAML, "path: libs/d\n    language: go\n    tag_prefix: libs/d/\n", "path: libs/d\n    language: go\n    tag_prefix: libs/d/\n    bump_on: [libs/b]\n", 1))}
+	_, err := Open(d, OpenOptions{Options: Options{Force: []string{"libs/a"}}})
+	if stepOf(err) != StepWorkspace {
+		t.Errorf("err = %v (step %q), want a workspace error", err, stepOf(err))
+	}
+	if n := len(g.ResetBranches) + len(g.Switches); n != 0 {
+		t.Errorf("resets %v, switches %v: the release branch was touched", g.ResetBranches, g.Switches)
+	}
+}

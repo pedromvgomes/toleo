@@ -285,7 +285,7 @@ func TestSkippedChangedModuleIsRecordedAndSoIsTheCascadeItWithdraws(t *testing.T
 			if got := dirs(res.Releases); !reflect.DeepEqual(got, []string{"libs/d@v0.1.1/changed"}) {
 				t.Errorf("releases %q", got)
 			}
-			want := []planfile.Skip{{Path: "libs/a", Reason: tc.want}, {Path: "libs/b", Reason: DefaultSkipReason}, {Path: "libs/c", Reason: DefaultSkipReason}}
+			want := []planfile.Skip{{Path: "libs/a", Reason: tc.want}, {Path: "libs/b", Reason: WithdrawnSkipReason}, {Path: "libs/c", Reason: WithdrawnSkipReason}}
 			if !reflect.DeepEqual(res.Skipped, want) {
 				t.Errorf("skipped %v, want %v: the plan covers the cascade the withdrawn release leaves", res.Skipped, want)
 			}
