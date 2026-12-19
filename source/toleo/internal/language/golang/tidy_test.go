@@ -563,14 +563,20 @@ func TestPinTidiesAFileAChangeWritesThoughTheBaseCommitHasNone(t *testing.T) {
 	}
 }
 
-func TestPinSuggestsForcingTheReleaseOfAModuleWhoseChecksumMismatches(t *testing.T) {
-	fsys := tree()
-	f := &fakeTidy{tidy: func(string) ([]byte, error) {
-		return []byte("verifying module: checksum mismatch\n\tSECURITY ERROR\n"), errors.New("exit status 1")
-	}}
-	_, err := tidyPrepare(t, fsys, treeConfig(), units(), f, t.TempDir(), nil).Pin(fsys)
-	var oe *output.Error
-	if !errors.As(err, &oe) || oe.Code != CodeTidy || !strings.Contains(oe.Message, "--force") {
-		t.Errorf("err = %v, want a tidy error that suggests --force", err)
+func TestPinSuggestsForcingOnlyForAMismatchWithTheChecksumDatabase(t *testing.T) {
+	for _, tc := range []struct {
+		name, out string
+		hint      bool
+	}{
+		{"database", "verifying module: checksum mismatch\n\tSECURITY ERROR\nThis download does NOT match the one reported by the checksum database.\n", true},
+		{"go.sum", "verifying module: checksum mismatch\n\tSECURITY ERROR\nThis download does NOT match an earlier download recorded in go.sum.\n", false},
+	} {
+		fsys := tree()
+		f := &fakeTidy{tidy: func(string) ([]byte, error) { return []byte(tc.out), errors.New("exit status 1") }}
+		_, err := tidyPrepare(t, fsys, treeConfig(), units(), f, t.TempDir(), nil).Pin(fsys)
+		var oe *output.Error
+		if !errors.As(err, &oe) || oe.Code != CodeTidy || strings.Contains(oe.Message, "--force") != tc.hint {
+			t.Errorf("%s: err = %v, want a tidy error whose --force hint is %v", tc.name, err, tc.hint)
+		}
 	}
 }

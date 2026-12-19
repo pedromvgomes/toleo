@@ -204,14 +204,14 @@ func (r Result) File() planfile.File {
 // The candidates are the modules the plan releases: those with commits of their own and
 // those a bump_on dependency cascades to. With no candidate, Prepare returns a Result
 // without releases and asks nothing. Otherwise the prompter selects among the candidates,
-// and every deselected module that changed, or that a releasing bump_on dependency cascades
-// to, is recorded as skipped.
+// and every module that changed, or that a bump_on dependency's release cascades to, and
+// that does not release is recorded as skipped, whether it was deselected or lost its cascade.
 //
 // The selected modules are then visited in level order. A changed module releases. A
 // cascade module releases only when a module its bump_on names releases in this run, so
-// deselecting a dependency withdraws the cascade it caused; a deselected cascade module whose
-// dependency releases does not release and is recorded as skipped, since the plan must cover
-// every module that releases at HEAD. Each releasing module's version is confirmed,
+// deselecting a dependency withdraws the cascade it caused, and the modules that cascade
+// does not reach are recorded as skipped, since the plan must cover every module that
+// changed or cascades at HEAD. Each releasing module's version is confirmed,
 // starting from the plan's suggestion, and must exceed its previous version without
 // entering a new major version of 2 or higher unless the module migrates to it. Its notes are
 // then edited, starting from notes generated from its commits and the releasing workspace
@@ -297,7 +297,7 @@ func Prepare(deps Deps, opts Options) (Result, error) {
 		case c.Bump == version.None:
 			continue
 		case !slices.Contains(chosen, c.Dir):
-			if c.Changed || len(d.cascadeFrom(d.ws.Module(c.Dir))) > 0 {
+			if c.Changed || c.Cascade {
 				res.Skipped = append(res.Skipped, planfile.Skip{Path: c.Dir, Reason: cmp.Or(opts.SkipReasons[c.Dir], DefaultSkipReason)})
 			}
 			continue
@@ -306,8 +306,11 @@ func Prepare(deps Deps, opts Options) (Result, error) {
 		if err != nil {
 			return Result{}, err
 		}
-		if ok {
+		switch {
+		case ok:
 			res.Releases = append(res.Releases, rel)
+		case c.Changed || c.Cascade:
+			res.Skipped = append(res.Skipped, planfile.Skip{Path: c.Dir, Reason: cmp.Or(opts.SkipReasons[c.Dir], DefaultSkipReason)})
 		}
 	}
 	slices.SortFunc(res.Skipped, func(a, b planfile.Skip) int { return cmp.Compare(a.Path, b.Path) })
@@ -486,16 +489,16 @@ func (d *decider) unreleased(forced []string) []Dependent {
 				continue
 			}
 			for _, r := range dep.Requires {
-				if r.Path == m.Name {
+				if r.Path == m.Name && r.Exact {
 					out = append(out, Dependent{Dir: dep.Dir, Requires: dir, Version: r.Version})
 				}
 			}
 		}
 	}
 	slices.SortFunc(out, func(a, b Dependent) int {
-		return cmp.Or(cmp.Compare(a.Dir, b.Dir), cmp.Compare(a.Requires, b.Requires))
+		return cmp.Or(cmp.Compare(a.Dir, b.Dir), cmp.Compare(a.Requires, b.Requires), cmp.Compare(a.Version, b.Version))
 	})
-	return out
+	return slices.Compact(out)
 }
 
 // migrate confirms and applies the migration of m to major version to, which its release at

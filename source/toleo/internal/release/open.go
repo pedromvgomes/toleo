@@ -155,15 +155,15 @@ func Open(deps OpenDeps, opts OpenOptions) (_ Opened, err error) {
 }
 
 // checkForceNames fails with a [StepForce] error when force names a directory that is not a
-// module of the workspace the base branch holds, before the release branch is reset. A
-// workspace that cannot be loaded is [Prepare]'s to report.
+// module of the workspace the base branch holds, before the release branch is reset, and with
+// a [StepWorkspace] error when that workspace cannot be loaded.
 func checkForceNames(fsys fs.FS, cfg config.Config, force []string) error {
 	if len(force) == 0 {
 		return nil
 	}
 	ws, err := workspace.Load(fsys, cfg)
 	if err != nil {
-		return nil
+		return &Error{Step: StepWorkspace, Err: err}
 	}
 	_, err = checkForce(ws, force)
 	return err

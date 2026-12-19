@@ -347,11 +347,14 @@ func TestOpenChecksTheForcedModulesBeforeResettingTheReleaseBranch(t *testing.T)
 	}
 }
 
-func TestOpenLeavesAnUnloadableWorkspaceToPrepareWhenModulesAreForced(t *testing.T) {
-	_, _, d := openFixture()
+func TestOpenReportsAnUnloadableWorkspaceBeforeResettingTheReleaseBranchWhenModulesAreForced(t *testing.T) {
+	g, _, d := openFixture()
 	delete(d.FS.(fstest.MapFS), "libs/a/go.mod")
 	_, err := Open(d, OpenOptions{Options: Options{Force: []string{"libs/a"}}})
 	if stepOf(err) != StepWorkspace {
 		t.Errorf("err = %v (step %q), want a workspace error", err, stepOf(err))
+	}
+	if n := len(g.ResetBranches) + len(g.Switches); n != 0 {
+		t.Errorf("resets %v, switches %v: the release branch was touched", g.ResetBranches, g.Switches)
 	}
 }

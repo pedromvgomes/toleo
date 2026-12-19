@@ -180,8 +180,8 @@ toleo release --no-pr --yes
 | `--json` | Print the result as a JSON document. |
 
 A release whose `go.mod` files the guardrails reject fails with the code `guard`. A `--force` that
-names no module of the workspace fails with the code `force`, and one that also names a skipped
-module with the code `usage`.
+names a directory that is not a module of the workspace fails with the code `force`; one that
+names no module at all, or also names a skipped module, fails with the code `usage`.
 
 For each releasing Go module it also runs `go mod tidy` with `GOWORK=off`, against a file proxy seeded
 with the planned versions of the modules below it, so the `go.mod` and `go.sum` it writes are the ones
