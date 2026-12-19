@@ -562,3 +562,21 @@ func TestPinTidiesAFileAChangeWritesThoughTheBaseCommitHasNone(t *testing.T) {
 		t.Errorf("b's tidy saw go.mod %q, want the pinned one its change writes", f.calls[len(f.calls)-1].goMod)
 	}
 }
+
+func TestPinSuggestsForcingOnlyForAMismatchWithTheChecksumDatabase(t *testing.T) {
+	for _, tc := range []struct {
+		name, out string
+		hint      bool
+	}{
+		{"database", "verifying module: checksum mismatch\n\tSECURITY ERROR\nThis download does NOT match the one reported by the checksum database.\n", true},
+		{"go.sum", "verifying module: checksum mismatch\n\tSECURITY ERROR\nThis download does NOT match an earlier download recorded in go.sum.\n", false},
+	} {
+		fsys := tree()
+		f := &fakeTidy{tidy: func(string) ([]byte, error) { return []byte(tc.out), errors.New("exit status 1") }}
+		_, err := tidyPrepare(t, fsys, treeConfig(), units(), f, t.TempDir(), nil).Pin(fsys)
+		var oe *output.Error
+		if !errors.As(err, &oe) || oe.Code != CodeTidy || strings.Contains(oe.Message, "--force") != tc.hint {
+			t.Errorf("%s: err = %v, want a tidy error whose --force hint is %v", tc.name, err, tc.hint)
+		}
+	}
+}

@@ -3,6 +3,7 @@ package release
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/forge"
@@ -113,6 +114,10 @@ func Open(deps OpenDeps, opts OpenOptions) (_ Opened, err error) {
 		return Opened{}, &Error{Step: StepGitHub, Err: err}
 	}
 
+	if err := checkWorkspace(deps.FS, cfg, opts.Force); err != nil {
+		return Opened{}, err
+	}
+
 	switched := false
 	err = deps.Effects.Do("reset branch "+out.Branch+" to "+base, func() error {
 		if err := g.ResetBranch(out.Branch, base); err != nil {
@@ -146,6 +151,19 @@ func Open(deps OpenDeps, opts OpenOptions) (_ Opened, err error) {
 		return Opened{}, err
 	}
 	return out, nil
+}
+
+// checkWorkspace fails with a [StepWorkspace] error when the workspace the base branch holds
+// cannot be loaded or released, and with a [StepForce] error when force names a directory that
+// is not one of its modules. [Open] calls it before the release branch is reset, so a release
+// that cannot be prepared leaves the branch where it was.
+func checkWorkspace(fsys fs.FS, cfg config.Config, force []string) error {
+	ws, err := loadWorkspace(fsys, cfg)
+	if err != nil {
+		return err
+	}
+	_, err = checkForce(ws, force)
+	return err
 }
 
 // checkBase returns the base branch, base or the default branch of [Remote] when base is

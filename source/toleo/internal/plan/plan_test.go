@@ -454,3 +454,49 @@ func TestComputeNeverMigratesAModuleWhoseNamePinsNoMajor(t *testing.T) {
 		t.Errorf("Next = %q, MajorMigration = %+v, want v3.0.0 and none", got.Next, got.MajorMigration)
 	}
 }
+
+func TestComputeForcedReleasesAnUnchangedModuleAndCascadesFromIt(t *testing.T) {
+	ws, cfg, hist := build(t, fixture{
+		mods: []mod{
+			{dir: "libs/a", version: "v1.2.3"},
+			{dir: "libs/b", version: "v0.1.0", requires: []string{"libs/a"}, bumpOn: []string{"libs/a"}},
+			{dir: "libs/c", version: "v0.1.0", requires: []string{"libs/b"}, bumpOn: []string{"libs/b"}},
+			{dir: "libs/d", version: "v0.1.0", requires: []string{"libs/a"}},
+			{dir: "libs/e", initial: "v0.3.0"},
+			{dir: "libs/f", version: "v1.0.0"},
+		},
+		commits: []commit{{"c1", "feat: new", []string{"libs/f/x.go"}}},
+	})
+	p := ComputeForced(ws, cfg, hist, []string{"libs/a", "libs/e", "libs/f", "libs/missing"})
+	type got struct {
+		Forced, Cascade, Changed bool
+		Bump                     version.Bump
+		Next                     string
+	}
+	want := map[string]got{
+		"libs/a": {Forced: true, Bump: version.Patch, Next: "v1.2.4"},
+		"libs/b": {Cascade: true, Bump: version.Patch, Next: "v0.1.1"},
+		"libs/c": {Cascade: true, Bump: version.Patch, Next: "v0.1.1"},
+		"libs/d": {Bump: version.None},
+		"libs/e": {Forced: true, Bump: version.Patch, Next: "v0.3.0"},
+		"libs/f": {Forced: true, Changed: true, Bump: version.Minor, Next: "v1.1.0"},
+	}
+	seen := map[string]bool{}
+	for _, m := range p.Modules {
+		w, ok := want[m.Dir]
+		if g := (got{m.Forced, m.Cascade, m.Changed, m.Bump, m.Next}); !ok || seen[m.Dir] || g != w {
+			t.Errorf("%s = %+v, want %+v (expected %v, repeated %v)", m.Dir, g, w, ok, seen[m.Dir])
+		}
+		seen[m.Dir] = true
+	}
+	if len(seen) != len(want) {
+		t.Errorf("%d modules, want %d", len(seen), len(want))
+	}
+}
+
+func TestComputeForcesNothingByDefault(t *testing.T) {
+	ws, cfg, hist := build(t, fixture{mods: []mod{{dir: "libs/a", version: "v1.0.0"}}})
+	if m := Compute(ws, cfg, hist).Modules[0]; m.Forced || m.Bump != version.None {
+		t.Errorf("module = %+v, want unforced and not releasing", m)
+	}
+}

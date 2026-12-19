@@ -8,7 +8,8 @@ import (
 )
 
 // PRBody returns the body of the release pull request of res: a table of the releasing
-// modules, the skipped modules, each module's notes under a heading of its own, and what
+// modules, the skipped modules, the dependents of a forced module that do not release with
+// it, each module's notes under a heading of its own, and what
 // merging does. A module that migrates to a new major version is marked under its heading
 // with its new import path, since consumers outside the repository must change their
 // imports to reach the release.
@@ -27,6 +28,12 @@ func PRBody(res Result) string {
 		b.WriteString("\nSkipped:\n\n")
 		for _, s := range res.Skipped {
 			fmt.Fprintf(&b, "- %s: %s\n", s.Path, s.Reason)
+		}
+	}
+	if len(res.Unreleased) > 0 {
+		b.WriteString("\nNot released, and still requiring a forced module's earlier version:\n\n")
+		for _, u := range res.Unreleased {
+			fmt.Fprintf(&b, "- %s requires %s %s\n", u.Dir, u.Requires, u.Version)
 		}
 	}
 	for _, r := range res.Releases {

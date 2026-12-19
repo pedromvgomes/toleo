@@ -262,7 +262,7 @@ func TestNothingToReleaseAsksNothingAndWritesNothing(t *testing.T) {
 	}
 }
 
-func TestSkippedChangedModuleIsRecordedAndWithdrawsItsCascade(t *testing.T) {
+func TestSkippedChangedModuleIsRecordedAndSoIsTheCascadeItWithdraws(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		reasons map[string]string
@@ -285,8 +285,9 @@ func TestSkippedChangedModuleIsRecordedAndWithdrawsItsCascade(t *testing.T) {
 			if got := dirs(res.Releases); !reflect.DeepEqual(got, []string{"libs/d@v0.1.1/changed"}) {
 				t.Errorf("releases %q", got)
 			}
-			if want := []planfile.Skip{{Path: "libs/a", Reason: tc.want}}; !reflect.DeepEqual(res.Skipped, want) {
-				t.Errorf("skipped %v, want %v", res.Skipped, want)
+			want := []planfile.Skip{{Path: "libs/a", Reason: tc.want}, {Path: "libs/b", Reason: "its bump_on dependency does not release"}, {Path: "libs/c", Reason: "its bump_on dependency does not release"}}
+			if !reflect.DeepEqual(res.Skipped, want) {
+				t.Errorf("skipped %v, want %v: the plan covers the cascade the withdrawn release leaves", res.Skipped, want)
 			}
 			if len(w.calls) != 1 {
 				t.Errorf("write called %d times", len(w.calls))
@@ -315,7 +316,7 @@ func TestSkippedModulesAreOrderedByDirectory(t *testing.T) {
 	for _, s := range res.Skipped {
 		got = append(got, s.Path)
 	}
-	if !reflect.DeepEqual(got, []string{"libs/a", "libs/b", "libs/d"}) {
+	if !reflect.DeepEqual(got, []string{"libs/a", "libs/b", "libs/c", "libs/d"}) {
 		t.Errorf("skipped %q", got)
 	}
 	if res.Releases != nil || w.calls != nil {
@@ -323,7 +324,7 @@ func TestSkippedModulesAreOrderedByDirectory(t *testing.T) {
 	}
 }
 
-func TestDeselectedCascadeModuleNeitherReleasesNorIsSkipped(t *testing.T) {
+func TestDeselectedCascadeModuleWhoseDependencyReleasesIsRecordedAsSkipped(t *testing.T) {
 	g := tagged()
 	g.AddCommit("feat: add a", "", "libs/a/a.go")
 	p := &fake{selectFn: func([]string) ([]string, error) { return []string{"libs/a", "libs/c"}, nil }}
@@ -335,8 +336,8 @@ func TestDeselectedCascadeModuleNeitherReleasesNorIsSkipped(t *testing.T) {
 	if got := dirs(res.Releases); !reflect.DeepEqual(got, []string{"libs/a@v0.2.0/changed", "libs/c@v0.1.1/cascade"}) {
 		t.Errorf("releases %q", got)
 	}
-	if res.Skipped != nil {
-		t.Errorf("skipped %v", res.Skipped)
+	if want := []planfile.Skip{{Path: "libs/b", Reason: DefaultSkipReason}}; !reflect.DeepEqual(res.Skipped, want) {
+		t.Errorf("skipped %v, want %v: the plan covers every module that releases at HEAD", res.Skipped, want)
 	}
 	if got := p.reasons["libs/c"]; !reflect.DeepEqual(got, []string{"bump_on libs/a, releasing as v0.2.0"}) {
 		t.Errorf("libs/c reasons %q", got)
@@ -919,5 +920,164 @@ func TestAModuleWhoseNamePinsNoMajorReleasesAnyMajorWithoutMigrating(t *testing.
 	}
 	if got := res.Releases[0]; got.Version != "v2.0.0" || got.MigratedFrom != "" {
 		t.Errorf("release %+v, want v2.0.0 without a migration", got)
+	}
+}
+
+func TestForcedModuleReleasesWithoutChangesAndCascadesAndReportsTheDependentsItLeaves(t *testing.T) {
+	g := tagged()
+	w := &writes{}
+	p := &fake{}
+
+	res, err := Prepare(deps(workspaceFiles(), g, p, w), Options{Force: []string{"libs/a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := dirs(res.Releases), []string{"libs/a@v0.1.1/override", "libs/b@v0.1.1/cascade", "libs/c@v0.1.1/cascade"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("releases %q, want %q", got, want)
+	}
+	if want := "## v0.1.1 - 2026-12-02\n\n### Other changes\n\n- Forced release; no changes since v0.1.0\n"; res.Releases[0].Notes != want {
+		t.Errorf("notes %q, want %q", res.Releases[0].Notes, want)
+	}
+	if want := []Dependent{{Dir: "libs/d", Requires: "libs/a", Version: "v0.1.0"}}; !reflect.DeepEqual(res.Unreleased, want) {
+		t.Errorf("unreleased %+v, want %+v", res.Unreleased, want)
+	}
+	if want := []string{"forced with --force"}; !reflect.DeepEqual(p.reasons["libs/a"], want) {
+		t.Errorf("reasons of libs/a %q, want %q", p.reasons["libs/a"], want)
+	}
+	if want := "select " + SelectTitle + ": libs/b,libs/c"; p.asked[0] != want {
+		t.Errorf("first question %q, want %q: a forced module is not offered", p.asked[0], want)
+	}
+}
+
+func TestForcedModuleThatOnlyForcedModulesReleaseIsNeverSelectedByThePrompter(t *testing.T) {
+	g := tagged()
+	p := &fake{}
+
+	res, err := Prepare(deps(workspaceFiles(), g, p, &writes{}), Options{Force: []string{"libs/d"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := dirs(res.Releases), []string{"libs/d@v0.1.1/override"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("releases %q, want %q", got, want)
+	}
+	if res.Unreleased != nil {
+		t.Errorf("unreleased %+v, want none: nothing requires libs/d", res.Unreleased)
+	}
+	for _, q := range p.asked {
+		if strings.HasPrefix(q, "select") {
+			t.Errorf("asked %q, want no selection", q)
+		}
+	}
+}
+
+func TestForcedModuleThatChangedOrCascadesKeepsItsNaturalReason(t *testing.T) {
+	g := tagged()
+	g.AddCommit("fix(a): repair", "", "libs/a/a.go")
+
+	res, err := Prepare(deps(workspaceFiles(), g, &fake{}, &writes{}), Options{Force: []string{"libs/a", "libs/b"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := dirs(res.Releases), []string{"libs/a@v0.1.1/changed", "libs/b@v0.1.1/cascade", "libs/c@v0.1.1/cascade"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("releases %q, want %q", got, want)
+	}
+	if strings.Contains(res.Releases[0].Notes, "Forced release") {
+		t.Errorf("notes %q mention a forced release of a module that changed", res.Releases[0].Notes)
+	}
+}
+
+func TestForcedModuleTakesAScriptedBumpAndNeedsAnAnswerWithoutYes(t *testing.T) {
+	g := tagged()
+	opts := Options{Force: []string{"libs/d"}}
+
+	_, err := Prepare(deps(workspaceFiles(), g, scripted(prompt.ScriptedAnswers{}), &writes{}), opts)
+	var pe *Error
+	if !errors.As(err, &pe) || pe.Step != StepPrompt {
+		t.Errorf("err = %v, want a prompt error: --force answers no question", err)
+	}
+
+	res, err := Prepare(deps(workspaceFiles(), g, scripted(prompt.ScriptedAnswers{Yes: true, Bump: map[string]string{"libs/d": "minor"}}), &writes{}), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := dirs(res.Releases), []string{"libs/d@v0.2.0/override"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("releases %q, want %q", got, want)
+	}
+}
+
+func TestForcingAnUnknownModuleFailsBeforeAnythingIsAsked(t *testing.T) {
+	p := &fake{}
+	_, err := Prepare(deps(workspaceFiles(), tagged(), p, &writes{}), Options{Force: []string{"libs/missing"}})
+	var pe *Error
+	if !errors.As(err, &pe) || pe.Step != StepForce || !strings.Contains(err.Error(), "libs/missing") {
+		t.Errorf("err = %v, want a force error naming libs/missing", err)
+	}
+	if p.asked != nil {
+		t.Errorf("asked %q", p.asked)
+	}
+}
+
+func TestUnreleasedDependentsAreOrderedByDependentThenByForcedModule(t *testing.T) {
+	res, err := Prepare(deps(workspaceFiles(), tagged(), scripted(prompt.ScriptedAnswers{Yes: true, Skip: []string{"libs/c"}}), &writes{}),
+		Options{Force: []string{"libs/b", "libs/a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Dependent{
+		{Dir: "libs/c", Requires: "libs/a", Version: "v0.1.0"},
+		{Dir: "libs/c", Requires: "libs/b", Version: "v0.1.0"},
+		{Dir: "libs/d", Requires: "libs/a", Version: "v0.1.0"},
+	}
+	if !reflect.DeepEqual(res.Unreleased, want) {
+		t.Errorf("unreleased %+v, want %+v", res.Unreleased, want)
+	}
+}
+
+func TestDeselectedDependentOfAForcedModuleIsRecordedAsSkipped(t *testing.T) {
+	p := &fake{selectFn: func([]string) ([]string, error) { return []string{"libs/c"}, nil }}
+
+	res, err := Prepare(deps(workspaceFiles(), tagged(), p, &writes{}), Options{Force: []string{"libs/a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []planfile.Skip{{Path: "libs/b", Reason: DefaultSkipReason}}; !reflect.DeepEqual(res.Skipped, want) {
+		t.Errorf("skipped %v, want %v", res.Skipped, want)
+	}
+}
+
+func TestForcingAModuleTwiceReportsEachUnreleasedDependentOnce(t *testing.T) {
+	res, err := Prepare(deps(workspaceFiles(), tagged(), &fake{}, &writes{}), Options{Force: []string{"libs/a", "libs/a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []Dependent{{Dir: "libs/d", Requires: "libs/a", Version: "v0.1.0"}}; !reflect.DeepEqual(res.Unreleased, want) {
+		t.Errorf("unreleased %+v, want %+v", res.Unreleased, want)
+	}
+}
+
+func TestSkippingAModuleInAForcedChainRecordsTheCascadeBeyondIt(t *testing.T) {
+	fsys := workspaceFiles()
+	fsys[".toleo.yaml"] = &fstest.MapFile{Data: []byte(strings.Replace(toleoYAML, "bump_on: all", "bump_on: [libs/b]", 1))}
+	res, err := Prepare(deps(fsys, tagged(), scripted(prompt.ScriptedAnswers{Yes: true, Skip: []string{"libs/b"}}), &writes{}),
+		Options{Force: []string{"libs/a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := dirs(res.Releases), []string{"libs/a@v0.1.1/override"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("releases %q, want %q", got, want)
+	}
+	var skipped []string
+	for _, s := range res.Skipped {
+		skipped = append(skipped, s.Path)
+	}
+	if want := []string{"libs/b", "libs/c"}; !reflect.DeepEqual(skipped, want) {
+		t.Errorf("skipped %q, want %q: libs/c cascades from libs/b, which does not release", skipped, want)
+	}
+}
+
+func TestForcingSeveralUnknownModulesNamesTheFirstInDirectoryOrder(t *testing.T) {
+	_, err := Prepare(deps(workspaceFiles(), tagged(), &fake{}, &writes{}), Options{Force: []string{"libs/z", "libs/y"}})
+	if err == nil || !strings.Contains(err.Error(), "--force libs/y:") {
+		t.Errorf("err = %v, want it to name libs/y, the first in directory order", err)
 	}
 }

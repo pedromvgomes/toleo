@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing/fstest"
 	"time"
@@ -35,7 +36,7 @@ const (
 	CodeTidy = "tidy"
 )
 
-// The flags of the command. --bump, --skip, --migrate and --notes take a comma-separated list, because
+// The flags of the command. --bump, --skip, --force, --migrate and --notes take a comma-separated list, because
 // a flag holds one value: --bump libs/a=minor,libs/b=v1.0.0.
 var (
 	// NoPRFlag selects the mode that writes the release to the working tree and opens no
@@ -49,6 +50,8 @@ var (
 	BumpFlag = spec.StringFlag("bump", "versions as module=major|minor|patch|vX.Y.Z, comma-separated")
 	// SkipFlag deselects modules from the release.
 	SkipFlag = spec.StringFlag("skip", "modules to leave out of the release, comma-separated")
+	// ForceFlag releases modules whether or not they changed.
+	ForceFlag = spec.StringFlag("force", "modules to release although they have no changes since their latest tag, comma-separated")
 	// MigrateFlag accepts the major-version migration of modules whose confirmed version
 	// enters a new major version of 2 or higher.
 	MigrateFlag = spec.StringFlag("migrate", "modules whose module path may move to a new major version, comma-separated")
@@ -67,6 +70,10 @@ type Report struct {
 	Releases []ReportRelease `json:"releases"`
 	// Skipped are the changed modules left out of the release, ordered by directory.
 	Skipped []ReportSkip `json:"skipped"`
+	// UnreleasedDependents are the direct dependents of a forced module that do not release
+	// with it, so they still require the version it replaces. It is empty, never null, when
+	// there are none.
+	UnreleasedDependents []ReportDependent `json:"unreleased_dependents"`
 	// Changes are the files written, or that would be written in a dry run.
 	Changes []ReportChange `json:"changes"`
 	// Base is the branch the release pull request merges into, and Branch the release
@@ -103,9 +110,20 @@ type ReportRelease struct {
 	Level        int    `json:"level"`
 	// Tree is the git tree hash of the module directory in the release commit.
 	Tree string `json:"tree"`
-	// Reason is "changed" or "cascade".
+	// Reason is "changed", "cascade" or "override", the reason of a module released only
+	// because it was forced.
 	Reason string `json:"reason"`
 	Notes  string `json:"notes"`
+}
+
+// ReportDependent is a module that requires a forced module without releasing with it.
+type ReportDependent struct {
+	// Path is the dependent's directory.
+	Path string `json:"path"`
+	// Requires is the directory of the forced module.
+	Requires string `json:"requires"`
+	// Version is the version of the forced module the dependent requires.
+	Version string `json:"version"`
 }
 
 // ReportSkip is a changed module left out of the release.
@@ -167,11 +185,13 @@ func Command(d CommandDeps) *spec.Command {
 			"authenticates.\n" +
 			"With --no-pr, write the release to the working tree instead and leave the commit\n" +
 			"to the caller.\n" +
+			"--force releases the modules it names as a new patch version although they have\n" +
+			"no changes, which is the remedy for a released version that cannot be used.\n" +
 			"A version entering a new major version of 2 or higher moves the module to the\n" +
 			"path of that major and rewrites its dependents, once confirmed, or with --migrate.\n" +
 			"With --dry-run, print the plan, the diff of every file, the commit and the pull\n" +
 			"request instead of changing anything.",
-		Flags: []spec.Flag{NoPRFlag, BaseFlag, YesFlag, BumpFlag, SkipFlag, MigrateFlag, NotesFlag, output.DryRunFlag, output.JSONFlag},
+		Flags: []spec.Flag{NoPRFlag, BaseFlag, YesFlag, BumpFlag, SkipFlag, ForceFlag, MigrateFlag, NotesFlag, output.DryRunFlag, output.JSONFlag},
 		Run: func(_ context.Context, inv *spec.Invocation) error {
 			p := output.PrinterFor(inv)
 			rep, err := run(d, inv)
@@ -193,6 +213,15 @@ func run(d CommandDeps, inv *spec.Invocation) (Report, error) {
 	answers, err := answersOf(inv, dir)
 	if err != nil {
 		return Report{}, err
+	}
+	force := splitList(ForceFlag.Get(inv))
+	if raw := ForceFlag.Get(inv); raw != "" && len(force) == 0 {
+		return Report{}, &output.Error{Code: CodeUsage, Message: fmt.Sprintf("--force %q names no module", raw)}
+	}
+	for _, m := range force {
+		if slices.Contains(answers.Skip, m) {
+			return Report{}, &output.Error{Code: CodeUsage, Message: fmt.Sprintf("%s is both forced and skipped", m)}
+		}
 	}
 	runner := d.Run
 	if runner == nil {
@@ -220,7 +249,7 @@ func run(d CommandDeps, inv *spec.Invocation) (Report, error) {
 	}
 	_, dry := fx.(*output.DryRun)
 	if NoPRFlag.Get(inv) {
-		res, err := Prepare(deps, Options{})
+		res, err := Prepare(deps, Options{Force: force})
 		if err != nil {
 			return Report{}, classify(err)
 		}
@@ -232,7 +261,7 @@ func run(d CommandDeps, inv *spec.Invocation) (Report, error) {
 		newForge = NewGitHub
 	}
 	gh := func() (forge.Forge, error) { return newForge(dir, runner, getenv) }
-	op, err := Open(OpenDeps{Deps: deps, Changes: w.Changes, Forge: gh, Effects: fx}, OpenOptions{Base: BaseFlag.Get(inv)})
+	op, err := Open(OpenDeps{Deps: deps, Changes: w.Changes, Forge: gh, Effects: fx}, OpenOptions{Options: Options{Force: force}, Base: BaseFlag.Get(inv)})
 	if err != nil {
 		return Report{}, classify(err)
 	}
@@ -251,12 +280,16 @@ func run(d CommandDeps, inv *spec.Invocation) (Report, error) {
 // reportOf returns the report of res, whose writer wrote changes, or in a dry run would
 // have.
 func reportOf(res Result, changes []Change, dry bool) Report {
-	rep := Report{Head: res.Head, DryRun: dry, Releases: []ReportRelease{}, Skipped: []ReportSkip{}, Changes: []ReportChange{}}
+	rep := Report{Head: res.Head, DryRun: dry, Releases: []ReportRelease{}, Skipped: []ReportSkip{},
+		UnreleasedDependents: []ReportDependent{}, Changes: []ReportChange{}}
 	for _, s := range res.Skipped {
 		rep.Skipped = append(rep.Skipped, ReportSkip(s))
 	}
 	if len(res.Releases) == 0 {
 		return rep
+	}
+	for _, u := range res.Unreleased {
+		rep.UnreleasedDependents = append(rep.UnreleasedDependents, ReportDependent{Path: u.Dir, Requires: u.Requires, Version: u.Version})
 	}
 	trees := treesOf(changes)
 	for _, r := range res.Releases {
@@ -375,6 +408,9 @@ func (r Report) human(w io.Writer) error {
 	}
 	for _, s := range r.Skipped {
 		fmt.Fprintf(&b, "skipped %s: %s\n", s.Path, s.Reason)
+	}
+	for _, u := range r.UnreleasedDependents {
+		fmt.Fprintf(&b, "not released: %s still requires %s %s\n", u.Path, u.Requires, u.Version)
 	}
 	for _, c := range r.Changes {
 		b.WriteString(c.Diff)
