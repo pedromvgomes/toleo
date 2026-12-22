@@ -411,6 +411,30 @@ func TestPinRefusesAReleasingModuleThatRequiresAModuleDistributedAsAssets(t *tes
 	}
 }
 
+func TestPinRefusesARequireOfAModuleDistributedAsAssetsThatTidyAdds(t *testing.T) {
+	fsys := tree()
+	cfg := treeConfig()
+	cfg.Modules[0].Distribution = config.DistributionAssets
+	cfg.Modules[2].Distribution = config.DistributionAssets
+	us := units()[:1]
+	us[0].Distribution = config.DistributionAssets
+	f := &fakeTidy{tidy: appendTo("go.mod", "\nrequire example.com/c v0.1.0\n")}
+	_, err := tidyPrepare(t, fsys, cfg, us, f, t.TempDir(), nil).Pin(fsys)
+	var oe *output.Error
+	if !errors.As(err, &oe) || oe.Code != CodeTidy || !strings.Contains(oe.Message, "a (example.com/a) requires example.com/c") {
+		t.Errorf("err = %v, want a tidy error naming a and c", err)
+	}
+}
+
+func TestPinFailsOnAGoModTidyLeavesUnparsable(t *testing.T) {
+	fsys := tree()
+	f := &fakeTidy{tidy: appendTo("go.mod", "require (\n")}
+	_, err := tidyPrepare(t, fsys, treeConfig(), units()[:1], f, t.TempDir(), nil).Pin(fsys)
+	if err == nil || !strings.HasPrefix(err.Error(), "tidy a: ") {
+		t.Errorf("err = %v, want a parse failure of a", err)
+	}
+}
+
 func TestPinLeavesAModuleWithAReplaceDirectiveUntidied(t *testing.T) {
 	fsys := tree()
 	fsys["b/go.mod"] = &fstest.MapFile{Data: append(fsys["b/go.mod"].Data, "\nreplace example.com/c => ../c\n"...)}

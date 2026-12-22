@@ -19,6 +19,7 @@ import (
 	"github.com/pedromvgomes/toleo/internal/language"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/workspace"
+	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"
 )
 
@@ -65,9 +66,7 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 		}
 		for _, r := range m.Requires {
 			if assets[r.Path] {
-				return nil, &output.Error{Code: CodeTidy, Message: fmt.Sprintf(
-					"%s (%s) requires %s, which is distributed as assets: the go command cannot resolve it, so %s cannot be tidied",
-					u.Dir, u.Name, r.Path, u.Dir)}
+				return nil, assetsRequired(u, r.Path)
 			}
 		}
 	}
@@ -115,7 +114,7 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 		}
 		below = nil
 		for _, u := range units[:n] {
-			p, err := s.tidyUnit(ctx, staged, tree, u, env, planned, releasing, &changes)
+			p, err := s.tidyUnit(ctx, staged, tree, u, env, planned, assets, releasing, &changes)
 			if err != nil {
 				return nil, err
 			}
@@ -126,6 +125,14 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 		units = units[n:]
 	}
 	return slices.DeleteFunc(changes, func(c language.Change) bool { return bytes.Equal(c.Before, c.After) }), nil
+}
+
+// assetsRequired is the error of u requiring the module at path, which is
+// distributed as assets.
+func assetsRequired(u language.Unit, path string) error {
+	return &output.Error{Code: CodeTidy, Message: fmt.Sprintf(
+		"%s (%s) requires %s, which is distributed as assets: the go command cannot resolve it, so %s cannot be tidied",
+		u.Dir, u.Name, path, u.Dir)}
 }
 
 // untidyable reports whether a unit's go.mod carries a replace directive or a
@@ -167,9 +174,10 @@ func removeAll(dir string) error {
 // tidyUnit copies u into tree, runs go mod tidy in it with env, records the
 // go.mod and go.sum it leaves in changes and returns u's planned version as
 // a file proxy serves it. planned maps the path of each releasing module the go
-// command resolves to its planned version, and releasing is the GONOSUMDB
-// pattern list naming them.
-func (s *session) tidyUnit(ctx context.Context, staged fs.FS, tree string, u language.Unit, env []string, planned map[string]string, releasing string, changes *[]language.Change) (gosum.Planned, error) {
+// command resolves to its planned version, assets holds the paths of the modules
+// distributed as assets, which the tidied go.mod must not require, and releasing
+// is the GONOSUMDB pattern list naming the planned ones.
+func (s *session) tidyUnit(ctx context.Context, staged fs.FS, tree string, u language.Unit, env []string, planned map[string]string, assets map[string]bool, releasing string, changes *[]language.Change) (gosum.Planned, error) {
 	goMod, goSum := path.Join(u.Dir, "go.mod"), path.Join(u.Dir, "go.sum")
 	before, err := copyModule(staged, s.files, *changes, u.Dir, tree, goMod, goSum)
 	if err != nil {
@@ -192,6 +200,15 @@ func (s *session) tidyUnit(ctx context.Context, staged fs.FS, tree string, u lan
 	mod, err := fs.ReadFile(tidied, goMod)
 	if err != nil {
 		return gosum.Planned{}, fmt.Errorf("tidy %s: %w", u.Dir, err)
+	}
+	parsed, err := modfile.Parse(goMod, mod, nil)
+	if err != nil {
+		return gosum.Planned{}, fmt.Errorf("tidy %s: %w", u.Dir, err)
+	}
+	for _, r := range parsed.Require {
+		if assets[r.Mod.Path] {
+			return gosum.Planned{}, assetsRequired(u, r.Mod.Path)
+		}
 	}
 	*changes = record(*changes, goMod, before[goMod], mod)
 	sum, err := fs.ReadFile(tidied, goSum)
