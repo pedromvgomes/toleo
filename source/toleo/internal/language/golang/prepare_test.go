@@ -289,6 +289,31 @@ func TestSealRewritesOnlyTheLinesThatAreThere(t *testing.T) {
 	}
 }
 
+// A go.sum holds lines of modules its go.mod reaches only through another requirement.
+func TestSealRewritesTheLinesOfAModuleRequiredOnlyTransitively(t *testing.T) {
+	const stale = "example.com/a v0.2.0/go.mod h1:stale=\n"
+	fsys := tree()
+	fsys["c/go.mod"] = &fstest.MapFile{Data: []byte("module example.com/c\n\ngo 1.26\n\nrequire example.com/b v0.1.0\n")}
+	fsys["b/go.sum"] = &fstest.MapFile{Data: []byte(stale)}
+	fsys["c/go.sum"] = &fstest.MapFile{Data: []byte(stale)}
+	ft := newFakeTree(t)
+	session := prepare(t, fsys, treeConfig(), units())
+
+	after := map[string]string{}
+	for _, u := range units() {
+		changes, err := session.Seal([]language.Unit{u}, ft)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range changes {
+			after[c.File] = string(c.After)
+		}
+	}
+	if want := after["b/go.sum"]; want == "" || after["c/go.sum"] != want {
+		t.Errorf("c/go.sum = %q, want the hash of a in b/go.sum %q", after["c/go.sum"], want)
+	}
+}
+
 func TestSealSkipsTheHashesOfAModuleDistributedAsAssets(t *testing.T) {
 	ft := newFakeTree(t)
 	us := units()
