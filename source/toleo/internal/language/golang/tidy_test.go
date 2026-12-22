@@ -503,6 +503,8 @@ func TestPinRefusesAGOPROXYEntryWhoseCredentialsAreNotEscaped(t *testing.T) {
 		{"https://ok.example/path, https://user:12/34@proxy.example|direct", "2"},
 		{"off||https://user:12?34@proxy.example", "3"},
 		{"user:12://34@proxy.example", "1"},
+		// Nothing precedes the delimiter, so the @ is past an empty host.
+		{"file:///srv/pa@ss", "1"},
 	} {
 		fsys := tree()
 		f := &fakeTidy{}
@@ -793,7 +795,8 @@ func TestPinKeepsForSealOnlyTheGoSumsWithALineOfAPlannedVersion(t *testing.T) {
 
 func TestPinHidesTheGoSumLinesOfPlannedVersionsFromTidy(t *testing.T) {
 	const kept = "example.com/a v0.1.0/go.mod h1:old=\nexample.com/ext v1.0.0 h1:x=\n"
-	const base = "example.com/a v0.2.0 h1:z=\nexample.com/a v0.2.0/go.mod h1:m=\n" + kept
+	// A line naming a planned version is hidden even when it holds no hash.
+	const base = "example.com/a v0.2.0 h1:z=\nexample.com/a v0.2.0/go.mod h1:m=\nexample.com/a v0.2.0\n" + kept
 	fsys := tree()
 	fsys["b/go.sum"] = &fstest.MapFile{Data: []byte(base)}
 	var seen string
