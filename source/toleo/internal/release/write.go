@@ -79,7 +79,7 @@ func (osFiles) WriteFile(name string, data []byte, perm fs.FileMode) error {
 }
 
 func (osFiles) CreateFile(name string, data []byte, perm fs.FileMode) error {
-	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	f, err := os.OpenFile(filepath.Clean(name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
 		return err
 	}
