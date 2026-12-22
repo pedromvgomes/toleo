@@ -276,16 +276,16 @@ func TestPinCopiesOnlyTheModulesOwnRegularFiles(t *testing.T) {
 }
 
 // assetsRelease is tree and treeConfig with a module at dir distributed as
-// assets and requiring a and b, and the units releasing a, it and b, the module
-// distributed as assets at a's level.
+// assets and requiring a and b, and the units releasing a, b and it, in level
+// order.
 func assetsRelease(dir, name string) (fstest.MapFS, config.Config, []language.Unit) {
 	fsys := tree()
 	fsys[path.Join(dir, "go.mod")] = &fstest.MapFile{Data: []byte("module " + name + "\n\ngo 1.26\n\nrequire (\n\texample.com/a v0.1.0\n\texample.com/b v0.1.0\n)\n")}
 	cfg := treeConfig()
 	cfg.Modules = append(cfg.Modules, config.Module{Path: dir, Language: config.LanguageGo, Distribution: config.DistributionAssets, TagPrefix: "x/"})
 	all := units()
-	d := language.Unit{Dir: dir, Name: name, Version: "v0.2.0", Language: config.LanguageGo, Distribution: config.DistributionAssets}
-	return fsys, cfg, []language.Unit{all[0], d, all[1]}
+	d := language.Unit{Dir: dir, Name: name, Version: "v0.2.0", Level: 2, Language: config.LanguageGo, Distribution: config.DistributionAssets}
+	return fsys, cfg, []language.Unit{all[0], all[1], d}
 }
 
 func TestPinTidiesAModuleDistributedAsAssetsWithoutServingOrExemptingIt(t *testing.T) {
@@ -326,11 +326,11 @@ func TestPinTidiesAModuleDistributedAsAssetsWithoutServingOrExemptingIt(t *testi
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(f.calls) != 3 || !strings.Contains(f.calls[1].goMod, "module "+tt.module+"\n") {
-				t.Fatalf("calls = %+v, want a, the assets module and b", f.calls)
+			if len(f.calls) != 3 || !strings.Contains(f.calls[2].goMod, "module "+tt.module+"\n") {
+				t.Fatalf("calls = %+v, want a, b and the assets module", f.calls)
 			}
-			// Only b's tidy, above a, sees anything served.
-			if want := []string{"example.com/a/@v/v0.2.0.mod"}; !slices.Equal(served, want) {
+			// b's tidy sees a served, and the assets module's sees a and b.
+			if want := []string{"example.com/a/@v/v0.2.0.mod", "example.com/a/@v/v0.2.0.mod", "example.com/b/@v/v0.2.0.mod"}; !slices.Equal(served, want) {
 				t.Errorf("served %q, want %q", served, want)
 			}
 			got := changes[len(changes)-1]
@@ -344,7 +344,7 @@ func TestPinTidiesAModuleDistributedAsAssetsWithoutServingOrExemptingIt(t *testi
 func TestPinTidiesAReleaseOfOnlyAModuleDistributedAsAssetsWithNothingServed(t *testing.T) {
 	fsys, cfg, us := assetsRelease(".", "example.com")
 	f := &fakeTidy{}
-	if _, err := tidyPrepare(t, fsys, cfg, us[1:2], f, t.TempDir(), nil).Pin(fsys); err != nil {
+	if _, err := tidyPrepare(t, fsys, cfg, us[2:], f, t.TempDir(), nil).Pin(fsys); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.calls) != 1 {
@@ -569,6 +569,20 @@ func TestPinTidiesTheUnitsOfOneLevelWithoutServingEachOther(t *testing.T) {
 	}
 	if len(f.calls) != 2 || filepath.Base(f.calls[1].cmd.Dir) != "d" || f.calls[1].proxied != "" {
 		t.Errorf("calls = %+v, want d tidied after a with a not yet served", f.calls)
+	}
+
+	const line = "example.com/a v0.2.0 h1:x="
+	f = &fakeTidy{tidy: func(dir string) ([]byte, error) {
+		if filepath.Base(dir) != "d" {
+			return nil, nil
+		}
+		return appendTo("go.sum", line+"\n")(dir)
+	}}
+	_, err := tidyPrepare(t, fsys, cfg, us, f, t.TempDir(), nil).Pin(fsys)
+	var oe *output.Error
+	if !errors.As(err, &oe) || oe.Code != CodeTidy || !strings.Contains(oe.Message, `go mod tidy in d adds "`+line+`"`) ||
+		!strings.Contains(oe.Message, "d imports the releasing module example.com/a, which its go.mod did not require") {
+		t.Errorf("err = %v, want a tidy error naming d, the line and the unrequired a", err)
 	}
 }
 

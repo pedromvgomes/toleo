@@ -87,7 +87,6 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 	planned := map[string]string{}
 	for _, u := range resolvable(units) {
 		mods = append(mods, u.Name)
-		planned[u.Name] = u.Version
 	}
 	env := []string{"GOWORK=off", "GOMODCACHE=" + filepath.Join(work, tidyCache)}
 	vars, err := proxyEnv(work, "-mod=mod -modcacherw", mods, s.getenv)
@@ -111,6 +110,9 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 		}
 		if err := gosum.SeedProxy(work, below, os.DirFS(tree)); err != nil {
 			return nil, err
+		}
+		for _, p := range below {
+			planned[p.Path] = p.Version
 		}
 		below = nil
 		for _, u := range units[:n] {
@@ -173,8 +175,8 @@ func removeAll(dir string) error {
 
 // tidyUnit copies u into tree, runs go mod tidy in it with env, records the
 // go.mod and go.sum it leaves in changes and returns u's planned version as
-// a file proxy serves it. planned maps the path of each releasing module the go
-// command resolves to its planned version, assets holds the paths of the modules
+// a file proxy serves it. planned maps the path of each releasing module the
+// proxy serves to the planned version it serves, assets holds the paths of the modules
 // distributed as assets, which the tidied go.mod must not require, and releasing
 // is the GONOSUMDB pattern list naming the planned ones.
 func (s *session) tidyUnit(ctx context.Context, staged fs.FS, tree string, u language.Unit, env []string, planned map[string]string, assets map[string]bool, releasing string, changes *[]language.Change) (gosum.Planned, error) {
@@ -232,9 +234,10 @@ func (s *session) tidyUnit(ctx context.Context, staged fs.FS, tree string, u lan
 // of a releasing module other than its planned one, or for any module under a
 // releasing module's path. releasing is the pattern list GONOSUMDB holds, and
 // the go command matches it by path prefix, so it checks such a line against
-// neither the checksum database nor the base go.sum: only the planned
-// versions, which the file proxy serves from the release itself, need no such
-// check. A line the base go.sum already holds is one the go command verified
+// neither the checksum database nor the base go.sum: only the versions in
+// planned, which the file proxy serves from the release itself, need no such
+// check. A releasing module outside planned is not ordered below u, so any
+// version of it comes from elsewhere. A line the base go.sum already holds is one the go command verified
 // the download against.
 func checkAddedSums(u language.Unit, before, after []byte, planned map[string]string, releasing string) error {
 	had := map[string]bool{}
@@ -251,6 +254,11 @@ func checkAddedSums(u language.Unit, before, after []byte, planned map[string]st
 		if !ok {
 			if !module.MatchPrefixPatterns(releasing, f[0]) {
 				continue
+			}
+			if slices.Contains(strings.Split(releasing, ","), f[0]) {
+				return &output.Error{Code: CodeTidy, Message: fmt.Sprintf(
+					"go mod tidy in %s adds %q to its go.sum: %s imports the releasing module %s, which its go.mod did not require, so it was not ordered below %s and its planned version was not served; add the require to the go.mod of %s on the base branch and release again",
+					u.Dir, line, u.Dir, f[0], u.Dir, u.Dir)}
 			}
 			return &output.Error{Code: CodeTidy, Message: fmt.Sprintf(
 				"go mod tidy in %s adds %q to its go.sum: %s sits under the path of a releasing module, so the checksum database is not consulted for it and nothing is written; release %s as well, or commit that go.sum line, verified against the checksum database, to its go.sum on the base branch first",
