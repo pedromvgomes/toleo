@@ -136,6 +136,13 @@ func (f *faults) WriteFile(name string, data []byte, perm fs.FileMode) error {
 	return f.osFiles.WriteFile(name, data, perm)
 }
 
+func (f *faults) CreateFile(name string, data []byte, perm fs.FileMode) error {
+	if err := f.hit("CreateFile", name); err != nil {
+		return err
+	}
+	return f.osFiles.CreateFile(name, data, perm)
+}
+
 func (f *faults) Rename(oldpath, newpath string) error {
 	if err := f.hit("Rename", newpath); err != nil {
 		return err
@@ -923,8 +930,8 @@ func TestWriteFailsWhenAWorkingTreeFileCannotBeRead(t *testing.T) {
 
 func TestWriteLeavesNothingBehindWhenAFileCannotBeWritten(t *testing.T) {
 	for name, fail := range map[string]map[string]string{
-		"go.mod":         {"WriteFile": "libs/c/go.mod" + tempSuffix},
-		"plan":           {"WriteFile": "release.yaml" + tempSuffix},
+		"go.mod":         {"CreateFile": "libs/c/go.mod" + tempSuffix},
+		"plan":           {"CreateFile": "release.yaml" + tempSuffix},
 		"plan directory": {"Mkdir": ".toleo"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -943,6 +950,46 @@ func TestWriteLeavesNothingBehindWhenAFileCannotBeWritten(t *testing.T) {
 				t.Errorf("plan directory left behind: %v", err)
 			}
 		})
+	}
+}
+
+func TestWriteDoesNotWriteThroughASymlinkAtATemporaryName(t *testing.T) {
+	r := releaseRepo(t)
+	target := filepath.Join(t.TempDir(), "outside")
+	if err := os.WriteFile(target, []byte("keep\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := "libs/a/" + changelogName + tempSuffix
+	if err := os.Symlink(target, filepath.Join(r.Path(), filepath.FromSlash(link))); err != nil {
+		t.Fatal(err)
+	}
+	r.Commit("chore: link", ".")
+
+	err := newTestWriter(r, nil, nil, output.Real{}).Write(preparedAt(t, r, releases()))
+	if !errors.Is(err, fs.ErrExist) {
+		t.Errorf("err = %v, want the temporary name refused", err)
+	}
+	if data, err := os.ReadFile(target); err != nil || string(data) != "keep\n" {
+		t.Errorf("target = %q, %v, want it unchanged", data, err)
+	}
+	assertUntouched(t, r)
+}
+
+type brokenFile struct{}
+
+func (brokenFile) Write([]byte) (int, error) { return 0, errInjected }
+func (brokenFile) Close() error              { return nil }
+
+func TestANewFileThatCannotBeFilledIsRemoved(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "new")
+	if err := os.WriteFile(name, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := fill(brokenFile{}, name, []byte("x")); !errors.Is(err, errInjected) {
+		t.Errorf("err = %v, want the injected failure", err)
+	}
+	if _, err := os.Stat(name); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("file left behind: %v", err)
 	}
 }
 

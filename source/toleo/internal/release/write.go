@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -61,6 +62,8 @@ func (e *GuardError) Error() string {
 // files is the operating system as a [Writer] uses it. Every path is an OS path.
 type files interface {
 	WriteFile(name string, data []byte, perm fs.FileMode) error
+	// CreateFile writes data to a new file, and fails when name exists, a symlink included.
+	CreateFile(name string, data []byte, perm fs.FileMode) error
 	Rename(oldpath, newpath string) error
 	Remove(name string) error
 	Mkdir(name string, perm fs.FileMode) error
@@ -73,6 +76,24 @@ type osFiles struct{}
 
 func (osFiles) WriteFile(name string, data []byte, perm fs.FileMode) error {
 	return os.WriteFile(name, data, perm)
+}
+
+func (osFiles) CreateFile(name string, data []byte, perm fs.FileMode) error {
+	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	if err != nil {
+		return err
+	}
+	return fill(f, name, data)
+}
+
+// fill writes data to f, the new file at name, and closes it, removing the file when
+// either fails.
+func fill(f io.WriteCloser, name string, data []byte) error {
+	_, err := f.Write(data)
+	if err = errors.Join(err, f.Close()); err != nil {
+		return errors.Join(err, os.Remove(name))
+	}
+	return nil
 }
 func (osFiles) Rename(oldpath, newpath string) error          { return os.Rename(oldpath, newpath) }
 func (osFiles) Remove(name string) error                      { return os.Remove(name) }
@@ -584,7 +605,7 @@ func (w *Writer) apply(changes []Change) error {
 			if info, err := fs.Stat(w.fsys, c.File); err == nil && c.Before != nil {
 				perm = info.Mode().Perm()
 			}
-			if err := w.files.WriteFile(w.abs(c.File)+tempSuffix, c.After, perm); err != nil {
+			if err := w.files.CreateFile(w.abs(c.File)+tempSuffix, c.After, perm); err != nil {
 				return err
 			}
 			written = append(written, c)
