@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -139,7 +138,12 @@ func SumTidyRunner(ctx context.Context, c language.Cmd) ([]byte, error) {
 			siblings = strings.Split(v, ",")
 		}
 	}
-	data, err := os.ReadFile(filepath.Join(c.Dir, "go.mod"))
+	root, err := os.OpenRoot(c.Dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	data, err := root.ReadFile("go.mod")
 	if err != nil {
 		return nil, err
 	}
@@ -160,8 +164,7 @@ func SumTidyRunner(ctx context.Context, c language.Cmd) ([]byte, error) {
 	if len(required) == 0 {
 		return nil, nil
 	}
-	sum := filepath.Join(c.Dir, "go.sum")
-	before, err := os.ReadFile(sum)
+	before, err := root.ReadFile("go.sum")
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
@@ -181,5 +184,5 @@ func SumTidyRunner(ctx context.Context, c language.Cmd) ([]byte, error) {
 		lines = append(lines, key+" "+h)
 	}
 	slices.Sort(lines)
-	return nil, os.WriteFile(sum, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	return nil, root.WriteFile("go.sum", []byte(strings.Join(lines, "\n")+"\n"), 0o600)
 }

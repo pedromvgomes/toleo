@@ -235,6 +235,9 @@ func TestSumTidyRunnerWritesTheLinesOfTheRequiredSiblings(t *testing.T) {
 	if err := tidy(); err == nil {
 		t.Error("tidy without a go.mod succeeded")
 	}
+	if _, err := SumTidyRunner(t.Context(), language.Cmd{Dir: filepath.Join(dir, "missing"), Args: []string{"mod", "tidy"}}); err == nil {
+		t.Error("tidy without a module directory succeeded")
+	}
 	write("go.mod", "require (\n")
 	if err := tidy(); err == nil {
 		t.Error("tidy of a malformed go.mod succeeded")
