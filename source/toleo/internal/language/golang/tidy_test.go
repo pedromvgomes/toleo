@@ -473,6 +473,18 @@ func TestPinFailsWithATidyErrorNamingTheUnitAndGosOutput(t *testing.T) {
 	}
 }
 
+func TestPinRedactsTheUserinfoOfAURLInGosDiagnostics(t *testing.T) {
+	const diag = "reading https://s3cr3t@proxy.example/x/@v/list: 500 Internal Server Error"
+	fsys := tree()
+	f := &fakeTidy{tidy: func(string) ([]byte, error) { return []byte(diag), errors.New(diag) }}
+	_, err := tidyPrepare(t, fsys, treeConfig(), units()[:1], f, t.TempDir(), nil).Pin(fsys)
+	var oe *output.Error
+	if !errors.As(err, &oe) || oe.Code != CodeTidy || strings.Contains(oe.Message, "s3cr3t") ||
+		strings.Count(oe.Message, "https://[redacted]@proxy.example/x/@v/list") != 2 {
+		t.Errorf("err = %v, want a tidy error naming the host without the token", err)
+	}
+}
+
 // readDirFailure is a tree whose directory fail cannot be listed.
 type readDirFailure struct {
 	fstest.MapFS

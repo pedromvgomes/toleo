@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -41,6 +42,10 @@ const (
 	tidyTree  = "tree"
 	tidyCache = "modcache"
 )
+
+// urlUserinfo matches the userinfo of a URL, which a GOPROXY uses to carry a
+// token and the go command repeats in its diagnostics.
+var urlUserinfo = regexp.MustCompile(`(://)[^/\s"@]+@`)
 
 // tidy runs go mod tidy in every releasing unit, whether distributed through a
 // registry or as assets, level by level, and returns pinned with go.mod and
@@ -195,7 +200,7 @@ func (s *session) tidyUnit(ctx context.Context, staged fs.FS, tree string, u lan
 		if diag := string(out) + err.Error(); strings.Contains(diag, "checksum mismatch") && strings.Contains(diag, "checksum database") {
 			msg += "\nA released version whose files differ from the checksum database cannot be fixed in place: when that module is part of this workspace, release it again with --force, together with every module that requires it; a module outside it needs a version its publisher has fixed"
 		}
-		return gosum.Planned{}, &output.Error{Code: CodeTidy, Message: msg}
+		return gosum.Planned{}, &output.Error{Code: CodeTidy, Message: urlUserinfo.ReplaceAllString(msg, "${1}[redacted]@")}
 	}
 
 	tidied := os.DirFS(tree)
