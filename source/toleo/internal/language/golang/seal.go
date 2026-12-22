@@ -8,7 +8,6 @@ import (
 	"slices"
 	"testing/fstest"
 
-	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/gosum"
 	"github.com/pedromvgomes/toleo/internal/language"
 )
@@ -18,30 +17,31 @@ import (
 // carry the hashes of the zips its file proxy served. Which lines a go.sum holds
 // is go mod tidy's decision, so none is inserted or removed, and a unit tidy
 // left no go.sum for is not rewritten. It then snapshots the tree with those
-// go.sum files and computes the hashes of the units' own planned versions from
-// it, as the go command computes them from the release commit. A unit
-// distributed as assets has no go.sum lines to compute.
+// go.sum files and the directories of the units the go command resolves, and
+// computes the hashes of their planned versions from it, as the go command
+// computes them from the release commit. A unit distributed as assets has no
+// go.sum lines to compute, so a level holding no other takes no snapshot.
 func (s *session) Seal(level []language.Unit, tree language.Tree) ([]language.Change, error) {
 	level = supported(level)
-	if len(level) == 0 {
-		return nil, nil
-	}
 	var changes []language.Change
-	paths := make([]string, len(level))
-	for i, u := range level {
-		paths[i] = u.Dir
+	for _, u := range level {
 		if c := s.rewriteSums(u); c != nil {
 			changes = append(changes, *c)
 		}
+	}
+	served := resolvable(level)
+	if len(served) == 0 {
+		return changes, nil
+	}
+	paths := make([]string, len(served))
+	for i, u := range served {
+		paths[i] = u.Dir
 	}
 	snap, err := tree.Snapshot(changes, paths)
 	if err != nil {
 		return nil, err
 	}
-	for _, u := range level {
-		if distribution(u) == config.DistributionAssets {
-			continue
-		}
+	for _, u := range served {
 		if s.entries[u.Dir], err = entry(snap, u); err != nil {
 			return nil, err
 		}

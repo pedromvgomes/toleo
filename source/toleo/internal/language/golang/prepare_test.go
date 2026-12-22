@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -338,6 +339,30 @@ func TestSealSkipsTheHashesOfAModuleDistributedAsAssets(t *testing.T) {
 	}
 	if changes, err := session.Seal(us[1:2], ft); err != nil || len(changes) != 0 {
 		t.Errorf("Seal = %+v, %v; a has no hashes", changes, err)
+	}
+}
+
+func TestSealTakesNoSnapshotOfALevelDistributedAsAssets(t *testing.T) {
+	ft := newFakeTree(t)
+	us := units()[:1]
+	us[0].Distribution = config.DistributionAssets
+	if _, err := prepare(t, tree(), treeConfig(), us).Seal(us, ft); err != nil {
+		t.Fatal(err)
+	}
+	if len(ft.paths) != 0 {
+		t.Errorf("snapshot paths = %v, want no snapshot", ft.paths)
+	}
+}
+
+func TestSealSnapshotsOnlyTheRegistryModulesOfALevel(t *testing.T) {
+	ft := newFakeTree(t)
+	us := units()[:2]
+	us[0].Distribution = config.DistributionAssets
+	if _, err := prepare(t, tree(), treeConfig(), us).Seal(us, ft); err != nil {
+		t.Fatal(err)
+	}
+	if len(ft.paths) != 1 || !slices.Equal(ft.paths[0], []string{"b"}) {
+		t.Errorf("snapshot paths = %v, want [[b]]", ft.paths)
 	}
 }
 
