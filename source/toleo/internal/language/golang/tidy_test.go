@@ -522,13 +522,18 @@ func TestPinRefusesAGOPROXYEntryWhoseCredentialsAreNotEscaped(t *testing.T) {
 		{"user:12://34@proxy.example", "1"},
 		// Nothing precedes the delimiter, so the @ is past an empty host.
 		{"file:///srv/pa@ss", "1"},
+		// No scheme or no host, so nothing marks where credentials would end.
+		{"/srv/tok123", "1"},
+		{"https:/tok123", "1"},
+		{"https:///tok123", "1"},
+		{"tok123", "1"},
 	} {
 		fsys := tree()
 		f := &fakeTidy{}
 		_, err := tidyPrepare(t, fsys, treeConfig(), units(), f, t.TempDir(), map[string]string{"GOPROXY": tt.goproxy}).Pin(fsys)
 		var oe *output.Error
 		// The whole message is compared, so it holds nothing of the entry.
-		want := "GOPROXY entry " + tt.index + " is not a valid URL: percent-encode any / ? # or @ in its credentials or path"
+		want := "GOPROXY entry " + tt.index + " is not a valid URL with a scheme and a host: percent-encode any / ? # or @ in its credentials or path"
 		if !errors.As(err, &oe) || oe.Code != language.CodeUsage || oe.Message != want || err.Error() != want {
 			t.Errorf("GOPROXY %q: err = %v, want the usage error %q", tt.goproxy, err, want)
 		}
@@ -547,15 +552,30 @@ func TestPinAcceptsAGOPROXYEntryWhoseCredentialsAreEscaped(t *testing.T) {
 	}
 }
 
+func TestPinAcceptsAGOPROXYEntryThatIsAFileURLOrAnHTTPSURLWithoutItsScheme(t *testing.T) {
+	for _, goproxy := range []string{"file:///srv/proxy", "proxy.example", "localhost:8080", "localhost/go"} {
+		fsys := tree()
+		if _, err := tidyPrepare(t, fsys, treeConfig(), units()[:1], &fakeTidy{}, t.TempDir(), map[string]string{"GOPROXY": goproxy}).Pin(fsys); err != nil {
+			t.Errorf("GOPROXY %q: %v", goproxy, err)
+		}
+	}
+}
+
 func TestPinRefusesAGOSUMDBURLWhoseCredentialsAreNotEscaped(t *testing.T) {
-	for _, url := range []string{"https://ci:ab/cd@sum.example", "https://ci:12/cd@sum.example"} {
+	for _, url := range []string{
+		"https://ci:ab/cd@sum.example",
+		"https://ci:12/cd@sum.example",
+		"sum.example/tok123",
+		"//sum.example/tok123",
+		"https:///tok123",
+	} {
 		gosumdb := "sum.example+01234567+AbC/d " + url
 		fsys := tree()
 		f := &fakeTidy{}
 		_, err := tidyPrepare(t, fsys, treeConfig(), units(), f, t.TempDir(), map[string]string{"GOSUMDB": gosumdb}).Pin(fsys)
 		var oe *output.Error
 		// The whole message is compared, so it holds nothing of the value.
-		want := "the URL in GOSUMDB is not valid: percent-encode any / ? # or @ in its credentials or path"
+		want := "the URL in GOSUMDB is not a valid URL with a scheme and a host: percent-encode any / ? # or @ in its credentials or path"
 		if !errors.As(err, &oe) || oe.Code != language.CodeUsage || oe.Message != want || err.Error() != want {
 			t.Errorf("GOSUMDB %q: err = %v, want the usage error %q", gosumdb, err, want)
 		}

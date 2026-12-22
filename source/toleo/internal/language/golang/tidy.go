@@ -154,9 +154,10 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 	return slices.DeleteFunc(changes, func(c language.Change) bool { return bytes.Equal(c.Before, c.After) }), nil
 }
 
-// checkGOPROXY refuses a GOPROXY entry that is not redactable. The go command
-// quotes such an entry as it is, credentials included, as it does the URL of
-// GOSUMDB. The error names the entry by its position alone, since the entry and
+// checkGOPROXY refuses a GOPROXY entry that is not redactable, read as the go
+// command reads it: one with a dot, colon or slash that is neither a URL nor an
+// absolute path is an https URL. The go command quotes an entry that is not
+// redactable as it is, credentials included, as it does the URL of GOSUMDB. The error names the entry by its position alone, since the entry and
 // the parse error both hold the credentials.
 func checkGOPROXY(goproxy string) error {
 	for i, entry := range strings.Split(strings.ReplaceAll(goproxy, "|", ","), ",") {
@@ -164,9 +165,12 @@ func checkGOPROXY(goproxy string) error {
 		if entry == "" || entry == "direct" || entry == "off" {
 			continue
 		}
+		if strings.ContainsAny(entry, ".:/") && !strings.Contains(entry, ":/") {
+			entry = "https://" + entry
+		}
 		if !redactable(entry) {
 			return &output.Error{Code: language.CodeUsage, Message: fmt.Sprintf(
-				"GOPROXY entry %d is not a valid URL: percent-encode any / ? # or @ in its credentials or path", i+1)}
+				"GOPROXY entry %d is not a valid URL with a scheme and a host: percent-encode any / ? # or @ in its credentials or path", i+1)}
 		}
 	}
 	return nil
@@ -178,19 +182,24 @@ func checkGOPROXY(goproxy string) error {
 // both hold the credentials.
 func checkGOSUMDB(gosumdb string) error {
 	if f := strings.Fields(gosumdb); len(f) > 1 && !redactable(f[1]) {
-		return &output.Error{Code: language.CodeUsage, Message: "the URL in GOSUMDB is not valid: percent-encode any / ? # or @ in its credentials or path"}
+		return &output.Error{Code: language.CodeUsage, Message: "the URL in GOSUMDB is not a valid URL with a scheme and a host: percent-encode any / ? # or @ in its credentials or path"}
 	}
 	return nil
 }
 
-// redactable reports whether s parses as a URL and holds no @ past its host, as
-// one with an unescaped delimiter in its credentials does: urlWithHost cannot
-// tell those credentials from the host.
+// redactable reports whether s is a URL with a scheme:// prefix and a host, or
+// a file URL, that holds no @ past its host, as one with an unescaped delimiter
+// in its credentials does. urlWithHost cannot tell the credentials of any other
+// value from its host.
 func redactable(s string) bool {
-	_, err := url.Parse(s)
-	rest := strings.TrimPrefix(s, urlScheme.FindString(s))
+	u, err := url.Parse(s)
+	scheme := urlScheme.FindString(s)
+	if err != nil || scheme == "" || u.Hostname() == "" && u.Scheme != "file" {
+		return false
+	}
+	rest := s[len(scheme):]
 	end := strings.IndexAny(rest, "/?#")
-	return err == nil && (end < 0 || !strings.Contains(rest[end:], "@"))
+	return end < 0 || !strings.Contains(rest[end:], "@")
 }
 
 // assetsRequired is the error of u requiring the module at path, which is
