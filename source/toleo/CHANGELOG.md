@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.6.1 - 2026-12-22
+
+### Fixes
+
+- **release:** keep every released go.sum tidy (#190) (f47676f)
+
+### Other changes
+
+- **deps:** bump golang.org/x/mod from 0.43.0 to 0.44.0 in /source/toleo (#188) (c2a14a5)
+
 ## v0.6.0 - 2026-12-19
 
 ### Features
