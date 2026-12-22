@@ -538,7 +538,8 @@ func (sc *scratch) commit(changes []Change) (string, error) {
 }
 
 // stage puts c's content in the index at c.File, filtered by the repository's attributes and
-// configuration as `git add` would, keeping the mode of a file the index already holds.
+// configuration as `git add` would, keeping the mode of a regular file the index already
+// holds. A symlink is replaced by a regular file.
 func (sc *scratch) stage(c Change) error {
 	blob := filepath.Join(sc.dir, "blob")
 	if err := sc.w.files.WriteFile(blob, c.After, filePerm); err != nil {
@@ -553,7 +554,7 @@ func (sc *scratch) stage(c Change) error {
 		return err
 	}
 	mode := regularMode
-	if f := strings.Fields(string(out)); len(f) > 0 {
+	if f := strings.Fields(string(out)); len(f) > 0 && strings.HasPrefix(f[0], "100") {
 		mode = f[0]
 	}
 	_, err = gitIn(sc.w.run, sc.dir, "update-index", "--add", "--cacheinfo",
@@ -599,10 +600,10 @@ func (w *Writer) apply(changes []Change) error {
 					return err
 				}
 			}
-			// A file keeps its permissions, so `git add` records the mode the tree hashes
-			// were computed with.
+			// A regular file keeps its permissions, and a symlink is replaced by a regular
+			// file, so `git add` records the mode the tree hashes were computed with.
 			perm := filePerm
-			if info, err := fs.Stat(w.fsys, c.File); err == nil && c.Before != nil {
+			if info, err := fs.Lstat(w.fsys, c.File); err == nil && info.Mode().IsRegular() && c.Before != nil {
 				perm = info.Mode().Perm()
 			}
 			if err := w.files.CreateFile(w.abs(c.File)+tempSuffix, c.After, perm); err != nil {
