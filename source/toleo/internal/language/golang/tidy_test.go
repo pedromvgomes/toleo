@@ -473,15 +473,58 @@ func TestPinFailsWithATidyErrorNamingTheUnitAndGosOutput(t *testing.T) {
 	}
 }
 
-func TestPinRedactsTheUserinfoOfAURLInGosDiagnostics(t *testing.T) {
-	const diag = "reading https://s3cr3t@proxy.example/x/@v/list: 500 Internal Server Error"
+func TestPinRedactsAURLInGosDiagnosticsToItsSchemeAndHost(t *testing.T) {
+	for _, tt := range []struct{ name, diag, want string }{
+		{"userinfo", "reading https://s3cr3t@proxy.example/x/@v/list: 500 Internal Server Error", "reading https://proxy.example/[redacted]: 500 Internal Server Error"},
+		{"userinfo holding an @", "reading https://user@s3cr3t:s3cr3t@proxy.example/x: 404 Not Found", "reading https://proxy.example/[redacted]: 404 Not Found"},
+		{"path token", "reading https://proxy.example:8080/s3cr3t/x/@v/list: 404 Not Found", "reading https://proxy.example:8080/[redacted]: 404 Not Found"},
+		{"query token", "(https://proxy.example?token=s3cr3t@s3cr3t), then", "(https://proxy.example/[redacted]), then"},
+		{"quoted", `Get "https://proxy.example/s3cr3t/x": EOF`, `Get "https://proxy.example/[redacted]": EOF`},
+		{"no path", "reading https://proxy.example: 404 Not Found", "reading https://proxy.example/[redacted]: 404 Not Found"},
+		{"no host", "reading file:///tmp/proxy/x/@v/list: no such file", "reading file:///tmp/proxy/x/@v/list: no such file"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fsys := tree()
+			f := &fakeTidy{tidy: func(string) ([]byte, error) { return []byte(tt.diag), errors.New(tt.diag) }}
+			_, err := tidyPrepare(t, fsys, treeConfig(), units()[:1], f, t.TempDir(), nil).Pin(fsys)
+			var oe *output.Error
+			if !errors.As(err, &oe) || oe.Code != CodeTidy || strings.Contains(oe.Message, "s3cr3t") ||
+				strings.Count(oe.Message, tt.want) != 2 {
+				t.Errorf("err = %v, want a tidy error holding %q twice", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestPinRefusesAGOPROXYEntryWhoseCredentialsAreNotEscaped(t *testing.T) {
+	for _, tt := range []struct{ goproxy, index string }{
+		{"https://user:pa/ss@proxy.example", "1"},
+		{"https://user:12/34@proxy.example", "1"},
+		{"https://ok.example/path, https://user:12/34@proxy.example|direct", "2"},
+		{"off||https://user:12?34@proxy.example", "3"},
+		{"user:12://34@proxy.example", "1"},
+	} {
+		fsys := tree()
+		f := &fakeTidy{}
+		_, err := tidyPrepare(t, fsys, treeConfig(), units(), f, t.TempDir(), map[string]string{"GOPROXY": tt.goproxy}).Pin(fsys)
+		var oe *output.Error
+		// The whole message is compared, so it holds nothing of the entry.
+		want := "GOPROXY entry " + tt.index + " is not a valid URL: percent-encode any / ? # or @ in its credentials or path"
+		if !errors.As(err, &oe) || oe.Code != language.CodeUsage || oe.Message != want || err.Error() != want {
+			t.Errorf("GOPROXY %q: err = %v, want the usage error %q", tt.goproxy, err, want)
+		}
+		if len(f.calls) != 0 {
+			t.Errorf("GOPROXY %q: go ran %d times, want none", tt.goproxy, len(f.calls))
+		}
+	}
+}
+
+func TestPinAcceptsAGOPROXYEntryWhoseCredentialsAreEscaped(t *testing.T) {
 	fsys := tree()
-	f := &fakeTidy{tidy: func(string) ([]byte, error) { return []byte(diag), errors.New(diag) }}
-	_, err := tidyPrepare(t, fsys, treeConfig(), units()[:1], f, t.TempDir(), nil).Pin(fsys)
-	var oe *output.Error
-	if !errors.As(err, &oe) || oe.Code != CodeTidy || strings.Contains(oe.Message, "s3cr3t") ||
-		strings.Count(oe.Message, "https://[redacted]@proxy.example/x/@v/list") != 2 {
-		t.Errorf("err = %v, want a tidy error naming the host without the token", err)
+	f := &fakeTidy{}
+	env := map[string]string{"GOPROXY": "https://user:pa%2Fss@proxy.example/go|proxy.example,direct"}
+	if _, err := tidyPrepare(t, fsys, treeConfig(), units()[:1], f, t.TempDir(), env).Pin(fsys); err != nil {
+		t.Fatal(err)
 	}
 }
 

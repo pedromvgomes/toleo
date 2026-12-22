@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -43,9 +44,15 @@ const (
 	tidyCache = "modcache"
 )
 
-// urlUserinfo matches the userinfo of a URL, which a GOPROXY uses to carry a
-// token and the go command repeats in its diagnostics.
-var urlUserinfo = regexp.MustCompile(`(://)[^/\s"@]+@`)
+var (
+	// urlWithHost matches a URL that has a host, which it captures. A GOPROXY can
+	// carry a token in its userinfo, path or query, and the go command repeats
+	// them in its diagnostics. The match ends before the punctuation that follows
+	// a URL in a sentence, such as the colon in front of a status.
+	urlWithHost = regexp.MustCompile(`(://)(?:[^/\s"?#]*@)?([^/\s"?#@]*[^/\s"?#@:,)])(?:[^\s"]*[^\s":,)])?`)
+	// urlScheme matches the scheme a URL starts with.
+	urlScheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
+)
 
 // tidy runs go mod tidy in every releasing unit, whether distributed through a
 // registry or as assets, level by level, and returns pinned with go.mod and
@@ -80,6 +87,9 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 		return pinned, nil
 	}
 
+	if err := checkGOPROXY(s.getenv("GOPROXY")); err != nil {
+		return nil, err
+	}
 	work, err := os.MkdirTemp(s.tempDir, tidyDirPattern)
 	if err != nil {
 		return nil, fmt.Errorf("tidy: %w", err)
@@ -132,6 +142,27 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 		units = units[n:]
 	}
 	return slices.DeleteFunc(changes, func(c language.Change) bool { return bytes.Equal(c.Before, c.After) }), nil
+}
+
+// checkGOPROXY refuses a GOPROXY entry that is not a valid URL, or that holds an
+// @ past its host, as one with an unescaped delimiter in its credentials does.
+// The go command quotes such an entry as it is, and urlWithHost cannot tell its
+// credentials from its host. The error names the entry by its position alone,
+// since the entry and the parse error both hold the credentials.
+func checkGOPROXY(goproxy string) error {
+	for i, entry := range strings.Split(strings.ReplaceAll(goproxy, "|", ","), ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" || entry == "direct" || entry == "off" {
+			continue
+		}
+		_, err := url.Parse(entry)
+		rest := strings.TrimPrefix(entry, urlScheme.FindString(entry))
+		if end := strings.IndexAny(rest, "/?#"); err != nil || end >= 0 && strings.Contains(rest[end:], "@") {
+			return &output.Error{Code: language.CodeUsage, Message: fmt.Sprintf(
+				"GOPROXY entry %d is not a valid URL: percent-encode any / ? # or @ in its credentials or path", i+1)}
+		}
+	}
+	return nil
 }
 
 // assetsRequired is the error of u requiring the module at path, which is
@@ -200,7 +231,7 @@ func (s *session) tidyUnit(ctx context.Context, staged fs.FS, tree string, u lan
 		if diag := string(out) + err.Error(); strings.Contains(diag, "checksum mismatch") && strings.Contains(diag, "checksum database") {
 			msg += "\nA released version whose files differ from the checksum database cannot be fixed in place: when that module is part of this workspace, release it again with --force, together with every module that requires it; a module outside it needs a version its publisher has fixed"
 		}
-		return gosum.Planned{}, &output.Error{Code: CodeTidy, Message: urlUserinfo.ReplaceAllString(msg, "${1}[redacted]@")}
+		return gosum.Planned{}, &output.Error{Code: CodeTidy, Message: urlWithHost.ReplaceAllString(msg, "${1}${2}/[redacted]")}
 	}
 
 	tidied := os.DirFS(tree)
