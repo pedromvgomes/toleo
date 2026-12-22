@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/gosum"
 	"github.com/pedromvgomes/toleo/internal/guard"
 	"github.com/pedromvgomes/toleo/internal/language"
@@ -40,26 +41,24 @@ const (
 	tidyCache = "modcache"
 )
 
-// tidy runs go mod tidy in every releasing unit the go command resolves, level
-// by level, and returns pinned with go.mod and go.sum as tidy leaves them.
-// Each unit is copied from staged with pinned applied into a temporary
-// directory, so tidy sees the pinned requires and nothing is written to the
-// working tree. A unit resolves the planned versions of the lower levels from
-// a file proxy seeded with them as tidied, and every other module from the
-// GOPROXY of the environment. A change that ends where it began is dropped.
+// tidy runs go mod tidy in every releasing unit, whether distributed through a
+// registry or as assets, level by level, and returns pinned with go.mod and
+// go.sum as tidy leaves them. Each unit is copied from staged with pinned
+// applied into a temporary directory, so tidy sees the pinned requires and
+// nothing is written to the working tree. A unit resolves the planned versions
+// of the registry units of the lower levels from a file proxy seeded with them
+// as tidied, and every other module from the GOPROXY of the environment. The go
+// command resolves no unit distributed as assets, so none is served by the
+// proxy, exempted from the checksum database or refused for a GONOPROXY or
+// GOPRIVATE pattern. A change that ends where it began is dropped.
 //
 // Only the files the release commit holds are copied, so an untracked or
 // ignored file that imports a package cannot make tidy keep a require that a
 // clean checkout of the release does not need.
 func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.Change) (_ []language.Change, err error) {
-	units := resolvable(s.units)
-	if len(units) == 0 {
-		return pinned, nil
-	}
+	units := s.units
 	assets := guard.Unpinned(*ws)
-	mods := make([]string, len(units))
-	planned := make(map[string]string, len(units))
-	for i, u := range units {
+	for _, u := range units {
 		m := ws.Module(u.Dir)
 		if m == nil {
 			return nil, fmt.Errorf("tidy %s: not a workspace module", u.Dir)
@@ -71,8 +70,6 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 					u.Dir, u.Name, r.Path, u.Dir)}
 			}
 		}
-		mods[i] = u.Name
-		planned[u.Name] = u.Version
 	}
 
 	if untidyable(ws, units) {
@@ -86,6 +83,12 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 	defer func() { err = errors.Join(err, removeAll(work)) }()
 	if err := checkProxyDir(work); err != nil {
 		return nil, err
+	}
+	var mods []string
+	planned := map[string]string{}
+	for _, u := range resolvable(units) {
+		mods = append(mods, u.Name)
+		planned[u.Name] = u.Version
 	}
 	env := []string{"GOWORK=off", "GOMODCACHE=" + filepath.Join(work, tidyCache)}
 	vars, err := proxyEnv(work, "-mod=mod -modcacherw", mods, s.getenv)
@@ -116,7 +119,9 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 			if err != nil {
 				return nil, err
 			}
-			below = append(below, p)
+			if distribution(u) == config.DistributionRegistry {
+				below = append(below, p)
+			}
 		}
 		units = units[n:]
 	}
@@ -161,9 +166,9 @@ func removeAll(dir string) error {
 
 // tidyUnit copies u into tree, runs go mod tidy in it with env, records the
 // go.mod and go.sum it leaves in changes and returns u's planned version as
-// the proxy serves it to the units above. planned maps each releasing module
-// path to its planned version, and releasing is the GONOSUMDB pattern list
-// naming them.
+// a file proxy serves it. planned maps the path of each releasing module the go
+// command resolves to its planned version, and releasing is the GONOSUMDB
+// pattern list naming them.
 func (s *session) tidyUnit(ctx context.Context, staged fs.FS, tree string, u language.Unit, env []string, planned map[string]string, releasing string, changes *[]language.Change) (gosum.Planned, error) {
 	goMod, goSum := path.Join(u.Dir, "go.mod"), path.Join(u.Dir, "go.sum")
 	before, err := copyModule(staged, s.files, *changes, u.Dir, tree, goMod, goSum)

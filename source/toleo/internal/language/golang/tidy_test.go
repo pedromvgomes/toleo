@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -274,25 +275,122 @@ func TestPinCopiesOnlyTheModulesOwnRegularFiles(t *testing.T) {
 	}
 }
 
-func TestPinDoesNotTidyAModuleDistributedAsAssets(t *testing.T) {
+// assetsRelease is tree and treeConfig with a module at dir distributed as
+// assets and requiring a and b, and the units releasing a, it and b, the module
+// distributed as assets at a's level.
+func assetsRelease(dir, name string) (fstest.MapFS, config.Config, []language.Unit) {
 	fsys := tree()
-	fsys["d/go.mod"] = &fstest.MapFile{Data: []byte("module example.com/d\n\ngo 1.26\n")}
+	fsys[path.Join(dir, "go.mod")] = &fstest.MapFile{Data: []byte("module " + name + "\n\ngo 1.26\n\nrequire (\n\texample.com/a v0.1.0\n\texample.com/b v0.1.0\n)\n")}
 	cfg := treeConfig()
-	cfg.Modules[0].Distribution = config.DistributionAssets
-	cfg.Modules = append(cfg.Modules, config.Module{Path: "d", Language: config.LanguageGo, Distribution: config.DistributionRegistry, TagPrefix: "d/"})
-	us := []language.Unit{units()[0], {Dir: "d", Name: "example.com/d", Version: "v0.1.0", Language: config.LanguageGo}}
-	us[0].Distribution = config.DistributionAssets
+	cfg.Modules = append(cfg.Modules, config.Module{Path: dir, Language: config.LanguageGo, Distribution: config.DistributionAssets, TagPrefix: "x/"})
+	all := units()
+	d := language.Unit{Dir: dir, Name: name, Version: "v0.2.0", Language: config.LanguageGo, Distribution: config.DistributionAssets}
+	return fsys, cfg, []language.Unit{all[0], d, all[1]}
+}
+
+func TestPinTidiesAModuleDistributedAsAssetsWithoutServingOrExemptingIt(t *testing.T) {
+	const sums = "example.com/a v0.2.0 h1:z=\nexample.com/ext v1.0.0 h1:x=\n"
+	for _, tt := range []struct{ name, dir, module, private string }{
+		{name: "a path GOPRIVATE covers", dir: "d", module: "example.com/d", private: "example.com/d"},
+		{name: "the repository root", dir: ".", module: "example.com"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fsys, cfg, us := assetsRelease(tt.dir, tt.module)
+			var served []string
+			f := &fakeTidy{}
+			f.tidy = func(dir string) ([]byte, error) {
+				call := f.calls[len(f.calls)-1]
+				if nosumdb, _ := envValue(call.cmd.Env, "GONOSUMDB"); nosumdb != strings.TrimSuffix("example.com/a,example.com/b,"+tt.private, ",") {
+					t.Errorf("GONOSUMDB = %q", nosumdb)
+				}
+				proxy, _ := envValue(call.cmd.Env, "GOPROXY")
+				root := strings.TrimPrefix(strings.Split(proxy, ",")[0], "file://")
+				found, err := filepath.Glob(filepath.Join(root, "example.com", "*", "@v", "*.mod"))
+				if err != nil {
+					return nil, err
+				}
+				atRoot, err := filepath.Glob(filepath.Join(root, "example.com", "@v", "*.mod"))
+				if err != nil {
+					return nil, err
+				}
+				for _, p := range append(found, atRoot...) {
+					rel, _ := filepath.Rel(root, p)
+					served = append(served, filepath.ToSlash(rel))
+				}
+				if strings.Contains(call.goMod, "module "+tt.module+"\n") {
+					return appendTo("go.sum", sums)(dir)
+				}
+				return nil, nil
+			}
+			changes, err := tidyPrepare(t, fsys, cfg, us, f, t.TempDir(), map[string]string{"GOPRIVATE": tt.private}).Pin(fsys)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(f.calls) != 3 || !strings.Contains(f.calls[1].goMod, "module "+tt.module+"\n") {
+				t.Fatalf("calls = %+v, want a, the assets module and b", f.calls)
+			}
+			// Only b's tidy, above a, sees anything served.
+			if want := []string{"example.com/a/@v/v0.2.0.mod"}; !slices.Equal(served, want) {
+				t.Errorf("served %q, want %q", served, want)
+			}
+			got := changes[len(changes)-1]
+			if got.File != path.Join(tt.dir, "go.sum") || string(got.After) != sums {
+				t.Errorf("last change = %s %q, want the go.sum of the assets module", got.File, got.After)
+			}
+		})
+	}
+}
+
+func TestPinTidiesAReleaseOfOnlyAModuleDistributedAsAssetsWithNothingServed(t *testing.T) {
+	fsys, cfg, us := assetsRelease(".", "example.com")
 	f := &fakeTidy{}
-	if _, err := tidyPrepare(t, fsys, cfg, us, f, t.TempDir(), nil).Pin(fsys); err != nil {
+	if _, err := tidyPrepare(t, fsys, cfg, us[1:2], f, t.TempDir(), nil).Pin(fsys); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.calls) != 1 || filepath.Base(f.calls[0].cmd.Dir) != "d" {
-		t.Errorf("go ran in %+v, want d alone", f.calls)
+	if len(f.calls) != 1 {
+		t.Fatalf("go ran %d times, want once", len(f.calls))
 	}
+	if nosumdb, _ := envValue(f.calls[0].cmd.Env, "GONOSUMDB"); nosumdb != "" || f.calls[0].proxied != "" {
+		t.Errorf("GONOSUMDB = %q, proxied = %q, want neither", nosumdb, f.calls[0].proxied)
+	}
+}
 
-	f = &fakeTidy{}
-	if changes, err := tidyPrepare(t, fsys, cfg, us[:1], f, t.TempDir(), nil).Pin(fsys); err != nil || len(changes) != 0 || len(f.calls) != 0 {
-		t.Errorf("Pin of a module distributed as assets = %+v, %v, go ran %d times", changes, err, len(f.calls))
+func TestPinRefusesAnUnplannedGoSumLineOfAReleasingModuleInAModuleDistributedAsAssets(t *testing.T) {
+	for _, line := range []string{"example.com/a/tools v0.3.0 h1:t=", "example.com/a v0.1.1 h1:z="} {
+		fsys, cfg, us := assetsRelease("d", "example.com/d")
+		f := &fakeTidy{}
+		f.tidy = func(dir string) ([]byte, error) {
+			if filepath.Base(dir) != "d" {
+				return nil, nil
+			}
+			return appendTo("go.sum", line+"\n")(dir)
+		}
+		_, err := tidyPrepare(t, fsys, cfg, us, f, t.TempDir(), nil).Pin(fsys)
+		var oe *output.Error
+		if !errors.As(err, &oe) || oe.Code != CodeTidy || !strings.Contains(oe.Message, `go mod tidy in d adds "`+line+`"`) {
+			t.Errorf("err = %v, want a tidy error naming d and %q", err, line)
+		}
+	}
+}
+
+func TestPinRefusesAModuleDistributedAsAssetsThatRequiresAnother(t *testing.T) {
+	fsys := tree()
+	cfg := treeConfig()
+	cfg.Modules[0].Distribution = config.DistributionAssets
+	cfg.Modules[1].Distribution = config.DistributionAssets
+	all := units()[:2]
+	all[0].Distribution = config.DistributionAssets
+	all[1].Distribution = config.DistributionAssets
+	for name, us := range map[string][]language.Unit{"a releasing sibling": all, "a sibling not releasing": all[1:]} {
+		f := &fakeTidy{}
+		_, err := tidyPrepare(t, fsys, cfg, us, f, t.TempDir(), nil).Pin(fsys)
+		var oe *output.Error
+		if !errors.As(err, &oe) || oe.Code != CodeTidy || !strings.Contains(oe.Message, "b (example.com/b) requires example.com/a") {
+			t.Errorf("%s: err = %v, want a tidy error naming b and a", name, err)
+		}
+		if len(f.calls) != 0 {
+			t.Errorf("%s: go ran %d times", name, len(f.calls))
+		}
 	}
 }
 

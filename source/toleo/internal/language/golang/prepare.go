@@ -54,10 +54,10 @@ type session struct {
 }
 
 // Pin sets every require of a releasing module in the go.mod files of the
-// releasing modules to its planned version, then tidies each releasing module
-// the go command resolves (see [session.tidy]). A module distributed as assets
-// has no go.sum lines, so a require of it keeps its version, and a releasing
-// module that requires one cannot be tidied.
+// releasing modules to its planned version, then tidies each releasing module,
+// one distributed as assets included (see [session.tidy]). A module distributed
+// as assets has no go.sum lines, so a require of it keeps its version, and a
+// releasing module that requires one cannot be tidied.
 func (s *session) Pin(staged fs.FS) ([]language.Change, error) {
 	if len(s.units) == 0 {
 		return nil, nil
