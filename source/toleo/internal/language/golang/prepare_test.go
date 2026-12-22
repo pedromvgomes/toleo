@@ -282,6 +282,7 @@ func TestSealRewritesOnlyTheLinesThatAreThere(t *testing.T) {
 	fsys := tree()
 	ft := newFakeTree(t)
 	fsys["a/go.sum"] = &fstest.MapFile{Data: []byte(other)}
+	fsys["b/go.mod"] = &fstest.MapFile{Data: []byte("module example.com/b\n\ngo 1.26\n")}
 	fsys["b/go.sum"] = &fstest.MapFile{Data: []byte("example.com/a v0.2.0/go.mod h1:stale=\n" + other)}
 	session := prepare(t, fsys, treeConfig(), units())
 	pin(t, session, fsys)
