@@ -283,8 +283,12 @@ func TestSealRewritesOnlyTheLinesThatAreThere(t *testing.T) {
 	ft := newFakeTree(t)
 	fsys["a/go.sum"] = &fstest.MapFile{Data: []byte(other)}
 	fsys["b/go.mod"] = &fstest.MapFile{Data: []byte("module example.com/b\n\ngo 1.26\n")}
-	fsys["b/go.sum"] = &fstest.MapFile{Data: []byte("example.com/a v0.2.0/go.mod h1:stale=\n" + other)}
-	session := prepare(t, fsys, treeConfig(), units())
+	session := tidyPrepare(t, fsys, treeConfig(), units(), &fakeTidy{tidy: func(dir string) ([]byte, error) {
+		if filepath.Base(dir) != "b" {
+			return nil, nil
+		}
+		return appendTo("go.sum", staleSum+other)(dir)
+	}}, t.TempDir(), nil)
 	pin(t, session, fsys)
 	if changes, err := session.Seal(units()[:1], ft); err != nil || len(changes) != 0 {
 		t.Fatalf("Seal of a = %+v, %v, want no changes", changes, err)
@@ -300,15 +304,43 @@ func TestSealRewritesOnlyTheLinesThatAreThere(t *testing.T) {
 	}
 }
 
+// The hashes tidy records are those of the release commit when the module has a LICENSE of its own.
+func TestSealLeavesAGoSumWhoseHashesAreTheReleaseCommitsAlone(t *testing.T) {
+	sum := staleSum
+	for _, changed := range []int{1, 0} {
+		fsys := tree()
+		ft := newFakeTree(t)
+		session := tidyPrepare(t, fsys, treeConfig(), units()[:2], &fakeTidy{tidy: func(dir string) ([]byte, error) {
+			if filepath.Base(dir) != "b" {
+				return nil, nil
+			}
+			return appendTo("go.sum", sum)(dir)
+		}}, t.TempDir(), nil)
+		pin(t, session, fsys)
+		if _, err := session.Seal(units()[:1], ft); err != nil {
+			t.Fatal(err)
+		}
+		changes, err := session.Seal(units()[1:2], ft)
+		if err != nil || len(changes) != changed {
+			t.Fatalf("Seal of b with go.sum %q = %+v, %v, want %d changes", sum, changes, err, changed)
+		}
+		for _, c := range changes {
+			sum = string(c.After)
+		}
+	}
+}
+
 // A go.sum holds lines of modules its go.mod reaches only through another requirement.
 func TestSealRewritesTheLinesOfAModuleRequiredOnlyTransitively(t *testing.T) {
-	const stale = "example.com/a v0.2.0/go.mod h1:stale=\n"
 	fsys := tree()
 	fsys["c/go.mod"] = &fstest.MapFile{Data: []byte("module example.com/c\n\ngo 1.26\n\nrequire example.com/b v0.1.0\n")}
-	fsys["b/go.sum"] = &fstest.MapFile{Data: []byte(stale)}
-	fsys["c/go.sum"] = &fstest.MapFile{Data: []byte(stale)}
 	ft := newFakeTree(t)
-	session := prepare(t, fsys, treeConfig(), units())
+	session := tidyPrepare(t, fsys, treeConfig(), units(), &fakeTidy{tidy: func(dir string) ([]byte, error) {
+		if filepath.Base(dir) == "a" {
+			return nil, nil
+		}
+		return appendTo("go.sum", staleSum)(dir)
+	}}, t.TempDir(), nil)
 	pin(t, session, fsys)
 
 	after := map[string]string{}

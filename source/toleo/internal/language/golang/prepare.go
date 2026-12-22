@@ -46,8 +46,8 @@ type session struct {
 	// tracked reports whether a file is tracked at the release base, nil when none is.
 	tracked func(path string) bool
 
-	// sums holds, by unit directory, the go.sum tidy left, for the units it left
-	// a non-empty one.
+	// sums holds, by unit directory, the go.sum tidy left, for the units whose
+	// go.sum has a line of a planned version: only those lines are rewritten.
 	sums   map[string][]byte
 	hashes map[module.Version]string
 }

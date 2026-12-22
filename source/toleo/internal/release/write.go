@@ -169,7 +169,7 @@ func (w *Writer) Write(p Prepared) error {
 
 // compute returns every change p makes, in the order: changelogs, migrated files, the
 // manifests the languages pin, the files they seal, the plan file. A manifest both migrated
-// and pinned is one change.
+// and pinned is one change, and a file that ends as it began is none.
 //
 // Each language that releases prepares its modules through the stages registered for it:
 // it pins the requires of its releasing modules in the migrated tree, which is then
@@ -280,7 +280,9 @@ func (w *Writer) compute(p Prepared) (_ []Change, err error) {
 		return nil, err
 	}
 	s.add(Change{File: planfile.FileName, Before: before, After: plan.Bytes()})
-	return s.changes, nil
+	// A stage can change a file that a later one puts back, such as a go.sum whose hashes
+	// Seal restores. The commits need that change, since the index holds the earlier content.
+	return slices.DeleteFunc(s.changes, func(c Change) bool { return bytes.Equal(c.Before, c.After) }), nil
 }
 
 // preparation is the release of the modules of one language.

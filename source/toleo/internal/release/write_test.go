@@ -831,6 +831,62 @@ func TestWriteOfAWrittenReleaseChangesNothing(t *testing.T) {
 	assertUntouched(t, r)
 }
 
+// TestWriteAgainOverAWrittenReleaseSucceedsWithTheGoCommand releases a and b, which imports a,
+// over a base that holds the same release. The only LICENSE is the root one, which the hashes
+// in b's go.sum take in and the zips tidy resolves a from do not.
+func TestWriteAgainOverAWrittenReleaseSucceedsWithTheGoCommand(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("no go binary on PATH")
+	}
+	for _, tc := range []struct {
+		name, source string
+	}{
+		{name: "identical"},
+		{name: "changed dependency", source: "package a\n\n// Answer is another answer.\nfunc Answer() int { return 43 }\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := gittest.NewRepo(t)
+			r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: libs/a\n    language: go\n    tag_prefix: libs/a/\n  - path: libs/b\n    language: go\n    tag_prefix: libs/b/\n")
+			r.Write("LICENSE", "the licence\n")
+			r.Write("libs/a/go.mod", "module example.com/a\n\ngo 1.22\n")
+			r.Write("libs/a/a.go", "package a\n\n// Answer is the answer.\nfunc Answer() int { return 42 }\n")
+			r.Write("libs/b/go.mod", "module example.com/b\n\ngo 1.22\n\nrequire example.com/a v0.1.0\n")
+			r.Write("libs/b/b.go", "package b\n\nimport \"example.com/a\"\n\n// Answer is a's answer.\nfunc Answer() int { return a.Answer() }\n")
+			r.Commit("chore: start", ".")
+			r.Tag("libs/a/v0.1.0")
+			r.Tag("libs/b/v0.1.0")
+
+			write := func() []Change {
+				t.Helper()
+				w := NewWriter(r.Path(), r.Runner(), execGo, output.Real{})
+				if err := w.Write(preparedAt(t, r, releases()[:2])); err != nil {
+					t.Fatal(err)
+				}
+				return w.Changes()
+			}
+			write()
+			r.Commit("chore: release", ".")
+			first := readFile(t, r, "libs/b/go.sum")
+
+			if tc.source == "" {
+				if got := write(); len(got) != 0 {
+					t.Errorf("changes = %+v, want none", got)
+				}
+				assertUntouched(t, r)
+				return
+			}
+			r.Write("libs/a/a.go", tc.source)
+			r.Commit("fix: answer", ".")
+			write()
+			r.Commit("chore: release again", ".")
+			got := readFile(t, r, "libs/b/go.sum")
+			if want := goSumLines(t, r, "libs/a", "example.com/a", "v0.2.0"); got != want || got == first {
+				t.Errorf("libs/b/go.sum =\n%s\nwant a's new hashes\n%s", got, want)
+			}
+		})
+	}
+}
+
 func TestWriteInADryRunWritesNothingAndReportsEveryChange(t *testing.T) {
 	r := releaseRepo(t)
 	var out bytes.Buffer

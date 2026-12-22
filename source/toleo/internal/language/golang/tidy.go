@@ -215,9 +215,17 @@ func removeAll(dir string) error {
 // proxy serves to the planned version it serves, assets holds the paths of the modules
 // distributed as assets, which the tidied go.mod must not require, and releasing
 // is the GONOSUMDB pattern list naming the planned ones.
+//
+// The copied go.sum has no line of a planned version. The base of a release
+// written before holds such lines with the hashes of the release commit's zips,
+// which take in the repository's root LICENSE, while the file proxy's zips do
+// not, so the go command would report a checksum mismatch.
 func (s *session) tidyUnit(ctx context.Context, staged fs.FS, tree string, u language.Unit, env []string, planned map[string]string, assets map[string]bool, releasing string, changes *[]language.Change) (gosum.Planned, error) {
 	goMod, goSum := path.Join(u.Dir, "go.mod"), path.Join(u.Dir, "go.sum")
 	before, err := copyModule(staged, s.files, *changes, u.Dir, tree, goMod, goSum)
+	if sum, ok := before[goSum]; err == nil && ok {
+		err = os.WriteFile(filepath.Join(tree, filepath.FromSlash(goSum)), withoutPlanned(sum, planned), 0o600)
+	}
 	if err != nil {
 		return gosum.Planned{}, fmt.Errorf("tidy %s: %w", u.Dir, err)
 	}
@@ -259,11 +267,26 @@ func (s *session) tidyUnit(ctx context.Context, staged fs.FS, tree string, u lan
 			return gosum.Planned{}, err
 		}
 		*changes = record(*changes, goSum, before[goSum], sum)
-		if len(sum) > 0 {
+		if !bytes.Equal(withoutPlanned(sum, planned), sum) {
 			s.sums[u.Dir] = sum
 		}
 	}
 	return gosum.Planned{Path: u.Name, Version: u.Version, Dir: u.Dir, Time: time.Unix(0, 0).UTC(), GoMod: mod}, nil
+}
+
+// withoutPlanned returns sum without the lines, of a module zip or a go.mod, that
+// name a module of planned at its planned version. Every other line is kept byte
+// for byte.
+func withoutPlanned(sum []byte, planned map[string]string) []byte {
+	lines := slices.DeleteFunc(strings.Split(string(sum), "\n"), func(line string) bool {
+		f := strings.Fields(line)
+		if len(f) < 2 {
+			return false
+		}
+		version, ok := planned[f[0]]
+		return ok && strings.TrimSuffix(f[1], "/go.mod") == version
+	})
+	return []byte(strings.Join(lines, "\n"))
 }
 
 // checkAddedSums refuses a go.sum line tidy adds to u's go.sum for a version
@@ -312,11 +335,13 @@ func checkAddedSums(u language.Unit, before, after []byte, planned map[string]st
 
 // copyModule writes the regular files of the module at dir in staged, with
 // changes applied, under tree at the same paths. With files set, only the files
-// it lists under dir and those changes write are copied. A nested module and
-// the repository's .git are left out. It returns the content it copied of each
+// it lists under dir and those changes write are copied, and a directory that
+// holds none of them, such as an ignored node_modules, is not read. A nested
+// module and the repository's .git are left out. It returns the content it copied of each
 // of keep that it found.
 func copyModule(staged fs.FS, files func(string) ([]string, error), changes []language.Change, dir, tree string, keep ...string) (map[string][]byte, error) {
-	var listed map[string]bool
+	// dirs holds every directory above a listed file.
+	var listed, dirs map[string]bool
 	if files != nil {
 		names, err := files(dir)
 		if err != nil {
@@ -329,6 +354,12 @@ func copyModule(staged fs.FS, files func(string) ([]string, error), changes []la
 		for _, c := range changes {
 			listed[c.File] = true
 		}
+		dirs = map[string]bool{}
+		for n := range listed {
+			for d := path.Dir(n); !dirs[d]; d = path.Dir(d) {
+				dirs[d] = true
+			}
+		}
 	}
 	copied := func(name string) bool { return listed == nil || listed[name] }
 	kept := map[string][]byte{}
@@ -337,7 +368,7 @@ func copyModule(staged fs.FS, files func(string) ([]string, error), changes []la
 			return err
 		}
 		if d.IsDir() {
-			if p != dir && (d.Name() == ".git" || copied(path.Join(p, "go.mod")) && isFile(staged, path.Join(p, "go.mod"))) {
+			if p != dir && (listed != nil && !dirs[p] || d.Name() == ".git" || copied(path.Join(p, "go.mod")) && isFile(staged, path.Join(p, "go.mod"))) {
 				return fs.SkipDir
 			}
 			return nil

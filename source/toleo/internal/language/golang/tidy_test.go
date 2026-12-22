@@ -720,6 +720,71 @@ func TestPinTidiesOnlyTheFilesTheReleaseCommitHolds(t *testing.T) {
 	}
 }
 
+func TestPinDoesNotReadADirectoryThatHoldsNoFileOfTheRelease(t *testing.T) {
+	m := tree()
+	m["a/node_modules/x/x.go"] = &fstest.MapFile{Data: []byte("package x\n")}
+	m["a/pkg/sub/s.go"] = &fstest.MapFile{Data: []byte("package sub\n")}
+	fsys := readDirFailure{MapFS: m, fail: "a/node_modules"}
+	f := &fakeTidy{tidy: func(dir string) ([]byte, error) {
+		_, err := os.Stat(filepath.Join(dir, "pkg", "sub", "s.go"))
+		return nil, err
+	}}
+	s, err := Stages{}.Prepare(language.PrepareRequest{FS: fsys, Config: treeConfig(), Units: units()[:1], Run: f.run,
+		Getenv: noEnv, TempDir: t.TempDir(), Files: func(string) ([]string, error) { return []string{"a/go.mod", "a/pkg/sub/s.go"}, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pin(fsys); err != nil {
+		t.Errorf("Pin = %v, want the unlisted directory skipped and the listed file copied", err)
+	}
+}
+
+func TestPinKeepsForSealOnlyTheGoSumsWithALineOfAPlannedVersion(t *testing.T) {
+	const ext = "example.com/ext v1.0.0 h1:x=\n"
+	const planned = "example.com/a v0.2.0/go.mod h1:m=\n"
+	fsys := tree()
+	fsys["b/go.sum"] = &fstest.MapFile{Data: []byte(ext)}
+	f := &fakeTidy{tidy: func(dir string) ([]byte, error) {
+		if filepath.Base(dir) != "c" {
+			return nil, nil
+		}
+		return appendTo("go.sum", ext+planned)(dir)
+	}}
+	s := tidyPrepare(t, fsys, treeConfig(), units(), f, t.TempDir(), nil)
+	if _, err := s.Pin(fsys); err != nil {
+		t.Fatal(err)
+	}
+	if sums := s.(*session).sums; len(sums) != 1 || string(sums["c"]) != ext+planned {
+		t.Errorf("sums = %q, want c's alone", sums)
+	}
+}
+
+func TestPinHidesTheGoSumLinesOfPlannedVersionsFromTidy(t *testing.T) {
+	const kept = "example.com/a v0.1.0/go.mod h1:old=\nexample.com/ext v1.0.0 h1:x=\n"
+	const base = "example.com/a v0.2.0 h1:z=\nexample.com/a v0.2.0/go.mod h1:m=\n" + kept
+	fsys := tree()
+	fsys["b/go.sum"] = &fstest.MapFile{Data: []byte(base)}
+	var seen string
+	f := &fakeTidy{tidy: func(dir string) ([]byte, error) {
+		if filepath.Base(dir) != "b" {
+			return nil, nil
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "go.sum"))
+		seen = string(data)
+		return nil, err
+	}}
+	changes, err := tidyPrepare(t, fsys, treeConfig(), units(), f, t.TempDir(), nil).Pin(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seen != kept {
+		t.Errorf("tidy saw go.sum %q, want %q", seen, kept)
+	}
+	if got := changes[len(changes)-1]; got.File != "b/go.sum" || string(got.Before) != base || string(got.After) != kept {
+		t.Errorf("last change = %s %q -> %q, want b/go.sum from its base content", got.File, got.Before, got.After)
+	}
+}
+
 func TestPinFailsWhenTheReleaseFilesCannotBeListed(t *testing.T) {
 	fsys := tree()
 	boom := errors.New("ls-tree failed")
