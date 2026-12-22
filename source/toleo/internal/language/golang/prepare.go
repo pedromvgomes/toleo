@@ -5,8 +5,9 @@ import (
 	"errors"
 	"io/fs"
 
+	"golang.org/x/mod/module"
+
 	"github.com/pedromvgomes/toleo/internal/config"
-	"github.com/pedromvgomes/toleo/internal/gosum"
 	"github.com/pedromvgomes/toleo/internal/guard"
 	"github.com/pedromvgomes/toleo/internal/language"
 	"github.com/pedromvgomes/toleo/internal/modrewrite"
@@ -25,7 +26,7 @@ func (Stages) Prepare(req language.PrepareRequest) (language.Session, error) {
 		files:   req.Files,
 		tracked: req.Tracked,
 		sums:    map[string][]byte{},
-		entries: map[string]gosum.Entry{},
+		hashes:  map[module.Version]string{},
 	}, nil
 }
 
@@ -47,8 +48,8 @@ type session struct {
 
 	// sums holds, by unit directory, the go.sum tidy left, for the units it left
 	// a non-empty one.
-	sums    map[string][]byte
-	entries map[string]gosum.Entry
+	sums   map[string][]byte
+	hashes map[module.Version]string
 }
 
 // Pin sets every require of a releasing module in the go.mod files of the

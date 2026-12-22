@@ -3,9 +3,7 @@ package golang
 import (
 	"bytes"
 	"io/fs"
-	"maps"
 	"path"
-	"slices"
 	"testing/fstest"
 
 	"github.com/pedromvgomes/toleo/internal/gosum"
@@ -42,9 +40,11 @@ func (s *session) Seal(level []language.Unit, tree language.Tree) ([]language.Ch
 		return nil, err
 	}
 	for _, u := range served {
-		if s.entries[u.Dir], err = entry(snap, u); err != nil {
+		e, err := entry(snap, u)
+		if err != nil {
 			return nil, err
 		}
+		e.AddTo(s.hashes)
 	}
 	return changes, nil
 }
@@ -56,7 +56,7 @@ func (s *session) rewriteSums(u language.Unit) *language.Change {
 	if !ok {
 		return nil
 	}
-	after := gosum.RewriteSums(before, slices.Collect(maps.Values(s.entries)))
+	after := gosum.RewriteSums(before, s.hashes)
 	if bytes.Equal(before, after) {
 		return nil
 	}

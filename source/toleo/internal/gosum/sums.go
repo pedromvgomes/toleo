@@ -16,19 +16,20 @@ type Entry struct {
 	Module, Version, ZipHash, ModHash string
 }
 
-// RewriteSums returns goSum with the hash of every line that names the version of an entry
-// replaced by that entry's: ZipHash on a "<Module> <Version>" line and ModHash on a
-// "<Module> <Version>/go.mod" line.
+// AddTo records e's two hashes in hashes under the module and version fields of the
+// go.sum lines that carry them.
+func (e Entry) AddTo(hashes map[module.Version]string) {
+	hashes[module.Version{Path: e.Module, Version: e.Version}] = e.ZipHash
+	hashes[module.Version{Path: e.Module, Version: e.Version + goModSuffix}] = e.ModHash
+}
+
+// RewriteSums returns goSum with the hash of every line that hashes names replaced by that
+// one, hashes being keyed as [Entry.AddTo] records them.
 //
 // It inserts and removes no line, since which lines a go.sum holds is for go mod tidy to
 // decide: a line for a version the module graph leaves out makes `go mod tidy -diff` fail.
 // Every other line, malformed ones included, is kept byte for byte.
-func RewriteSums(goSum []byte, entries []Entry) []byte {
-	hashes := make(map[module.Version]string, 2*len(entries))
-	for _, e := range entries {
-		hashes[module.Version{Path: e.Module, Version: e.Version}] = e.ZipHash
-		hashes[module.Version{Path: e.Module, Version: e.Version + goModSuffix}] = e.ModHash
-	}
+func RewriteSums(goSum []byte, hashes map[module.Version]string) []byte {
 	lines := strings.Split(string(goSum), "\n")
 	for i, l := range lines {
 		f := strings.Fields(l)
