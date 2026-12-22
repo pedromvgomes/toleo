@@ -2,6 +2,7 @@ package golang
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -42,6 +43,9 @@ const (
 	// neither name can be one.
 	tidyTree  = "tree"
 	tidyCache = "modcache"
+	// defaultGOSUMDB is the checksum database the go command uses when GOSUMDB
+	// names none.
+	defaultGOSUMDB = "sum.golang.org"
 )
 
 var (
@@ -90,7 +94,10 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 	if err := checkGOPROXY(s.getenv("GOPROXY")); err != nil {
 		return nil, err
 	}
-	if err := checkGOSUMDB(s.getenv("GOSUMDB")); err != nil {
+	// The go command reads a variable that is unset or empty in the environment
+	// from the file go env -w writes, so the checked value is always passed.
+	gosumdb := cmp.Or(s.getenv("GOSUMDB"), defaultGOSUMDB)
+	if err := checkGOSUMDB(gosumdb); err != nil {
 		return nil, err
 	}
 	work, err := os.MkdirTemp(s.tempDir, tidyDirPattern)
@@ -106,7 +113,7 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 	for _, u := range resolvable(units) {
 		mods = append(mods, u.Name)
 	}
-	env := []string{"GOWORK=off", "GOMODCACHE=" + filepath.Join(work, tidyCache)}
+	env := []string{"GOWORK=off", "GOMODCACHE=" + filepath.Join(work, tidyCache), "GOSUMDB=" + gosumdb}
 	vars, err := proxyEnv(work, "-mod=mod -modcacherw", mods, s.getenv)
 	if err != nil {
 		return nil, err

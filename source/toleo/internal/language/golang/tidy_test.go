@@ -121,6 +121,7 @@ func TestPinTidiesEachUnitLevelByLevelAgainstTheProxyOfTheLevelsBelow(t *testing
 		want := []string{
 			"GOWORK=off",
 			"GOMODCACHE=" + filepath.Join(work, "modcache"),
+			"GOSUMDB=sum.golang.org",
 			"GOFLAGS=-mod=mod -modcacherw",
 			"GOPROXY=" + fileURL(work) + ",https://corp.example/proxy",
 			"GONOSUMDB=example.com/a,example.com/b,example.com/c,corp.example/*",
@@ -176,6 +177,22 @@ func TestPinGivesEveryTidyRunOfAReleaseTheSameDeadline(t *testing.T) {
 	for i, c := range f.calls {
 		if c.deadline.IsZero() || !c.deadline.Equal(f.calls[0].deadline) {
 			t.Errorf("run %d: deadline %v, want the pass deadline %v", i, c.deadline, f.calls[0].deadline)
+		}
+	}
+}
+
+func TestPinGivesEveryTidyRunTheGOSUMDBOfTheEnvironment(t *testing.T) {
+	fsys := tree()
+	f := &fakeTidy{}
+	if _, err := tidyPrepare(t, fsys, treeConfig(), units(), f, t.TempDir(), map[string]string{"GOSUMDB": "sum.example+01234567+AbC/d"}).Pin(fsys); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.calls) != 3 {
+		t.Fatalf("go ran %d times, want once per unit", len(f.calls))
+	}
+	for i, c := range f.calls {
+		if got, _ := envValue(c.cmd.Env, "GOSUMDB"); got != "sum.example+01234567+AbC/d" {
+			t.Errorf("run %d: GOSUMDB = %q", i, got)
 		}
 	}
 }
