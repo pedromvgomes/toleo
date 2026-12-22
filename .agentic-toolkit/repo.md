@@ -49,7 +49,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   none; the Go `Pin` stage adds versioned `replace` lines to a tracked `go.work`). `Pin(staged)` rewrites the manifests and sibling requirements, plus
   whatever the language's tool then rewrites to keep them consistent, before the
   workspace is reloaded, and `Seal(level, tree)` writes one level's integrity and lock data from a
-  `Tree` snapshot. `languagetest.RunStages` is the stage half of the contract suite.
+  `Tree` snapshot (for Go it rewrites the hashes of the go.sum lines of sealed versions that are
+  already there and inserts and removes none: `go mod tidy` decides which lines a go.sum holds). `languagetest.RunStages` is the stage half of the contract suite.
   `internal/language/golang` is the Go stages: it holds what moved out of `release` (go.sum
   sealing), `initcmd` (the seeded proxy and `GOFLAGS`, `GOPROXY`, `GONOSUMDB`), `publish` (resolving
   and building released versions) and `guard` (the guardrails as `Check`); `gosum`, `modrewrite`,
@@ -58,7 +59,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   proxy, a private module cache and one 20-minute deadline, and tidies only files tracked at the release
   commit. It reports guardrail violations before tidying, and refuses a module that requires an
   `assets`-distribution module, a tidy that adds `go.sum` lines under a releasing module's path, and a
-  `GONOPROXY` or `GOPRIVATE` that covers a releasing module. A command only one language has is a group mounted at the root as `toleo <language>`; `internal/app` mounts Go's by calling `golang.Commands()` directly, so a language has no command-group contract to implement, and only Go has a group, `toleo go`, whose `mirror export --module <dir> --out <dir>` (`mirror.go`, `commands.go`) writes the files of a module's planned release, the ones `gosum` hashed (the module directory at the release commit through `git archive`, plus the root `LICENSE` when the directory has none), for the module's mirror repository; it refuses with `plan`, `git`, `usage` or `drift`. `internal/language/generic` is
+  `GONOPROXY` or `GOPRIVATE` that covers a releasing module the go command resolves (a `registry`
+  one). `assets` units are tidied too, and the go command resolves none of them. A command only one language has is a group mounted at the root as `toleo <language>`; `internal/app` mounts Go's by calling `golang.Commands()` directly, so a language has no command-group contract to implement, and only Go has a group, `toleo go`, whose `mirror export --module <dir> --out <dir>` (`mirror.go`, `commands.go`) writes the files of a module's planned release, the ones `gosum` hashed (the module directory at the release commit through `git archive`, plus the root `LICENSE` when the directory has none), for the module's mirror repository; it refuses with `plan`, `git`, `usage` or `drift`. `internal/language/generic` is
   the `generic` language, a folder with no manifest: its loader names the module after its directory
   and returns no requirements, no manifest and major 0 (every major admitted, never a migration),
   with `tag` as the default distribution and `assets` the other, and every stage returns nothing.
@@ -227,7 +229,7 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   reads the tree as `git archive` yields it to the go command (the go command archives the tagged
   commit, not a directory, so `x/mod/zip`'s `CreateFromDir` and `CreateFromVCS` are not used),
   `ModuleZip` builds one module's zip from it, and `Hashes` reads the zip and `go.mod` hashes.
-  `UpdateSums` and `PruneSums` edit `go.sum` lines for planned versions, and `SeedProxy` lays out a
+  `RewriteSums` rewrites the hashes of the `go.sum` lines of planned versions, inserting none, and `SeedProxy` lays out a
   file-based module proxy (`GOPROXY=file://<dir>`) serving them. `ArchiveWithRunner` takes optional
   literal pathspecs to archive only part of the tree.
 - `internal/release` is `toleo release`: `Prepare` decides the release at HEAD (selection,
@@ -362,7 +364,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   draft Release before `announce` publishes it. The root `.toleo.yaml` configures
   `source/toleo` with bare `vX.Y.Z` tags, `float_major`, `language: go` and `distribution: assets`: the module path is
   the repository, so the go command cannot resolve it, and the go.sum, seeded-proxy and
-  network-verification steps skip it and its dependents' requires of it are left unbumped.
+  network-verification steps skip it and a require of it is never bumped. It is still tidied when it
+  releases, and a releasing module that requires it is refused.
 - `.agentic-toolkit/catalog/` holds the agent tooling this repository publishes:
   `catalog/stacks/toleo.yaml` is the stack, its skill and instruction live in
   `catalog/skills/toleo` and `catalog/instructions/toleo-workspace.md`, and this repository's own

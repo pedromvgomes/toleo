@@ -8,7 +8,6 @@ import (
 	"golang.org/x/mod/module"
 
 	"github.com/pedromvgomes/toleo/internal/config"
-	"github.com/pedromvgomes/toleo/internal/gosum"
 	"github.com/pedromvgomes/toleo/internal/guard"
 	"github.com/pedromvgomes/toleo/internal/language"
 	"github.com/pedromvgomes/toleo/internal/modrewrite"
@@ -19,7 +18,6 @@ import (
 // req.Units. A module whose distribution Go does not support is left out.
 func (Stages) Prepare(req language.PrepareRequest) (language.Session, error) {
 	return &session{
-		fsys:    req.FS,
 		cfg:     req.Config,
 		units:   supported(req.Units),
 		run:     req.Run,
@@ -27,14 +25,14 @@ func (Stages) Prepare(req language.PrepareRequest) (language.Session, error) {
 		tempDir: req.TempDir,
 		files:   req.Files,
 		tracked: req.Tracked,
-		entries: map[string]gosum.Entry{},
+		sums:    map[string][]byte{},
+		hashes:  map[module.Version]string{},
 	}, nil
 }
 
-// session is one release of Go modules. It holds the go.sum hashes of the
-// levels sealed so far.
+// session is one release of Go modules. It holds the go.sum files tidy left and
+// the go.sum hashes of the levels sealed so far.
 type session struct {
-	fsys  fs.FS
 	cfg   config.Config
 	units []language.Unit
 	// run runs the go command, getenv reads its environment and tempDir is
@@ -48,16 +46,17 @@ type session struct {
 	// tracked reports whether a file is tracked at the release base, nil when none is.
 	tracked func(path string) bool
 
-	ws       *workspace.Workspace
-	entries  map[string]gosum.Entry
-	required []module.Version
+	// sums holds, by unit directory, the go.sum tidy left, for the units whose
+	// go.sum has a line of a planned version: only those lines are rewritten.
+	sums   map[string][]byte
+	hashes map[module.Version]string
 }
 
 // Pin sets every require of a releasing module in the go.mod files of the
-// releasing modules to its planned version, then tidies each releasing module
-// the go command resolves (see [session.tidy]). A module distributed as assets
-// has no go.sum lines, so a require of it keeps its version, and a releasing
-// module that requires one cannot be tidied.
+// releasing modules to its planned version, then tidies each releasing module,
+// one distributed as assets included (see [session.tidy]). A module distributed
+// as assets has no go.sum lines, so a require of it keeps its version, and a
+// releasing module that requires one cannot be tidied.
 func (s *session) Pin(staged fs.FS) ([]language.Change, error) {
 	if len(s.units) == 0 {
 		return nil, nil

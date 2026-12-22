@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -227,22 +228,31 @@ func newFakeTree(t *testing.T) *fakeTree {
 	return &fakeTree{snap: &fakeSnapshot{t: t, archive: archive, scratchDir: t.TempDir()}}
 }
 
+// pin pins the release of session over fsys, leaving fsys as it is.
+func pin(t *testing.T, session language.Session, fsys fs.FS) {
+	t.Helper()
+	if _, err := session.Pin(fsys); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // pinned prepares a release of units over fsys and pins it in place, as the staged tree of a
 // release is when its levels are sealed.
 func pinned(t *testing.T, fsys fstest.MapFS, cfg config.Config, us []language.Unit) language.Session {
 	t.Helper()
-	session := prepare(t, fsys, cfg, us)
-	changes, err := session.Pin(fsys)
+	s := prepare(t, fsys, cfg, us)
+	s.(*session).run = languagetest.SumTidyRunner
+	changes, err := s.Pin(fsys)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range changes {
 		fsys[c.File] = &fstest.MapFile{Data: c.After}
 	}
-	return session
+	return s
 }
 
-func TestSealWritesTheGoSumOfEachLevelFromTheHashesOfTheLevelsBelow(t *testing.T) {
+func TestSealRewritesTheGoSumOfEachLevelWithTheHashesOfTheLevelsBelow(t *testing.T) {
 	fsys := tree()
 	ft := newFakeTree(t)
 	session := pinned(t, fsys, treeConfig(), units())
@@ -252,23 +262,13 @@ func TestSealWritesTheGoSumOfEachLevelFromTheHashesOfTheLevelsBelow(t *testing.T
 		if err != nil {
 			t.Fatalf("level %d: %v", level, err)
 		}
-		switch level {
-		case 0:
+		if level == 0 {
 			if len(changes) != 0 {
-				t.Errorf("a reaches no releasing module, but changes = %+v", changes)
+				t.Errorf("a has no go.sum, but changes = %+v", changes)
 			}
-		case 1:
-			if len(changes) != 1 || changes[0].File != "b/go.sum" || changes[0].Before != nil ||
-				!strings.Contains(string(changes[0].After), "example.com/a v0.2.0 h1:") ||
-				!strings.Contains(string(changes[0].After), "example.com/a v0.2.0/go.mod h1:") {
-				t.Errorf("b's go.sum change = %+v", changes)
-			}
-		case 2:
-			// c reaches a directly and through b, and b once.
-			if len(changes) != 1 || changes[0].File != "c/go.sum" || strings.Count(string(changes[0].After), "example.com/a v0.2.0 h1:") != 1 ||
-				strings.Count(string(changes[0].After), "example.com/b v0.2.0 h1:") != 1 {
-				t.Errorf("c's go.sum change = %+v", changes)
-			}
+		} else if len(changes) != 1 || changes[0].File != us[0].Dir+"/go.sum" || strings.Contains(string(changes[0].After), "placeholder") ||
+			strings.Count(string(changes[0].After), "\n") != 2*level {
+			t.Errorf("level %d go.sum change = %+v", level, changes)
 		}
 		if got := ft.paths[level]; len(got) != 1 || got[0] != us[0].Dir {
 			t.Errorf("level %d snapshot paths = %v", level, got)
@@ -276,37 +276,126 @@ func TestSealWritesTheGoSumOfEachLevelFromTheHashesOfTheLevelsBelow(t *testing.T
 	}
 }
 
-func TestSealSkipsTheHashesOfAModuleDistributedAsAssets(t *testing.T) {
-	ft := newFakeTree(t)
-	us := units()
-	us[0].Distribution = config.DistributionAssets
-	session := pinned(t, tree(), treeConfig(), us)
-	if _, err := session.Seal(us[:1], ft); err != nil {
-		t.Fatal(err)
-	}
-	changes, err := session.Seal(us[1:2], ft)
-	if err != nil || len(changes) != 0 {
-		t.Errorf("Seal = %+v, %v; b reaches no module with go.sum lines", changes, err)
-	}
-}
-
-func TestSealKeepsTheExistingGoSumLinesOfTheModule(t *testing.T) {
+// A go.sum can hold a line of a sealed module no require of its go.mod leads to.
+func TestSealRewritesOnlyTheLinesThatAreThere(t *testing.T) {
+	const other = "example.com/other v1.0.0 h1:keep=\n"
 	fsys := tree()
-	fsys["b/go.sum"] = &fstest.MapFile{Data: []byte("example.com/other v1.0.0 h1:keep=\n")}
 	ft := newFakeTree(t)
-	session := pinned(t, fsys, treeConfig(), units())
-	if _, err := session.Seal(units()[:1], ft); err != nil {
-		t.Fatal(err)
+	fsys["a/go.sum"] = &fstest.MapFile{Data: []byte(other)}
+	fsys["b/go.mod"] = &fstest.MapFile{Data: []byte("module example.com/b\n\ngo 1.26\n")}
+	session := tidyPrepare(t, fsys, treeConfig(), units(), &fakeTidy{tidy: func(dir string) ([]byte, error) {
+		if filepath.Base(dir) != "b" {
+			return nil, nil
+		}
+		return appendTo("go.sum", staleSum+other)(dir)
+	}}, t.TempDir(), nil)
+	pin(t, session, fsys)
+	if changes, err := session.Seal(units()[:1], ft); err != nil || len(changes) != 0 {
+		t.Fatalf("Seal of a = %+v, %v, want no changes", changes, err)
 	}
 	changes, err := session.Seal(units()[1:2], ft)
 	if err != nil || len(changes) != 1 {
 		t.Fatalf("Seal = %+v, %v", changes, err)
 	}
-	if got := string(changes[0].Before); got != "example.com/other v1.0.0 h1:keep=\n" {
-		t.Errorf("before = %q", got)
+	got := string(changes[0].After)
+	if !strings.HasPrefix(got, "example.com/a v0.2.0/go.mod h1:") || strings.Contains(got, "stale") ||
+		!strings.HasSuffix(got, other) || strings.Count(got, "\n") != 2 {
+		t.Errorf("after = %q, want only the hash of the /go.mod line rewritten", got)
 	}
-	if !strings.Contains(string(changes[0].After), "example.com/other v1.0.0 h1:keep=") {
-		t.Errorf("after = %q, want the existing line kept", changes[0].After)
+}
+
+// The hashes tidy records are those of the release commit when the module has a LICENSE of its own.
+func TestSealLeavesAGoSumWhoseHashesAreTheReleaseCommitsAlone(t *testing.T) {
+	sum := staleSum
+	for _, changed := range []int{1, 0} {
+		fsys := tree()
+		ft := newFakeTree(t)
+		session := tidyPrepare(t, fsys, treeConfig(), units()[:2], &fakeTidy{tidy: func(dir string) ([]byte, error) {
+			if filepath.Base(dir) != "b" {
+				return nil, nil
+			}
+			return appendTo("go.sum", sum)(dir)
+		}}, t.TempDir(), nil)
+		pin(t, session, fsys)
+		if _, err := session.Seal(units()[:1], ft); err != nil {
+			t.Fatal(err)
+		}
+		changes, err := session.Seal(units()[1:2], ft)
+		if err != nil || len(changes) != changed {
+			t.Fatalf("Seal of b with go.sum %q = %+v, %v, want %d changes", sum, changes, err, changed)
+		}
+		for _, c := range changes {
+			sum = string(c.After)
+		}
+	}
+}
+
+// A go.sum holds lines of modules its go.mod reaches only through another requirement.
+func TestSealRewritesTheLinesOfAModuleRequiredOnlyTransitively(t *testing.T) {
+	fsys := tree()
+	fsys["c/go.mod"] = &fstest.MapFile{Data: []byte("module example.com/c\n\ngo 1.26\n\nrequire example.com/b v0.1.0\n")}
+	ft := newFakeTree(t)
+	session := tidyPrepare(t, fsys, treeConfig(), units(), &fakeTidy{tidy: func(dir string) ([]byte, error) {
+		if filepath.Base(dir) == "a" {
+			return nil, nil
+		}
+		return appendTo("go.sum", staleSum)(dir)
+	}}, t.TempDir(), nil)
+	pin(t, session, fsys)
+
+	after := map[string]string{}
+	for _, u := range units() {
+		changes, err := session.Seal([]language.Unit{u}, ft)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range changes {
+			after[c.File] = string(c.After)
+		}
+	}
+	if want := after["b/go.sum"]; want == "" || after["c/go.sum"] != want {
+		t.Errorf("c/go.sum = %q, want the hash of a in b/go.sum %q", after["c/go.sum"], want)
+	}
+}
+
+func TestSealSkipsTheHashesOfAModuleDistributedAsAssets(t *testing.T) {
+	ft := newFakeTree(t)
+	us := units()[:2]
+	us[0].Distribution = config.DistributionAssets
+	fsys := tree()
+	fsys["b/go.mod"] = &fstest.MapFile{Data: []byte("module example.com/b\n\ngo 1.26\n")}
+	fsys["b/go.sum"] = &fstest.MapFile{Data: []byte("example.com/a v0.2.0 h1:keep=\n")}
+	session := prepare(t, fsys, treeConfig(), us)
+	pin(t, session, fsys)
+	if _, err := session.Seal(us[:1], ft); err != nil {
+		t.Fatal(err)
+	}
+	if changes, err := session.Seal(us[1:2], ft); err != nil || len(changes) != 0 {
+		t.Errorf("Seal = %+v, %v; a has no hashes", changes, err)
+	}
+}
+
+func TestSealTakesNoSnapshotOfALevelDistributedAsAssets(t *testing.T) {
+	ft := newFakeTree(t)
+	us := units()[:1]
+	us[0].Distribution = config.DistributionAssets
+	if _, err := prepare(t, tree(), treeConfig(), us).Seal(us, ft); err != nil {
+		t.Fatal(err)
+	}
+	if len(ft.paths) != 0 {
+		t.Errorf("snapshot paths = %v, want no snapshot", ft.paths)
+	}
+}
+
+func TestSealSnapshotsOnlyTheRegistryModulesOfALevel(t *testing.T) {
+	ft := newFakeTree(t)
+	us := units()[:2]
+	us[0].Distribution = config.DistributionAssets
+	if _, err := prepare(t, tree(), treeConfig(), us).Seal(us, ft); err != nil {
+		t.Fatal(err)
+	}
+	if len(ft.paths) != 1 || !slices.Equal(ft.paths[0], []string{"b"}) {
+		t.Errorf("snapshot paths = %v, want [[b]]", ft.paths)
 	}
 }
 
@@ -314,28 +403,23 @@ func TestSealFailures(t *testing.T) {
 	boom := errors.New("boom")
 	tests := []struct {
 		name  string
-		setup func(*testing.T, *fakeTree, *fstest.MapFS, *config.Config)
+		setup func(*fakeTree)
 		level int
 		want  string
 	}{
-		{"snapshot fails", func(_ *testing.T, ft *fakeTree, _ *fstest.MapFS, _ *config.Config) { ft.err = boom }, 0, "boom"},
-		{"zip cannot be built", func(_ *testing.T, ft *fakeTree, _ *fstest.MapFS, _ *config.Config) {
+		{"snapshot fails", func(ft *fakeTree) { ft.err = boom }, 0, "boom"},
+		{"zip cannot be built", func(ft *fakeTree) {
 			ft.snap.archive = fstest.MapFS{}
 		}, 0, "a"},
-		{"scratch cannot be written", func(_ *testing.T, ft *fakeTree, _ *fstest.MapFS, _ *config.Config) { ft.snap.writeErr = boom }, 0, "boom"},
-		{"go.mod cannot be read", func(_ *testing.T, ft *fakeTree, _ *fstest.MapFS, _ *config.Config) { ft.snap.readErr = boom }, 0, "boom"},
-		{"zip cannot be hashed", func(_ *testing.T, ft *fakeTree, _ *fstest.MapFS, _ *config.Config) { ft.snap.badScratch = true }, 0, "module.zip"},
-		{"tree cannot be loaded", func(_ *testing.T, _ *fakeTree, fsys *fstest.MapFS, _ *config.Config) {
-			*fsys = fstest.MapFS{}
-		}, 0, "go.mod not found"},
+		{"scratch cannot be written", func(ft *fakeTree) { ft.snap.writeErr = boom }, 0, "boom"},
+		{"go.mod cannot be read", func(ft *fakeTree) { ft.snap.readErr = boom }, 0, "boom"},
+		{"zip cannot be hashed", func(ft *fakeTree) { ft.snap.badScratch = true }, 0, "module.zip"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ft := newFakeTree(t)
-			fsys := tree()
-			cfg := treeConfig()
-			tt.setup(t, ft, &fsys, &cfg)
-			session := prepare(t, fsys, cfg, units())
+			tt.setup(ft)
+			session := prepare(t, tree(), treeConfig(), units())
 			_, err := session.Seal(units()[:1], ft)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("err = %v, want it to contain %q", err, tt.want)
@@ -344,25 +428,54 @@ func TestSealFailures(t *testing.T) {
 	}
 }
 
-func TestSealFailsForAUnitOutsideTheWorkspace(t *testing.T) {
+// assertNoGoSumChange seals a and then b, and fails when sealing b changes a file.
+func assertNoGoSumChange(t *testing.T, session language.Session) {
+	t.Helper()
 	ft := newFakeTree(t)
-	session := prepare(t, tree(), treeConfig(), units())
-	_, err := session.Seal([]language.Unit{{Dir: "z", Name: "example.com/z", Version: "v0.1.0"}}, ft)
-	if err == nil || err.Error() != "release z: not a workspace module" {
-		t.Errorf("err = %v", err)
-	}
-}
-
-func TestSealFailsWhenAGoSumCannotBeRead(t *testing.T) {
-	ft := newFakeTree(t)
-	staged := &failingRead{MapFS: tree(), name: "b/go.sum"}
-	session := prepare(t, staged, treeConfig(), units())
 	if _, err := session.Seal(units()[:1], ft); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := session.Seal(units()[1:2], ft); err == nil || !strings.Contains(err.Error(), "disk failure") {
-		t.Errorf("err = %v", err)
+	if changes, err := session.Seal(units()[1:2], ft); err != nil || len(changes) != 0 {
+		t.Errorf("Seal of b = %+v, %v, want no changes", changes, err)
 	}
+}
+
+const staleSum = "example.com/a v0.2.0/go.mod h1:stale=\n"
+
+func TestSealLeavesAGoSumTheReleaseCommitDoesNotHoldAlone(t *testing.T) {
+	fsys := tree()
+	fsys["b/go.sum"] = &fstest.MapFile{Data: []byte(staleSum)}
+	session, err := Stages{}.Prepare(language.PrepareRequest{FS: fsys, Config: treeConfig(), Units: units(), Run: languagetest.TidyRunner, Getenv: noEnv,
+		Files: func(dir string) ([]string, error) { return []string{dir + "/go.mod"}, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin(t, session, fsys)
+	assertNoGoSumChange(t, session)
+}
+
+func TestSealDoesNotFollowAGoSumLinkOutOfTheCheckout(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "go.sum")
+	if err := os.WriteFile(outside, []byte(staleSum), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for name, f := range tree() {
+		file := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, f.Data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "b", "go.sum")); err != nil {
+		t.Fatal(err)
+	}
+	fsys := os.DirFS(dir)
+	session := prepare(t, fsys, treeConfig(), units())
+	pin(t, session, fsys)
+	assertNoGoSumChange(t, session)
 }
 
 // failingRead is a tree in which one file cannot be read.

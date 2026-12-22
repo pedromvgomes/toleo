@@ -2,121 +2,65 @@ package golang
 
 import (
 	"bytes"
-	"errors"
-	"fmt"
 	"io/fs"
 	"path"
 	"testing/fstest"
 
-	"golang.org/x/mod/module"
-
-	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/gosum"
 	"github.com/pedromvgomes/toleo/internal/language"
-	"github.com/pedromvgomes/toleo/internal/workspace"
 )
 
-// Seal writes the go.sum of each unit of level with the lines of every
-// planned version it reaches through releasing modules, whose hashes were
-// computed when their levels were sealed. It then snapshots the tree with those
-// go.sum files and computes the hashes of the units' own planned versions from
-// it, as the go command computes them from the release commit. A unit
-// distributed as assets has no go.sum lines to compute.
+// Seal rewrites the go.sum tidy left of each unit of level: the hash of every
+// line of a planned version whose level is sealed, since the lines Pin leaves
+// carry the hashes of the zips its file proxy served. Which lines a go.sum holds
+// is go mod tidy's decision, so none is inserted or removed, and a unit tidy
+// left no go.sum for is not rewritten. It then snapshots the tree with those
+// go.sum files and the directories of the units the go command resolves, and
+// computes the hashes of their planned versions from it, as the go command
+// computes them from the release commit. A unit distributed as assets has no
+// go.sum lines to compute, so a level holding no other takes no snapshot.
 func (s *session) Seal(level []language.Unit, tree language.Tree) ([]language.Change, error) {
 	level = supported(level)
-	if len(level) == 0 {
-		return nil, nil
-	}
-	if s.ws == nil {
-		ws, err := workspace.Load(s.fsys, s.cfg)
-		if err != nil {
-			return nil, err
-		}
-		s.ws = ws
-		s.required = requiredVersions(ws)
-	}
 	var changes []language.Change
-	paths := make([]string, len(level))
-	for i, u := range level {
-		paths[i] = u.Dir
-		c, err := s.updateSums(u)
-		if err != nil {
-			return nil, err
-		}
-		if c != nil {
+	for _, u := range level {
+		if c := s.rewriteSums(u); c != nil {
 			changes = append(changes, *c)
 		}
+	}
+	served := resolvable(level)
+	if len(served) == 0 {
+		return changes, nil
+	}
+	paths := make([]string, len(served))
+	for i, u := range served {
+		paths[i] = u.Dir
 	}
 	snap, err := tree.Snapshot(changes, paths)
 	if err != nil {
 		return nil, err
 	}
-	for _, u := range level {
-		if distribution(u) == config.DistributionAssets {
-			continue
-		}
-		if s.entries[u.Dir], err = entry(snap, u); err != nil {
+	for _, u := range served {
+		e, err := entry(snap, u)
+		if err != nil {
 			return nil, err
 		}
+		e.AddTo(s.hashes)
 	}
 	return changes, nil
 }
 
-// requiredVersions returns every version of a module that a go.mod of ws
-// requires. A go.sum line of a workspace module at any of them is kept, since
-// the module graph of a release can reach it through another workspace
-// module.
-func requiredVersions(ws *workspace.Workspace) []module.Version {
-	var out []module.Version
-	for _, m := range ws.Modules {
-		for _, r := range m.Requires {
-			out = append(out, module.Version{Path: r.Path, Version: r.Version})
-		}
+// rewriteSums returns the change to u's go.sum that gives its lines the hashes
+// of the sealed versions, nil when there is no go.sum or no hash differs.
+func (s *session) rewriteSums(u language.Unit) *language.Change {
+	before, ok := s.sums[u.Dir]
+	if !ok {
+		return nil
 	}
-	return out
-}
-
-// updateSums returns the go.sum of u with the lines of every planned version u
-// reaches through releasing modules, nil when it reaches none. A releasing
-// module's requires of releasing modules are pinned to their planned
-// versions, so each of those versions is in its module graph. Lines of the
-// replaced versions of those modules are dropped unless a go.mod of the
-// workspace still requires them.
-func (s *session) updateSums(u language.Unit) (*language.Change, error) {
-	m := s.ws.Module(u.Dir)
-	if m == nil {
-		return nil, fmt.Errorf("release %s: not a workspace module", u.Dir)
+	after := gosum.RewriteSums(before, s.hashes)
+	if bytes.Equal(before, after) {
+		return nil
 	}
-	var reached []gosum.Entry
-	var paths []string
-	seen := map[string]bool{}
-	var walk func(*workspace.Module)
-	walk = func(m *workspace.Module) {
-		for _, dep := range s.ws.Dependencies(m) {
-			e, ok := s.entries[dep.Dir]
-			if !ok || seen[dep.Dir] {
-				continue
-			}
-			seen[dep.Dir] = true
-			reached = append(reached, e)
-			paths = append(paths, e.Module)
-			walk(dep)
-		}
-	}
-	walk(m)
-	if len(reached) == 0 {
-		return nil, nil
-	}
-	name := path.Join(u.Dir, "go.sum")
-	before, err := fs.ReadFile(s.fsys, name)
-	if errors.Is(err, fs.ErrNotExist) {
-		before, err = nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	after := gosum.PruneSums(gosum.UpdateSums(before, reached), paths, s.required)
-	return &language.Change{File: name, Before: before, After: after}, nil
+	return &language.Change{File: path.Join(u.Dir, "go.sum"), Before: before, After: after}
 }
 
 // entry returns the go.sum hashes of u's planned version as the go command

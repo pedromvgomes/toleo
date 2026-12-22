@@ -36,7 +36,7 @@ func migratedFixture(t *testing.T) fixture {
 		Git:      r.Git(),
 		Prompter: prompt.NewScripted(prompt.ScriptedAnswers{Yes: true}, nil),
 		Now:      func() time.Time { return time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC) },
-		Write:    release.NewWriter(r.Path(), r.Runner(), languagetest.TidyRunner, output.Real{}).Write,
+		Write:    release.NewWriter(r.Path(), r.Runner(), languagetest.SumTidyRunner, output.Real{}).Write,
 	}, release.Options{})
 	if err != nil {
 		t.Fatal(err)

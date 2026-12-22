@@ -444,7 +444,7 @@ func goSumOf(t *testing.T, r *gittest.Repo, dir, modulePath, version string) str
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(gosum.UpdateSums(nil, []gosum.Entry{{Module: modulePath, Version: version, ZipHash: zipHash, ModHash: modHash}}))
+	return modulePath + " " + version + " " + zipHash + "\n" + modulePath + " " + version + "/go.mod " + modHash + "\n"
 }
 
 func TestReleaseWithoutPlanSetsOnlyGOWORK(t *testing.T) {

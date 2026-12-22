@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -61,6 +62,8 @@ func (e *GuardError) Error() string {
 // files is the operating system as a [Writer] uses it. Every path is an OS path.
 type files interface {
 	WriteFile(name string, data []byte, perm fs.FileMode) error
+	// CreateFile writes data to a new file, and fails when name exists, a symlink included.
+	CreateFile(name string, data []byte, perm fs.FileMode) error
 	Rename(oldpath, newpath string) error
 	Remove(name string) error
 	Mkdir(name string, perm fs.FileMode) error
@@ -74,6 +77,24 @@ type osFiles struct{}
 func (osFiles) WriteFile(name string, data []byte, perm fs.FileMode) error {
 	return os.WriteFile(name, data, perm)
 }
+
+func (osFiles) CreateFile(name string, data []byte, perm fs.FileMode) error {
+	f, err := os.OpenFile(filepath.Clean(name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	if err != nil {
+		return err
+	}
+	return fill(f, name, data)
+}
+
+// fill writes data to f, the new file at name, and closes it, removing the file when
+// either fails.
+func fill(f io.WriteCloser, name string, data []byte) error {
+	_, err := f.Write(data)
+	if err = errors.Join(err, f.Close()); err != nil {
+		return errors.Join(err, os.Remove(name))
+	}
+	return nil
+}
 func (osFiles) Rename(oldpath, newpath string) error          { return os.Rename(oldpath, newpath) }
 func (osFiles) Remove(name string) error                      { return os.Remove(name) }
 func (osFiles) Mkdir(name string, perm fs.FileMode) error     { return os.Mkdir(name, perm) }
@@ -85,14 +106,15 @@ func (osFiles) RemoveAll(path string) error                   { return os.Remove
 //
 // For every release it adds the module's notes to <dir>/CHANGELOG.md, applies the
 // major-version migrations, pins the requires of the releasing modules to the planned
-// versions, adds the go.sum lines of every planned
-// version a releasing module reaches through releasing modules, and writes
+// versions, rewrites the hashes of the go.sum lines
+// of planned versions that go mod tidy keeps, inserting none, and writes
 // [planfile.FileName] with the git tree hash of each released directory. The go.sum hashes
 // are those of the module zips the go command will build from the release commit, and the
 // tree hashes are those of that commit, so both are computed from trees that hold the
 // written files, before anything is written.
 //
-// A go.mod the guard rejects ([GuardError]) or any failure leaves the working tree as it
+// A file that is a symbolic link, or lies under one, is refused: nothing is written through a
+// link. That refusal, a go.mod the guard rejects ([GuardError]) or any failure leaves the working tree as it
 // was. Files are written beside their targets and renamed into place only once every one
 // is written; a failed rename puts back the files already renamed.
 type Writer struct {
@@ -147,7 +169,7 @@ func (w *Writer) Write(p Prepared) error {
 
 // compute returns every change p makes, in the order: changelogs, migrated files, the
 // manifests the languages pin, the files they seal, the plan file. A manifest both migrated
-// and pinned is one change.
+// and pinned is one change, and a file that ends as it began is none.
 //
 // Each language that releases prepares its modules through the stages registered for it:
 // it pins the requires of its releasing modules in the migrated tree, which is then
@@ -258,7 +280,9 @@ func (w *Writer) compute(p Prepared) (_ []Change, err error) {
 		return nil, err
 	}
 	s.add(Change{File: planfile.FileName, Before: before, After: plan.Bytes()})
-	return s.changes, nil
+	// A stage can change a file that a later one puts back, such as a go.sum whose hashes
+	// Seal restores. The commits need that change, since the index holds the earlier content.
+	return slices.DeleteFunc(s.changes, func(c Change) bool { return bytes.Equal(c.Before, c.After) }), nil
 }
 
 // preparation is the release of the modules of one language.
@@ -426,13 +450,39 @@ func (s *staging) ReadFile(name string) ([]byte, error) {
 	return fs.ReadFile(s.base, name)
 }
 
-// before returns the content of name in the working tree, nil when it does not exist.
+// before returns the content of name in the working tree, nil when it does not exist. It
+// refuses a name that goes through a symbolic link, whose target it does not read.
 func (s *staging) before(name string) ([]byte, error) {
+	if err := refuseSymlink(s.base, name); err != nil {
+		return nil, err
+	}
 	data, err := fs.ReadFile(s.base, name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	return data, err
+}
+
+// refuseSymlink fails when name, or a directory above it, is a symbolic link in fsys. A link
+// can lead outside the checkout, where a release would publish the content it reads and
+// overwrite the file it writes. The error names the link and never its target. A name that
+// does not exist, or whose directory does not, is accepted.
+func refuseSymlink(fsys fs.FS, name string) error {
+	parts := strings.Split(name, "/")
+	for i := range parts {
+		component := path.Join(parts[:i+1]...)
+		info, err := fs.Lstat(fsys, component)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("%s: %s is a symbolic link, which a release does not write through; replace it with a regular file or directory", name, component)
+		}
+	}
+	return nil
 }
 
 // add stages c, unless it leaves the file as it is. A file already staged keeps its
@@ -517,8 +567,13 @@ func (sc *scratch) commit(changes []Change) (string, error) {
 }
 
 // stage puts c's content in the index at c.File, filtered by the repository's attributes and
-// configuration as `git add` would, keeping the mode of a file the index already holds.
+// configuration as `git add` would, keeping the mode of a file the index already holds. It
+// refuses a file that goes through a symbolic link in the working tree, before its content
+// reaches the object store.
 func (sc *scratch) stage(c Change) error {
+	if err := refuseSymlink(sc.w.fsys, c.File); err != nil {
+		return err
+	}
 	blob := filepath.Join(sc.dir, "blob")
 	if err := sc.w.files.WriteFile(blob, c.After, filePerm); err != nil {
 		return err
@@ -578,13 +633,13 @@ func (w *Writer) apply(changes []Change) error {
 					return err
 				}
 			}
-			// A file keeps its permissions, so `git add` records the mode the tree hashes
-			// were computed with.
+			// An existing file keeps its permissions, so `git add` records the mode the tree
+			// hashes were computed with.
 			perm := filePerm
-			if info, err := fs.Stat(w.fsys, c.File); err == nil && c.Before != nil {
+			if info, err := fs.Lstat(w.fsys, c.File); err == nil && c.Before != nil {
 				perm = info.Mode().Perm()
 			}
-			if err := w.files.WriteFile(w.abs(c.File)+tempSuffix, c.After, perm); err != nil {
+			if err := w.files.CreateFile(w.abs(c.File)+tempSuffix, c.After, perm); err != nil {
 				return err
 			}
 			written = append(written, c)

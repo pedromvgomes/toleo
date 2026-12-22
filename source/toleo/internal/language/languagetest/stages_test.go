@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -207,5 +209,61 @@ func TestTidyRunnerAcceptsOnlyGoModTidy(t *testing.T) {
 	}
 	if _, err := TidyRunner(t.Context(), language.Cmd{Args: []string{"build"}}); err == nil {
 		t.Error("go build succeeded")
+	}
+}
+
+func TestSumTidyRunnerWritesTheLinesOfTheRequiredSiblings(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, data string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tidy := func() error {
+		_, err := SumTidyRunner(t.Context(), language.Cmd{Dir: dir, Args: []string{"mod", "tidy"}, Env: []string{"GONOSUMDB=example.com/a,example.com/b"}})
+		return err
+	}
+	sum := func() string {
+		data, _ := os.ReadFile(filepath.Join(dir, "go.sum"))
+		return string(data)
+	}
+
+	if _, err := SumTidyRunner(t.Context(), language.Cmd{Args: []string{"build"}}); err == nil {
+		t.Error("go build succeeded")
+	}
+	if err := tidy(); err == nil {
+		t.Error("tidy without a go.mod succeeded")
+	}
+	if _, err := SumTidyRunner(t.Context(), language.Cmd{Dir: filepath.Join(dir, "missing"), Args: []string{"mod", "tidy"}}); err == nil {
+		t.Error("tidy without a module directory succeeded")
+	}
+	write("go.mod", "require (\n")
+	if err := tidy(); err == nil {
+		t.Error("tidy of a malformed go.mod succeeded")
+	}
+	write("go.mod", "module example.com/m\n\nrequire example.org/ext v1.0.0\n")
+	if err := tidy(); err != nil || sum() != "" {
+		t.Errorf("no sibling: %v, go.sum = %q", err, sum())
+	}
+	write("go.mod", "module example.com/m\n\nrequire (\n\texample.com/a v0.2.0\n\texample.org/ext v1.0.0\n)\n")
+	a := "example.com/a v0.2.0 h1:placeholder=\nexample.com/a v0.2.0/go.mod h1:placeholder=\n"
+	if err := tidy(); err != nil || sum() != a {
+		t.Errorf("no go.sum: %v, go.sum = %q", err, sum())
+	}
+	ext := "example.org/ext v1.0.0 h1:x=\n"
+	held := strings.Replace(a, "h1:placeholder=", "h1:held=", 1)
+	write("go.sum", "example.com/a v0.1.0 h1:old=\n"+strings.SplitAfter(held, "\n")[0]+ext)
+	if err := tidy(); err != nil || sum() != held+ext {
+		t.Errorf("go.sum: %v, go.sum = %q", err, sum())
+	}
+	if err := os.Remove(filepath.Join(dir, "go.sum")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "go.sum"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := tidy(); err == nil {
+		t.Error("tidy over an unreadable go.sum succeeded")
 	}
 }

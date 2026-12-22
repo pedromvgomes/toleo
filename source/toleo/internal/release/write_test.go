@@ -136,6 +136,13 @@ func (f *faults) WriteFile(name string, data []byte, perm fs.FileMode) error {
 	return f.osFiles.WriteFile(name, data, perm)
 }
 
+func (f *faults) CreateFile(name string, data []byte, perm fs.FileMode) error {
+	if err := f.hit("CreateFile", name); err != nil {
+		return err
+	}
+	return f.osFiles.CreateFile(name, data, perm)
+}
+
 func (f *faults) Rename(oldpath, newpath string) error {
 	if err := f.hit("Rename", newpath); err != nil {
 		return err
@@ -172,7 +179,7 @@ func (f *faults) RemoveAll(path string) error {
 }
 
 func newTestWriter(r *gittest.Repo, fail func(string) bool, f files, fx output.Effects) *Writer {
-	w := NewWriter(r.Path(), gitRunner(fail), languagetest.TidyRunner, fx)
+	w := NewWriter(r.Path(), gitRunner(fail), languagetest.SumTidyRunner, fx)
 	if f != nil {
 		w.files = f
 	}
@@ -247,7 +254,8 @@ func TestWriteProducesTheReleaseCommitsTreesAndGoSums(t *testing.T) {
 	if got := readFile(t, r, "libs/b/go.sum"); got != lineA {
 		t.Errorf("libs/b/go.sum =\n%s\nwant the replaced a v0.1.0 lines gone and\n%s", got, lineA)
 	}
-	if got, want := readFile(t, r, "libs/c/go.sum"), lineA+lineB+sumExt; got != want {
+	oldA := strings.SplitAfter(sumA1, "\n")[1]
+	if got, want := readFile(t, r, "libs/c/go.sum"), oldA+lineB+sumExt; got != want {
 		t.Errorf("libs/c/go.sum =\n%s\nwant\n%s", got, want)
 	}
 	if got, want := readFile(t, r, "libs/b/go.mod"), "module example.com/b\n\ngo 1.22\n\nrequire example.com/a v0.2.0\n"; got != want {
@@ -480,6 +488,89 @@ func TestWriteLeavesGoModsThatGoModTidyAccepts(t *testing.T) {
 	}
 }
 
+// TestWriteLeavesGoSumsThatGoModTidyAccepts releases three modules with the go binary: a
+// imports b's root package, which imports nothing, and only b/other imports c. Module graph
+// pruning leaves c out of a's go.sum when b is at go 1.17 or later, and keeps only its go.mod
+// hash below that.
+func TestWriteLeavesGoSumsThatGoModTidyAccepts(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("no go binary on PATH")
+	}
+	for _, tc := range []struct {
+		name, goB, distribution string
+	}{
+		{name: "pruned graph", goB: "1.22"},
+		{name: "unpruned dependency", goB: "1.16"},
+		{name: "dependent distributed as assets", goB: "1.22", distribution: "    distribution: assets\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := gittest.NewRepo(t)
+			config := "version: 1\nmodules:\n"
+			for _, m := range []string{"a", "b", "c"} {
+				config += "  - path: libs/" + m + "\n    language: go\n    tag_prefix: libs/" + m + "/\n"
+				if m == "a" {
+					config += tc.distribution
+				}
+			}
+			r.Write(".toleo.yaml", config)
+			r.Write("libs/c/go.mod", "module example.com/c\n\ngo 1.16\n")
+			r.Write("libs/c/c.go", "package c\n")
+			r.Write("libs/b/go.mod", "module example.com/b\n\ngo "+tc.goB+"\n\nrequire example.com/c v0.1.0\n")
+			r.Write("libs/b/b.go", "package b\n")
+			r.Write("libs/b/other/other.go", "package other\n\nimport _ \"example.com/c\"\n")
+			r.Write("libs/a/go.mod", "module example.com/a\n\ngo 1.22\n\nrequire example.com/b v0.1.0\n")
+			r.Write("libs/a/a.go", "package a\n\nimport _ \"example.com/b\"\n")
+			r.Commit("chore: start", ".")
+			for _, m := range []string{"a", "b", "c"} {
+				r.Tag("libs/" + m + "/v0.1.0")
+			}
+
+			var rels []Release
+			for level, m := range []string{"c", "b", "a"} {
+				rels = append(rels, Release{Dir: "libs/" + m, Module: "example.com/" + m, Previous: "v0.1.0",
+					Version: "v0.2.0", Level: level, Reason: planfile.ReasonChanged, Notes: "## v0.2.0 - 2026-12-01\n"})
+			}
+			if err := NewWriter(r.Path(), r.Runner(), execGo, output.Real{}).Write(preparedAt(t, r, rels)); err != nil {
+				t.Fatal(err)
+			}
+			r.Commit("chore: release", ".")
+
+			sealed := map[string]bool{}
+			var planned []gosum.Planned
+			for _, m := range []string{"b", "c"} {
+				dir, path := "libs/"+m, "example.com/"+m
+				for _, line := range strings.Split(strings.TrimSpace(goSumLines(t, r, dir, path, "v0.2.0")), "\n") {
+					sealed[line] = true
+				}
+				planned = append(planned, gosum.Planned{Path: path, Version: "v0.2.0", Dir: dir,
+					Time: time.Unix(0, 0).UTC(), GoMod: []byte(readFile(t, r, dir+"/go.mod"))})
+			}
+			for _, name := range []string{"libs/a/go.sum", "libs/b/go.sum"} {
+				for _, line := range strings.Split(strings.TrimSpace(readFile(t, r, name)), "\n") {
+					if !sealed[line] {
+						t.Errorf("%s holds %q, which is not a sealed line", name, line)
+					}
+				}
+			}
+
+			proxy := t.TempDir()
+			tree, err := gosum.Archive(r.Path(), "HEAD")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := gosum.SeedProxy(proxy, planned, tree); err != nil {
+				t.Fatal(err)
+			}
+			out, err := execGo(t.Context(), language.Cmd{Dir: filepath.Join(r.Path(), "libs/a"), Args: []string{"mod", "tidy", "-diff"}, Env: []string{
+				"GOWORK=off", "GOFLAGS=-mod=mod -modcacherw", "GOPROXY=file://" + filepath.ToSlash(proxy),
+				"GONOSUMDB=example.com/b,example.com/c", "GOTOOLCHAIN=local", "GOMODCACHE=" + t.TempDir()}})
+			if err != nil {
+				t.Errorf("go mod tidy -diff: %v\n%s", err, out)
+			}
+		})
+	}
+}
+
 func TestWriteFailsWithATidyErrorAndWritesNothingWhenGoModTidyFails(t *testing.T) {
 	r := releaseRepo(t)
 	w := NewWriter(r.Path(), r.Runner(), func(context.Context, language.Cmd) ([]byte, error) {
@@ -635,6 +726,95 @@ func TestWriteKeepsTheModeOfAFileTheTreeHolds(t *testing.T) {
 	}
 }
 
+// linkTo replaces name in r's working tree with a symbolic link to target.
+func linkTo(t *testing.T, r *gittest.Repo, name, target string) {
+	t.Helper()
+	link := filepath.Join(r.Path(), filepath.FromSlash(name))
+	if err := os.RemoveAll(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// assertLink fails unless name in r's working tree is a symbolic link to target.
+func assertLink(t *testing.T, r *gittest.Repo, name, target string) {
+	t.Helper()
+	if got, err := os.Readlink(filepath.Join(r.Path(), filepath.FromSlash(name))); err != nil || got != target {
+		t.Errorf("%s links to %q, %v, want %q", name, got, err, target)
+	}
+}
+
+func TestWriteRefusesASymlinkAndLeavesIt(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "go.sum")
+	if err := os.WriteFile(outside, []byte(sumA1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, tt := range map[string]struct{ file, target string }{
+		"changelog inside the checkout": {"libs/a/CHANGELOG.md", "NOTES.md"},
+		"dangling changelog":            {"libs/a/CHANGELOG.md", "missing.md"},
+		"pinned file outside":           {"libs/b/go.sum", outside},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := releaseRepo(t)
+			r.Write("libs/a/NOTES.md", "# Changelog\n")
+			linkTo(t, r, tt.file, tt.target)
+			r.Commit("chore: link", ".")
+			w := newTestWriter(r, nil, nil, output.Real{})
+			err := w.Write(preparedAt(t, r, releases()))
+			if want := tt.file + ": " + tt.file + " is a symbolic link"; err == nil || !strings.HasPrefix(err.Error(), want) {
+				t.Errorf("err = %v, want %q", err, want)
+			}
+			if len(w.Changes()) != 0 {
+				t.Errorf("changes = %+v, want none", w.Changes())
+			}
+			assertLink(t, r, tt.file, tt.target)
+			assertUntouched(t, r)
+		})
+	}
+	if data, err := os.ReadFile(outside); err != nil || string(data) != sumA1 {
+		t.Errorf("outside file = %q, %v, want it unchanged", data, err)
+	}
+}
+
+func TestWriteRefusesAnIgnoredSymlinkedModuleDirectory(t *testing.T) {
+	r := releaseRepo(t)
+	outside := t.TempDir()
+	files := map[string]string{"go.mod": "module example.com/a\n\ngo 1.22\n", "CHANGELOG.md": "# Changelog\n"}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(outside, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linkTo(t, r, "libs/a", outside)
+	r.Write(".gitignore", "/libs/a\n")
+	r.Run("rm", "-r", "-q", "--cached", "libs/a")
+	r.Commit("chore: ignore a", ".gitignore")
+
+	err := newTestWriter(r, nil, nil, output.Real{}).Write(preparedAt(t, r, releases()))
+	if want := "libs/a/CHANGELOG.md: libs/a is a symbolic link"; err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("err = %v, want %q", err, want)
+	}
+	assertLink(t, r, "libs/a", outside)
+	entries, err := os.ReadDir(outside)
+	if err != nil || len(entries) != len(files) {
+		t.Errorf("outside directory = %v, %v, want its %d files", entries, err, len(files))
+	}
+	for name, content := range files {
+		if data, err := os.ReadFile(filepath.Join(outside, name)); err != nil || string(data) != content {
+			t.Errorf("outside %s = %q, %v, want it unchanged", name, data, err)
+		}
+	}
+}
+
+func TestRefuseSymlinkReportsAPathItCannotExamine(t *testing.T) {
+	r := releaseRepo(t)
+	if err := refuseSymlink(os.DirFS(r.Path()), "LICENSE/CHANGELOG.md"); err == nil || errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("err = %v, want the failure to examine a path under a file", err)
+	}
+}
+
 func TestWriteOfAWrittenReleaseChangesNothing(t *testing.T) {
 	r := releaseRepo(t)
 	if err := newTestWriter(r, nil, nil, output.Real{}).Write(preparedAt(t, r, releases())); err != nil {
@@ -649,6 +829,62 @@ func TestWriteOfAWrittenReleaseChangesNothing(t *testing.T) {
 		t.Errorf("changes = %+v, want none", got)
 	}
 	assertUntouched(t, r)
+}
+
+// TestWriteAgainOverAWrittenReleaseSucceedsWithTheGoCommand releases a and b, which imports a,
+// over a base that holds the same release. The only LICENSE is the root one, which the hashes
+// in b's go.sum take in and the zips tidy resolves a from do not.
+func TestWriteAgainOverAWrittenReleaseSucceedsWithTheGoCommand(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("no go binary on PATH")
+	}
+	for _, tc := range []struct {
+		name, source string
+	}{
+		{name: "identical"},
+		{name: "changed dependency", source: "package a\n\n// Answer is another answer.\nfunc Answer() int { return 43 }\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := gittest.NewRepo(t)
+			r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: libs/a\n    language: go\n    tag_prefix: libs/a/\n  - path: libs/b\n    language: go\n    tag_prefix: libs/b/\n")
+			r.Write("LICENSE", "the licence\n")
+			r.Write("libs/a/go.mod", "module example.com/a\n\ngo 1.22\n")
+			r.Write("libs/a/a.go", "package a\n\n// Answer is the answer.\nfunc Answer() int { return 42 }\n")
+			r.Write("libs/b/go.mod", "module example.com/b\n\ngo 1.22\n\nrequire example.com/a v0.1.0\n")
+			r.Write("libs/b/b.go", "package b\n\nimport \"example.com/a\"\n\n// Answer is a's answer.\nfunc Answer() int { return a.Answer() }\n")
+			r.Commit("chore: start", ".")
+			r.Tag("libs/a/v0.1.0")
+			r.Tag("libs/b/v0.1.0")
+
+			write := func() []Change {
+				t.Helper()
+				w := NewWriter(r.Path(), r.Runner(), execGo, output.Real{})
+				if err := w.Write(preparedAt(t, r, releases()[:2])); err != nil {
+					t.Fatal(err)
+				}
+				return w.Changes()
+			}
+			write()
+			r.Commit("chore: release", ".")
+			first := readFile(t, r, "libs/b/go.sum")
+
+			if tc.source == "" {
+				if got := write(); len(got) != 0 {
+					t.Errorf("changes = %+v, want none", got)
+				}
+				assertUntouched(t, r)
+				return
+			}
+			r.Write("libs/a/a.go", tc.source)
+			r.Commit("fix: answer", ".")
+			write()
+			r.Commit("chore: release again", ".")
+			got := readFile(t, r, "libs/b/go.sum")
+			if want := goSumLines(t, r, "libs/a", "example.com/a", "v0.2.0"); got != want || got == first {
+				t.Errorf("libs/b/go.sum =\n%s\nwant a's new hashes\n%s", got, want)
+			}
+		})
+	}
 }
 
 func TestWriteInADryRunWritesNothingAndReportsEveryChange(t *testing.T) {
@@ -839,8 +1075,8 @@ func TestWriteFailsWhenAWorkingTreeFileCannotBeRead(t *testing.T) {
 
 func TestWriteLeavesNothingBehindWhenAFileCannotBeWritten(t *testing.T) {
 	for name, fail := range map[string]map[string]string{
-		"go.mod":         {"WriteFile": "libs/c/go.mod" + tempSuffix},
-		"plan":           {"WriteFile": "release.yaml" + tempSuffix},
+		"go.mod":         {"CreateFile": "libs/c/go.mod" + tempSuffix},
+		"plan":           {"CreateFile": "release.yaml" + tempSuffix},
 		"plan directory": {"Mkdir": ".toleo"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -859,6 +1095,46 @@ func TestWriteLeavesNothingBehindWhenAFileCannotBeWritten(t *testing.T) {
 				t.Errorf("plan directory left behind: %v", err)
 			}
 		})
+	}
+}
+
+func TestWriteDoesNotWriteThroughASymlinkAtATemporaryName(t *testing.T) {
+	r := releaseRepo(t)
+	target := filepath.Join(t.TempDir(), "outside")
+	if err := os.WriteFile(target, []byte("keep\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := "libs/a/" + changelogName + tempSuffix
+	if err := os.Symlink(target, filepath.Join(r.Path(), filepath.FromSlash(link))); err != nil {
+		t.Fatal(err)
+	}
+	r.Commit("chore: link", ".")
+
+	err := newTestWriter(r, nil, nil, output.Real{}).Write(preparedAt(t, r, releases()))
+	if !errors.Is(err, fs.ErrExist) {
+		t.Errorf("err = %v, want the temporary name refused", err)
+	}
+	if data, err := os.ReadFile(target); err != nil || string(data) != "keep\n" {
+		t.Errorf("target = %q, %v, want it unchanged", data, err)
+	}
+	assertUntouched(t, r)
+}
+
+type brokenFile struct{}
+
+func (brokenFile) Write([]byte) (int, error) { return 0, errInjected }
+func (brokenFile) Close() error              { return nil }
+
+func TestANewFileThatCannotBeFilledIsRemoved(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "new")
+	if err := os.WriteFile(name, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := fill(brokenFile{}, name, []byte("x")); !errors.Is(err, errInjected) {
+		t.Errorf("err = %v, want the injected failure", err)
+	}
+	if _, err := os.Stat(name); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("file left behind: %v", err)
 	}
 }
 
@@ -926,7 +1202,7 @@ func (g *scriptedGit) run(_ string, args ...string) ([]byte, error) {
 }
 
 func scratchWith(t *testing.T, g *scriptedGit) *scratch {
-	return &scratch{w: &Writer{root: t.TempDir(), run: g.run, files: osFiles{}}, dir: t.TempDir(), staged: map[string][]byte{}}
+	return &scratch{w: &Writer{root: t.TempDir(), fsys: fstest.MapFS{}, run: g.run, files: osFiles{}}, dir: t.TempDir(), staged: map[string][]byte{}}
 }
 
 func TestScratchCommitStagesEachChangeOnce(t *testing.T) {
