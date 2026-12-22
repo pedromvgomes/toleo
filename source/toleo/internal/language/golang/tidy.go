@@ -204,6 +204,9 @@ func (s *session) tidyUnit(ctx context.Context, staged fs.FS, tree string, u lan
 			return gosum.Planned{}, err
 		}
 		*changes = record(*changes, goSum, before[goSum], sum)
+		if len(sum) > 0 {
+			s.sums[u.Dir] = sum
+		}
 	}
 	return gosum.Planned{Path: u.Name, Version: u.Version, Dir: u.Dir, Time: time.Unix(0, 0).UTC(), GoMod: mod}, nil
 }

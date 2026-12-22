@@ -17,7 +17,6 @@ import (
 // req.Units. A module whose distribution Go does not support is left out.
 func (Stages) Prepare(req language.PrepareRequest) (language.Session, error) {
 	return &session{
-		fsys:    req.FS,
 		cfg:     req.Config,
 		units:   supported(req.Units),
 		run:     req.Run,
@@ -25,14 +24,14 @@ func (Stages) Prepare(req language.PrepareRequest) (language.Session, error) {
 		tempDir: req.TempDir,
 		files:   req.Files,
 		tracked: req.Tracked,
+		sums:    map[string][]byte{},
 		entries: map[string]gosum.Entry{},
 	}, nil
 }
 
-// session is one release of Go modules. It holds the go.sum hashes of the
-// levels sealed so far.
+// session is one release of Go modules. It holds the go.sum files tidy left and
+// the go.sum hashes of the levels sealed so far.
 type session struct {
-	fsys  fs.FS
 	cfg   config.Config
 	units []language.Unit
 	// run runs the go command, getenv reads its environment and tempDir is
@@ -46,6 +45,9 @@ type session struct {
 	// tracked reports whether a file is tracked at the release base, nil when none is.
 	tracked func(path string) bool
 
+	// sums holds, by unit directory, the go.sum tidy left, for the units it left
+	// a non-empty one.
+	sums    map[string][]byte
 	entries map[string]gosum.Entry
 }
 

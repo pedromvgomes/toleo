@@ -2,7 +2,6 @@ package golang
 
 import (
 	"bytes"
-	"errors"
 	"io/fs"
 	"maps"
 	"path"
@@ -14,10 +13,11 @@ import (
 	"github.com/pedromvgomes/toleo/internal/language"
 )
 
-// Seal rewrites, in the go.sum of each unit of level, the hash of every line
-// of a planned version whose level is sealed; the lines Pin leaves carry the
-// hashes of the zips its file proxy served. Which lines a go.sum holds is
-// go mod tidy's decision, so none is inserted or removed. It then snapshots the tree with those
+// Seal rewrites the go.sum tidy left of each unit of level: the hash of every
+// line of a planned version whose level is sealed, since the lines Pin leaves
+// carry the hashes of the zips its file proxy served. Which lines a go.sum holds
+// is go mod tidy's decision, so none is inserted or removed, and a unit tidy
+// left no go.sum for is not rewritten. It then snapshots the tree with those
 // go.sum files and computes the hashes of the units' own planned versions from
 // it, as the go command computes them from the release commit. A unit
 // distributed as assets has no go.sum lines to compute.
@@ -30,11 +30,7 @@ func (s *session) Seal(level []language.Unit, tree language.Tree) ([]language.Ch
 	paths := make([]string, len(level))
 	for i, u := range level {
 		paths[i] = u.Dir
-		c, err := s.rewriteSums(u)
-		if err != nil {
-			return nil, err
-		}
-		if c != nil {
+		if c := s.rewriteSums(u); c != nil {
 			changes = append(changes, *c)
 		}
 	}
@@ -55,20 +51,16 @@ func (s *session) Seal(level []language.Unit, tree language.Tree) ([]language.Ch
 
 // rewriteSums returns the change to u's go.sum that gives its lines the hashes
 // of the sealed versions, nil when there is no go.sum or no hash differs.
-func (s *session) rewriteSums(u language.Unit) (*language.Change, error) {
-	name := path.Join(u.Dir, "go.sum")
-	before, err := fs.ReadFile(s.fsys, name)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
+func (s *session) rewriteSums(u language.Unit) *language.Change {
+	before, ok := s.sums[u.Dir]
+	if !ok {
+		return nil
 	}
 	after := gosum.RewriteSums(before, slices.Collect(maps.Values(s.entries)))
 	if bytes.Equal(before, after) {
-		return nil, nil
+		return nil
 	}
-	return &language.Change{File: name, Before: before, After: after}, nil
+	return &language.Change{File: path.Join(u.Dir, "go.sum"), Before: before, After: after}
 }
 
 // entry returns the go.sum hashes of u's planned version as the go command
