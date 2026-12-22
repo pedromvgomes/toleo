@@ -726,37 +726,92 @@ func TestWriteKeepsTheModeOfAFileTheTreeHolds(t *testing.T) {
 	}
 }
 
-func TestWriteReplacesASymlinkWithARegularFileTheTreeHashCovers(t *testing.T) {
+// linkTo replaces name in r's working tree with a symbolic link to target.
+func linkTo(t *testing.T, r *gittest.Repo, name, target string) {
+	t.Helper()
+	link := filepath.Join(r.Path(), filepath.FromSlash(name))
+	if err := os.RemoveAll(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// assertLink fails unless name in r's working tree is a symbolic link to target.
+func assertLink(t *testing.T, r *gittest.Repo, name, target string) {
+	t.Helper()
+	if got, err := os.Readlink(filepath.Join(r.Path(), filepath.FromSlash(name))); err != nil || got != target {
+		t.Errorf("%s links to %q, %v, want %q", name, got, err, target)
+	}
+}
+
+func TestWriteRefusesASymlinkAndLeavesIt(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "go.sum")
+	if err := os.WriteFile(outside, []byte(sumA1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, tt := range map[string]struct{ file, target string }{
+		"changelog inside the checkout": {"libs/a/CHANGELOG.md", "NOTES.md"},
+		"dangling changelog":            {"libs/a/CHANGELOG.md", "missing.md"},
+		"pinned file outside":           {"libs/b/go.sum", outside},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := releaseRepo(t)
+			r.Write("libs/a/NOTES.md", "# Changelog\n")
+			linkTo(t, r, tt.file, tt.target)
+			r.Commit("chore: link", ".")
+			w := newTestWriter(r, nil, nil, output.Real{})
+			err := w.Write(preparedAt(t, r, releases()))
+			if want := tt.file + ": " + tt.file + " is a symbolic link"; err == nil || !strings.HasPrefix(err.Error(), want) {
+				t.Errorf("err = %v, want %q", err, want)
+			}
+			if len(w.Changes()) != 0 {
+				t.Errorf("changes = %+v, want none", w.Changes())
+			}
+			assertLink(t, r, tt.file, tt.target)
+			assertUntouched(t, r)
+		})
+	}
+	if data, err := os.ReadFile(outside); err != nil || string(data) != sumA1 {
+		t.Errorf("outside file = %q, %v, want it unchanged", data, err)
+	}
+}
+
+func TestWriteRefusesAnIgnoredSymlinkedModuleDirectory(t *testing.T) {
 	r := releaseRepo(t)
-	link := filepath.Join(r.Path(), "libs", "a", "CHANGELOG.md")
-	target := filepath.Join(r.Path(), "libs", "a", "NOTES.md")
-	if err := os.Rename(link, target); err != nil {
-		t.Fatal(err)
+	outside := t.TempDir()
+	files := map[string]string{"go.mod": "module example.com/a\n\ngo 1.22\n", "CHANGELOG.md": "# Changelog\n"}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(outside, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.Chmod(target, 0o700); err != nil {
-		t.Fatal(err)
+	linkTo(t, r, "libs/a", outside)
+	r.Write(".gitignore", "/libs/a\n")
+	r.Run("rm", "-r", "-q", "--cached", "libs/a")
+	r.Commit("chore: ignore a", ".gitignore")
+
+	err := newTestWriter(r, nil, nil, output.Real{}).Write(preparedAt(t, r, releases()))
+	if want := "libs/a/CHANGELOG.md: libs/a is a symbolic link"; err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("err = %v, want %q", err, want)
 	}
-	if err := os.Symlink("NOTES.md", link); err != nil {
-		t.Fatal(err)
+	assertLink(t, r, "libs/a", outside)
+	entries, err := os.ReadDir(outside)
+	if err != nil || len(entries) != len(files) {
+		t.Errorf("outside directory = %v, %v, want its %d files", entries, err, len(files))
 	}
-	r.Commit("chore: symlinked changelog", ".")
-	if mode := r.Run("ls-files", "--stage", "libs/a/CHANGELOG.md"); !strings.HasPrefix(mode, "120000 ") {
-		t.Fatalf("changelog staged as %s", mode)
+	for name, content := range files {
+		if data, err := os.ReadFile(filepath.Join(outside, name)); err != nil || string(data) != content {
+			t.Errorf("outside %s = %q, %v, want it unchanged", name, data, err)
+		}
 	}
-	w := newTestWriter(r, nil, nil, output.Real{})
-	if err := w.Write(preparedAt(t, r, releases()[:1])); err != nil {
-		t.Fatal(err)
-	}
-	plan, err := planfile.Read(os.DirFS(r.Path()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.Commit("chore: release", ".")
-	if mode := r.Run("ls-files", "--stage", "libs/a/CHANGELOG.md"); !strings.HasPrefix(mode, "100644 ") {
-		t.Errorf("changelog staged as %s", mode)
-	}
-	if want := r.Run("rev-parse", "HEAD:libs/a"); plan.Releases[0].Tree != want {
-		t.Errorf("tree = %q, want %q", plan.Releases[0].Tree, want)
+}
+
+func TestRefuseSymlinkReportsAPathItCannotExamine(t *testing.T) {
+	r := releaseRepo(t)
+	if err := refuseSymlink(os.DirFS(r.Path()), "LICENSE/CHANGELOG.md"); err == nil || errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("err = %v, want the failure to examine a path under a file", err)
 	}
 }
 
@@ -1091,7 +1146,7 @@ func (g *scriptedGit) run(_ string, args ...string) ([]byte, error) {
 }
 
 func scratchWith(t *testing.T, g *scriptedGit) *scratch {
-	return &scratch{w: &Writer{root: t.TempDir(), run: g.run, files: osFiles{}}, dir: t.TempDir(), staged: map[string][]byte{}}
+	return &scratch{w: &Writer{root: t.TempDir(), fsys: fstest.MapFS{}, run: g.run, files: osFiles{}}, dir: t.TempDir(), staged: map[string][]byte{}}
 }
 
 func TestScratchCommitStagesEachChangeOnce(t *testing.T) {

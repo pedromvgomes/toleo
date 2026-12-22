@@ -113,7 +113,8 @@ func (osFiles) RemoveAll(path string) error                   { return os.Remove
 // tree hashes are those of that commit, so both are computed from trees that hold the
 // written files, before anything is written.
 //
-// A go.mod the guard rejects ([GuardError]) or any failure leaves the working tree as it
+// A file that is a symbolic link, or lies under one, is refused: nothing is written through a
+// link. That refusal, a go.mod the guard rejects ([GuardError]) or any failure leaves the working tree as it
 // was. Files are written beside their targets and renamed into place only once every one
 // is written; a failed rename puts back the files already renamed.
 type Writer struct {
@@ -447,13 +448,39 @@ func (s *staging) ReadFile(name string) ([]byte, error) {
 	return fs.ReadFile(s.base, name)
 }
 
-// before returns the content of name in the working tree, nil when it does not exist.
+// before returns the content of name in the working tree, nil when it does not exist. It
+// refuses a name that goes through a symbolic link, whose target it does not read.
 func (s *staging) before(name string) ([]byte, error) {
+	if err := refuseSymlink(s.base, name); err != nil {
+		return nil, err
+	}
 	data, err := fs.ReadFile(s.base, name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	return data, err
+}
+
+// refuseSymlink fails when name, or a directory above it, is a symbolic link in fsys. A link
+// can lead outside the checkout, where a release would publish the content it reads and
+// overwrite the file it writes. The error names the link and never its target. A name that
+// does not exist, or whose directory does not, is accepted.
+func refuseSymlink(fsys fs.FS, name string) error {
+	parts := strings.Split(name, "/")
+	for i := range parts {
+		component := path.Join(parts[:i+1]...)
+		info, err := fs.Lstat(fsys, component)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("%s: %s is a symbolic link, which a release does not write through; replace it with a regular file or directory", name, component)
+		}
+	}
+	return nil
 }
 
 // add stages c, unless it leaves the file as it is. A file already staged keeps its
@@ -538,9 +565,13 @@ func (sc *scratch) commit(changes []Change) (string, error) {
 }
 
 // stage puts c's content in the index at c.File, filtered by the repository's attributes and
-// configuration as `git add` would, keeping the mode of a regular file the index already
-// holds. A symlink is replaced by a regular file.
+// configuration as `git add` would, keeping the mode of a file the index already holds. It
+// refuses a file that goes through a symbolic link in the working tree, before its content
+// reaches the object store.
 func (sc *scratch) stage(c Change) error {
+	if err := refuseSymlink(sc.w.fsys, c.File); err != nil {
+		return err
+	}
 	blob := filepath.Join(sc.dir, "blob")
 	if err := sc.w.files.WriteFile(blob, c.After, filePerm); err != nil {
 		return err
@@ -554,7 +585,7 @@ func (sc *scratch) stage(c Change) error {
 		return err
 	}
 	mode := regularMode
-	if f := strings.Fields(string(out)); len(f) > 0 && strings.HasPrefix(f[0], "100") {
+	if f := strings.Fields(string(out)); len(f) > 0 {
 		mode = f[0]
 	}
 	_, err = gitIn(sc.w.run, sc.dir, "update-index", "--add", "--cacheinfo",
@@ -600,10 +631,10 @@ func (w *Writer) apply(changes []Change) error {
 					return err
 				}
 			}
-			// A regular file keeps its permissions, and a symlink is replaced by a regular
-			// file, so `git add` records the mode the tree hashes were computed with.
+			// An existing file keeps its permissions, so `git add` records the mode the tree
+			// hashes were computed with.
 			perm := filePerm
-			if info, err := fs.Lstat(w.fsys, c.File); err == nil && info.Mode().IsRegular() && c.Before != nil {
+			if info, err := fs.Lstat(w.fsys, c.File); err == nil && c.Before != nil {
 				perm = info.Mode().Perm()
 			}
 			if err := w.files.CreateFile(w.abs(c.File)+tempSuffix, c.After, perm); err != nil {

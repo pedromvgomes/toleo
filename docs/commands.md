@@ -181,7 +181,9 @@ toleo release --no-pr --yes
 
 A release whose `go.mod` files the guardrails reject fails with the code `guard`. A `--force` that
 names a directory that is not a module of the workspace fails with the code `force`; one that
-names no module at all, or also names a skipped module, fails with the code `usage`.
+names no module at all, or also names a skipped module, fails with the code `usage`. A file the
+release would write that is a symbolic link, or lies under a symlinked directory, fails with the code
+`write`, and nothing is written, committed or pushed.
 
 For each releasing Go module, whether distributed as `registry` or `assets`, it also runs `go mod tidy` with `GOWORK=off`, against a file proxy seeded
 with the planned versions of the modules below it, so the `go.mod` and `go.sum` it writes are the ones

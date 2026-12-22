@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"errors"
 	"github.com/pedromvgomes/toleo/internal/forge"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/pedromvgomes/toleo/internal/forge/forgetest"
 	"github.com/pedromvgomes/toleo/internal/git"
@@ -156,6 +159,45 @@ func TestOpenInADryRunChangesNoBranchRemoteOrPullRequest(t *testing.T) {
 			t.Errorf("existing %v: PullRequest = %+v", existing, pr)
 		}
 	}
+}
+
+func TestOpenPublishesNothingOfAPrivateFileAChangelogLinksTo(t *testing.T) {
+	const secret = "private-token"
+	private := filepath.Join(t.TempDir(), "private")
+	if err := os.WriteFile(private, []byte(secret+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := releaseRepo(t)
+	linkTo(t, r, "libs/a/CHANGELOG.md", private)
+	r.Commit("feat: link the changelog", ".")
+	r.AddBareRemote(Remote)
+	r.Run("push", "-q", Remote, "main")
+	head := r.Run("rev-parse", "HEAD")
+
+	gh := forgetest.NewFake()
+	w := newTestWriter(r, nil, nil, output.Real{})
+	_, err := Open(OpenDeps{
+		Deps: Deps{FS: os.DirFS(r.Path()), Git: r.Git(), Prompter: scripted(prompt.ScriptedAnswers{Yes: true}),
+			Now: func() time.Time { return now }, Write: w.Write},
+		Changes: w.Changes, Forge: client(gh), Effects: output.Real{},
+	}, OpenOptions{Base: "main"})
+	if stepOf(err) != StepWrite || !strings.Contains(err.Error(), "libs/a/CHANGELOG.md is a symbolic link") {
+		t.Fatalf("err = %v (step %q), want the link refused", err, stepOf(err))
+	}
+	if strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), private) {
+		t.Errorf("err = %v, want neither the target nor its content", err)
+	}
+	if got := r.Run("rev-parse", "toleo/release"); got != head {
+		t.Errorf("toleo/release = %s, want no commit on top of %s", got, head)
+	}
+	if got := r.Run("ls-remote", "--heads", Remote, "toleo/release"); got != "" {
+		t.Errorf("pushed %s", got)
+	}
+	if len(gh.PRs()) != 0 {
+		t.Errorf("PRs = %+v, want none", gh.PRs())
+	}
+	assertLink(t, r, "libs/a/CHANGELOG.md", private)
+	assertUntouched(t, r)
 }
 
 func TestOpenWithNothingToReleaseOpensNothingAndSwitchesBack(t *testing.T) {
