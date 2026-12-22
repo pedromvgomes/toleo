@@ -528,6 +528,38 @@ func TestPinAcceptsAGOPROXYEntryWhoseCredentialsAreEscaped(t *testing.T) {
 	}
 }
 
+func TestPinRefusesAGOSUMDBURLWhoseCredentialsAreNotEscaped(t *testing.T) {
+	for _, url := range []string{"https://ci:ab/cd@sum.example", "https://ci:12/cd@sum.example"} {
+		gosumdb := "sum.example+01234567+AbC/d " + url
+		fsys := tree()
+		f := &fakeTidy{}
+		_, err := tidyPrepare(t, fsys, treeConfig(), units(), f, t.TempDir(), map[string]string{"GOSUMDB": gosumdb}).Pin(fsys)
+		var oe *output.Error
+		// The whole message is compared, so it holds nothing of the value.
+		want := "the URL in GOSUMDB is not valid: percent-encode any / ? # or @ in its credentials or path"
+		if !errors.As(err, &oe) || oe.Code != language.CodeUsage || oe.Message != want || err.Error() != want {
+			t.Errorf("GOSUMDB %q: err = %v, want the usage error %q", gosumdb, err, want)
+		}
+		if len(f.calls) != 0 {
+			t.Errorf("GOSUMDB %q: go ran %d times, want none", gosumdb, len(f.calls))
+		}
+	}
+}
+
+func TestPinAcceptsAGOSUMDBWithNoURLOrOneWhoseCredentialsAreEscaped(t *testing.T) {
+	for _, gosumdb := range []string{
+		"sum.golang.org",
+		"off",
+		"sum.example+01234567+AbC/d",
+		"sum.example+01234567+AbC/d https://ci:ab%2Fcd@sum.example/db",
+	} {
+		fsys := tree()
+		if _, err := tidyPrepare(t, fsys, treeConfig(), units()[:1], &fakeTidy{}, t.TempDir(), map[string]string{"GOSUMDB": gosumdb}).Pin(fsys); err != nil {
+			t.Errorf("GOSUMDB %q: %v", gosumdb, err)
+		}
+	}
+}
+
 // readDirFailure is a tree whose directory fail cannot be listed.
 type readDirFailure struct {
 	fstest.MapFS

@@ -45,9 +45,9 @@ const (
 )
 
 var (
-	// urlWithHost matches a URL that has a host, which it captures. A GOPROXY can
-	// carry a token in its userinfo, path or query, and the go command repeats
-	// them in its diagnostics. The match ends before the punctuation that follows
+	// urlWithHost matches a URL that has a host, which it captures. A GOPROXY, and
+	// the URL GOSUMDB names, can carry a token in its userinfo, path or query, and
+	// the go command repeats them in its diagnostics. The match ends before the punctuation that follows
 	// a URL in a sentence, such as the colon in front of a status.
 	urlWithHost = regexp.MustCompile(`(://)(?:[^/\s"?#]*@)?([^/\s"?#@]*[^/\s"?#@:,)])(?:[^\s"]*[^\s":,)])?`)
 	// urlScheme matches the scheme a URL starts with.
@@ -88,6 +88,9 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 	}
 
 	if err := checkGOPROXY(s.getenv("GOPROXY")); err != nil {
+		return nil, err
+	}
+	if err := checkGOSUMDB(s.getenv("GOSUMDB")); err != nil {
 		return nil, err
 	}
 	work, err := os.MkdirTemp(s.tempDir, tidyDirPattern)
@@ -144,25 +147,43 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 	return slices.DeleteFunc(changes, func(c language.Change) bool { return bytes.Equal(c.Before, c.After) }), nil
 }
 
-// checkGOPROXY refuses a GOPROXY entry that is not a valid URL, or that holds an
-// @ past its host, as one with an unescaped delimiter in its credentials does.
-// The go command quotes such an entry as it is, and urlWithHost cannot tell its
-// credentials from its host. The error names the entry by its position alone,
-// since the entry and the parse error both hold the credentials.
+// checkGOPROXY refuses a GOPROXY entry that is not redactable. The go command
+// quotes such an entry as it is, credentials included, as it does the URL of
+// GOSUMDB. The error names the entry by its position alone, since the entry and
+// the parse error both hold the credentials.
 func checkGOPROXY(goproxy string) error {
 	for i, entry := range strings.Split(strings.ReplaceAll(goproxy, "|", ","), ",") {
 		entry = strings.TrimSpace(entry)
 		if entry == "" || entry == "direct" || entry == "off" {
 			continue
 		}
-		_, err := url.Parse(entry)
-		rest := strings.TrimPrefix(entry, urlScheme.FindString(entry))
-		if end := strings.IndexAny(rest, "/?#"); err != nil || end >= 0 && strings.Contains(rest[end:], "@") {
+		if !redactable(entry) {
 			return &output.Error{Code: language.CodeUsage, Message: fmt.Sprintf(
 				"GOPROXY entry %d is not a valid URL: percent-encode any / ? # or @ in its credentials or path", i+1)}
 		}
 	}
 	return nil
+}
+
+// checkGOSUMDB refuses a GOSUMDB whose URL, its second field, is not
+// redactable. The first field is a verifier key, whose base64 may hold a /, and
+// is not a URL. The error holds neither the value nor the parse error, since
+// both hold the credentials.
+func checkGOSUMDB(gosumdb string) error {
+	if f := strings.Fields(gosumdb); len(f) > 1 && !redactable(f[1]) {
+		return &output.Error{Code: language.CodeUsage, Message: "the URL in GOSUMDB is not valid: percent-encode any / ? # or @ in its credentials or path"}
+	}
+	return nil
+}
+
+// redactable reports whether s parses as a URL and holds no @ past its host, as
+// one with an unescaped delimiter in its credentials does: urlWithHost cannot
+// tell those credentials from the host.
+func redactable(s string) bool {
+	_, err := url.Parse(s)
+	rest := strings.TrimPrefix(s, urlScheme.FindString(s))
+	end := strings.IndexAny(rest, "/?#")
+	return err == nil && (end < 0 || !strings.Contains(rest[end:], "@"))
 }
 
 // assetsRequired is the error of u requiring the module at path, which is
