@@ -5,8 +5,6 @@ import (
 	"errors"
 	"io/fs"
 
-	"golang.org/x/mod/module"
-
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/gosum"
 	"github.com/pedromvgomes/toleo/internal/guard"
@@ -48,9 +46,7 @@ type session struct {
 	// tracked reports whether a file is tracked at the release base, nil when none is.
 	tracked func(path string) bool
 
-	ws       *workspace.Workspace
-	entries  map[string]gosum.Entry
-	required []module.Version
+	entries map[string]gosum.Entry
 }
 
 // Pin sets every require of a releasing module in the go.mod files of the

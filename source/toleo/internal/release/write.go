@@ -85,8 +85,8 @@ func (osFiles) RemoveAll(path string) error                   { return os.Remove
 //
 // For every release it adds the module's notes to <dir>/CHANGELOG.md, applies the
 // major-version migrations, pins the requires of the releasing modules to the planned
-// versions, adds the go.sum lines of every planned
-// version a releasing module reaches through releasing modules, and writes
+// versions, rewrites the hashes of the go.sum lines
+// of planned versions that go mod tidy keeps, inserting none, and writes
 // [planfile.FileName] with the git tree hash of each released directory. The go.sum hashes
 // are those of the module zips the go command will build from the release commit, and the
 // tree hashes are those of that commit, so both are computed from trees that hold the

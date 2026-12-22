@@ -51,7 +51,7 @@ type cmdResult struct {
 
 func executeIn(t *testing.T, dir string, args ...string) cmdResult {
 	t.Helper()
-	return executeWith(t, CommandDeps{Now: func() time.Time { return commandNow }, Go: languagetest.TidyRunner}, dir, args...)
+	return executeWith(t, CommandDeps{Now: func() time.Time { return commandNow }, Go: languagetest.SumTidyRunner}, dir, args...)
 }
 
 func executeWith(t *testing.T, d CommandDeps, dir string, args ...string) cmdResult {
@@ -336,7 +336,7 @@ func TestReleaseOfAnUntaggedModuleHasNoPreviousVersionAndIsDatedByTheClock(t *te
 	r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: a\n    language: go\n    tag_prefix: a/\n")
 	r.Write("a/go.mod", "module example.com/a\n\ngo 1.22\n")
 	r.Commit("feat: start", ".")
-	got := executeWith(t, CommandDeps{Go: languagetest.TidyRunner}, r.Path(), "--no-pr", "--yes")
+	got := executeWith(t, CommandDeps{Go: languagetest.SumTidyRunner}, r.Path(), "--no-pr", "--yes")
 	if got.code != 0 || got.stdout != "release a: none -> v0.1.0 (changed)\n" {
 		t.Errorf("exit code = %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
 	}
@@ -499,7 +499,7 @@ func prDeps(r *gittest.Repo, gh *forgetest.Fake) CommandDeps {
 	return CommandDeps{
 		Run: r.Runner(),
 		Now: func() time.Time { return commandNow },
-		Go:  languagetest.TidyRunner,
+		Go:  languagetest.SumTidyRunner,
 		Forge: func(string, git.Runner, func(string) string) (forge.Forge, error) {
 			return gh, nil
 		},

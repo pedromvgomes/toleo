@@ -224,8 +224,8 @@ func mkdir(t *testing.T, p ...string) {
 }
 
 // TestSeededProxyServesTheGoCommand releases libs/a, which no tag names, builds services/b
-// against it from a seeded file proxy, and checks that the go.sum lines UpdateSums writes
-// are the ones the go command wants: the build passes under -mod=readonly and -mod=mod and
+// against it from a seeded file proxy, and checks that the go.sum lines holding the
+// computed hashes are the ones the go command wants: the build passes under -mod=readonly and -mod=mod and
 // changes neither go.mod nor go.sum, and the hashes equal those `go mod download` reports.
 func TestSeededProxyServesTheGoCommand(t *testing.T) {
 	goRun, ok := execGo()
@@ -285,10 +285,10 @@ func TestSeededProxyServesTheGoCommand(t *testing.T) {
 
 	consumer := filepath.Join(t.TempDir(), "b")
 	mkdir(t, consumer)
-	goSum := UpdateSums(nil, []Entry{{Module: pathA, Version: "v0.2.0", ZipHash: zipHash, ModHash: modHash}})
+	goSum := sumLines(pathA, "v0.2.0", zipHash, modHash)
 	for name, data := range map[string]string{
 		"go.mod":  goModB,
-		"go.sum":  string(goSum),
+		"go.sum":  goSum,
 		"main.go": "package main\n\nimport \"github.com/example/a\"\n\nfunc main() { println(a.Hello()) }\n",
 	} {
 		if err := os.WriteFile(filepath.Join(consumer, name), []byte(data), 0o600); err != nil {
@@ -303,7 +303,7 @@ func TestSeededProxyServesTheGoCommand(t *testing.T) {
 		if g := readFile(t, consumer, "go.mod"); g != goModB {
 			t.Errorf("go.mod changed under %s: %q", flags, g)
 		}
-		if g := readFile(t, consumer, "go.sum"); g != string(goSum) {
+		if g := readFile(t, consumer, "go.sum"); g != goSum {
 			t.Errorf("go.sum changed under %s: %q", flags, g)
 		}
 	}
@@ -313,7 +313,7 @@ func TestSeededProxyServesTheGoCommand(t *testing.T) {
 // directory unrelated to its module path that the monorepo tags as go/vX.Y.Z, and builds
 // hatua.dev/runner in runner/ against it with GOWORK=off under -mod=readonly. The proxy is
 // keyed by module path and version alone, so neither the directory nor the tag prefix reaches
-// what the go command downloads, and the go.sum lines UpdateSums writes are the ones it checks.
+// what the go command downloads, and go.sum lines holding the computed hashes are the ones it checks.
 func TestSeededProxyServesAVanityPathModuleToItsDependent(t *testing.T) {
 	goRun, ok := execGo()
 	if !ok {
@@ -353,8 +353,8 @@ func TestSeededProxyServesAVanityPathModuleToItsDependent(t *testing.T) {
 
 	runner := filepath.Join(t.TempDir(), "runner")
 	mkdir(t, runner)
-	goSum := UpdateSums(nil, []Entry{{Module: pathGo, Version: "v0.2.0", ZipHash: zipHash, ModHash: modHash}})
-	for name, data := range map[string]string{"go.mod": goModRunner, "go.sum": string(goSum), "main.go": mainRunner} {
+	goSum := sumLines(pathGo, "v0.2.0", zipHash, modHash)
+	for name, data := range map[string]string{"go.mod": goModRunner, "go.sum": goSum, "main.go": mainRunner} {
 		if err := os.WriteFile(filepath.Join(runner, name), []byte(data), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -374,7 +374,12 @@ func TestSeededProxyServesAVanityPathModuleToItsDependent(t *testing.T) {
 	if g := readFile(t, runner, "go.mod"); g != goModRunner {
 		t.Errorf("go.mod changed: %q", g)
 	}
-	if g := readFile(t, runner, "go.sum"); g != string(goSum) {
+	if g := readFile(t, runner, "go.sum"); g != goSum {
 		t.Errorf("go.sum changed: %q", g)
 	}
+}
+
+// sumLines is the go.sum of one module version.
+func sumLines(modulePath, version, zipHash, modHash string) string {
+	return modulePath + " " + version + " " + zipHash + "\n" + modulePath + " " + version + "/go.mod " + modHash + "\n"
 }

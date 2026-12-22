@@ -4,10 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"testing/fstest"
+
+	"golang.org/x/mod/modfile"
 
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/language"
@@ -116,4 +122,64 @@ func TidyRunner(_ context.Context, c language.Cmd) ([]byte, error) {
 		return nil, nil
 	}
 	return nil, fmt.Errorf("languagetest: unexpected go %v", c.Args)
+}
+
+// SumTidyRunner is a [language.CmdRunner] that accepts `go mod tidy` and gives go.sum the two
+// lines of every version the go.mod requires of a module GONOSUMDB names, which are the
+// releasing siblings. A line go.sum already holds keeps its hash, a missing one gets a
+// placeholder, the lines of other versions of those modules are dropped, and every other line
+// stays. It fails any other command.
+func SumTidyRunner(ctx context.Context, c language.Cmd) ([]byte, error) {
+	if out, err := TidyRunner(ctx, c); err != nil {
+		return out, err
+	}
+	var siblings []string
+	for _, kv := range c.Env {
+		if v, ok := strings.CutPrefix(kv, "GONOSUMDB="); ok {
+			siblings = strings.Split(v, ",")
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(c.Dir, "go.mod"))
+	if err != nil {
+		return nil, err
+	}
+	mod, err := modfile.Parse("go.mod", data, nil)
+	if err != nil {
+		return nil, err
+	}
+	// hashes holds the hash of each "<path> <version>" the required siblings need.
+	hashes := map[string]string{}
+	required := map[string]bool{}
+	for _, r := range mod.Require {
+		if p, v := r.Mod.Path, r.Mod.Version; slices.Contains(siblings, p) {
+			required[p] = true
+			hashes[p+" "+v] = "h1:placeholder="
+			hashes[p+" "+v+"/go.mod"] = "h1:placeholder="
+		}
+	}
+	if len(required) == 0 {
+		return nil, nil
+	}
+	sum := filepath.Join(c.Dir, "go.sum")
+	before, err := os.ReadFile(sum)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	var lines []string
+	for _, l := range strings.Split(string(before), "\n") {
+		f := strings.Fields(l)
+		if len(f) != 3 {
+			continue
+		}
+		if key := f[0] + " " + f[1]; !required[f[0]] {
+			lines = append(lines, l)
+		} else if _, ok := hashes[key]; ok {
+			hashes[key] = f[2]
+		}
+	}
+	for key, h := range hashes {
+		lines = append(lines, key+" "+h)
+	}
+	slices.Sort(lines)
+	return nil, os.WriteFile(sum, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
 }

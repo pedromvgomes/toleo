@@ -172,7 +172,7 @@ func (f *faults) RemoveAll(path string) error {
 }
 
 func newTestWriter(r *gittest.Repo, fail func(string) bool, f files, fx output.Effects) *Writer {
-	w := NewWriter(r.Path(), gitRunner(fail), languagetest.TidyRunner, fx)
+	w := NewWriter(r.Path(), gitRunner(fail), languagetest.SumTidyRunner, fx)
 	if f != nil {
 		w.files = f
 	}
@@ -247,7 +247,8 @@ func TestWriteProducesTheReleaseCommitsTreesAndGoSums(t *testing.T) {
 	if got := readFile(t, r, "libs/b/go.sum"); got != lineA {
 		t.Errorf("libs/b/go.sum =\n%s\nwant the replaced a v0.1.0 lines gone and\n%s", got, lineA)
 	}
-	if got, want := readFile(t, r, "libs/c/go.sum"), lineA+lineB+sumExt; got != want {
+	oldA := strings.SplitAfter(sumA1, "\n")[1]
+	if got, want := readFile(t, r, "libs/c/go.sum"), oldA+lineB+sumExt; got != want {
 		t.Errorf("libs/c/go.sum =\n%s\nwant\n%s", got, want)
 	}
 	if got, want := readFile(t, r, "libs/b/go.mod"), "module example.com/b\n\ngo 1.22\n\nrequire example.com/a v0.2.0\n"; got != want {
@@ -477,6 +478,89 @@ func TestWriteLeavesGoModsThatGoModTidyAccepts(t *testing.T) {
 		"GOWORK=off", "GOFLAGS=-mod=mod", "GOPROXY=file://" + filepath.ToSlash(proxy), "GONOSUMDB=example.com/a", "GOTOOLCHAIN=local"}})
 	if err != nil {
 		t.Errorf("go mod tidy -diff: %v\n%s", err, out)
+	}
+}
+
+// TestWriteLeavesGoSumsThatGoModTidyAccepts releases three modules with the go binary: a
+// imports b's root package, which imports nothing, and only b/other imports c. Module graph
+// pruning leaves c out of a's go.sum when b is at go 1.17 or later, and keeps only its go.mod
+// hash below that.
+func TestWriteLeavesGoSumsThatGoModTidyAccepts(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("no go binary on PATH")
+	}
+	for _, tc := range []struct {
+		name, goB, distribution string
+	}{
+		{name: "pruned graph", goB: "1.22"},
+		{name: "unpruned dependency", goB: "1.16"},
+		{name: "dependent distributed as assets", goB: "1.22", distribution: "    distribution: assets\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := gittest.NewRepo(t)
+			config := "version: 1\nmodules:\n"
+			for _, m := range []string{"a", "b", "c"} {
+				config += "  - path: libs/" + m + "\n    language: go\n    tag_prefix: libs/" + m + "/\n"
+				if m == "a" {
+					config += tc.distribution
+				}
+			}
+			r.Write(".toleo.yaml", config)
+			r.Write("libs/c/go.mod", "module example.com/c\n\ngo 1.16\n")
+			r.Write("libs/c/c.go", "package c\n")
+			r.Write("libs/b/go.mod", "module example.com/b\n\ngo "+tc.goB+"\n\nrequire example.com/c v0.1.0\n")
+			r.Write("libs/b/b.go", "package b\n")
+			r.Write("libs/b/other/other.go", "package other\n\nimport _ \"example.com/c\"\n")
+			r.Write("libs/a/go.mod", "module example.com/a\n\ngo 1.22\n\nrequire example.com/b v0.1.0\n")
+			r.Write("libs/a/a.go", "package a\n\nimport _ \"example.com/b\"\n")
+			r.Commit("chore: start", ".")
+			for _, m := range []string{"a", "b", "c"} {
+				r.Tag("libs/" + m + "/v0.1.0")
+			}
+
+			var rels []Release
+			for level, m := range []string{"c", "b", "a"} {
+				rels = append(rels, Release{Dir: "libs/" + m, Module: "example.com/" + m, Previous: "v0.1.0",
+					Version: "v0.2.0", Level: level, Reason: planfile.ReasonChanged, Notes: "## v0.2.0 - 2026-12-01\n"})
+			}
+			if err := NewWriter(r.Path(), r.Runner(), execGo, output.Real{}).Write(preparedAt(t, r, rels)); err != nil {
+				t.Fatal(err)
+			}
+			r.Commit("chore: release", ".")
+
+			sealed := map[string]bool{}
+			var planned []gosum.Planned
+			for _, m := range []string{"b", "c"} {
+				dir, path := "libs/"+m, "example.com/"+m
+				for _, line := range strings.Split(strings.TrimSpace(goSumLines(t, r, dir, path, "v0.2.0")), "\n") {
+					sealed[line] = true
+				}
+				planned = append(planned, gosum.Planned{Path: path, Version: "v0.2.0", Dir: dir,
+					Time: time.Unix(0, 0).UTC(), GoMod: []byte(readFile(t, r, dir+"/go.mod"))})
+			}
+			for _, name := range []string{"libs/a/go.sum", "libs/b/go.sum"} {
+				for _, line := range strings.Split(strings.TrimSpace(readFile(t, r, name)), "\n") {
+					if !sealed[line] {
+						t.Errorf("%s holds %q, which is not a sealed line", name, line)
+					}
+				}
+			}
+
+			proxy := t.TempDir()
+			tree, err := gosum.Archive(r.Path(), "HEAD")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := gosum.SeedProxy(proxy, planned, tree); err != nil {
+				t.Fatal(err)
+			}
+			out, err := execGo(t.Context(), language.Cmd{Dir: filepath.Join(r.Path(), "libs/a"), Args: []string{"mod", "tidy", "-diff"}, Env: []string{
+				"GOWORK=off", "GOFLAGS=-mod=mod -modcacherw", "GOPROXY=file://" + filepath.ToSlash(proxy),
+				"GONOSUMDB=example.com/b,example.com/c", "GOTOOLCHAIN=local", "GOMODCACHE=" + t.TempDir()}})
+			if err != nil {
+				t.Errorf("go mod tidy -diff: %v\n%s", err, out)
+			}
+		})
 	}
 }
 
