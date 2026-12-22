@@ -298,9 +298,12 @@ mirror that serves it: its released versions resolve from the network, so its de
 `go.sum` lines for it, the seeded proxy serves it and `publish --verify` resolves it. `assets` is a
 Go module the go command does not resolve, whatever mirror it is behind: nothing that needs its
 released versions to resolve from the network is done for it, so there are no `go.sum` lines in its
-dependents, no seeded proxy entry and no network verification, and its dependents' requires of it
-are left unbumped. A resolvable Go module declared `assets` loses its `go.sum` lines and
-verification.
+dependents, no seeded proxy entry and no network verification, and a require of it is never bumped.
+An `assets` Go module is itself tidied when it releases: `go mod tidy` runs with `GOWORK=off` over
+its committed files only, so its own dependencies must resolve through the environment's `GOPROXY`
+and credentials, except the planned versions of the `registry` modules releasing below it. A
+releasing Go module, `assets` or `registry`, that requires an `assets` module is refused with the
+code `tidy`. A resolvable Go module declared `assets` loses its `go.sum` lines and verification.
 
 A `typescript` package takes its default from its manifest: `tag` when `private` is `true`, since a
 private package is never published, and `registry` otherwise. Declaring `registry` for a private

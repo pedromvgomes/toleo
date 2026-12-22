@@ -364,7 +364,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   draft Release before `announce` publishes it. The root `.toleo.yaml` configures
   `source/toleo` with bare `vX.Y.Z` tags, `float_major`, `language: go` and `distribution: assets`: the module path is
   the repository, so the go command cannot resolve it, and the go.sum, seeded-proxy and
-  network-verification steps skip it and its dependents' requires of it are left unbumped.
+  network-verification steps skip it and a require of it is never bumped. It is still tidied when it
+  releases, and a releasing module that requires it is refused.
 - `.agentic-toolkit/catalog/` holds the agent tooling this repository publishes:
   `catalog/stacks/toleo.yaml` is the stack, its skill and instruction live in
   `catalog/skills/toleo` and `catalog/instructions/toleo-workspace.md`, and this repository's own

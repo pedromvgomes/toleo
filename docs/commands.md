@@ -183,7 +183,7 @@ A release whose `go.mod` files the guardrails reject fails with the code `guard`
 names a directory that is not a module of the workspace fails with the code `force`; one that
 names no module at all, or also names a skipped module, fails with the code `usage`.
 
-For each releasing Go module it also runs `go mod tidy` with `GOWORK=off`, against a file proxy seeded
+For each releasing Go module, whether distributed as `registry` or `assets`, it also runs `go mod tidy` with `GOWORK=off`, against a file proxy seeded
 with the planned versions of the modules below it, so the `go.mod` and `go.sum` it writes are the ones
 CI's `go mod tidy -diff` accepts. Tidy needs the `go` binary, also under `--dry-run`, and the network for the third-party
 modules a module requires; it carries whatever third-party changes tidy makes into the release. When
@@ -191,7 +191,8 @@ tidy fails, a releasing module requires a module distributed as assets, which th
 cannot resolve, or tidy adds a `go.sum` line for a version of a releasing module other than its
 planned one, or for any module under a releasing module's path, which the checksum database does not check, the release stops with the code `tidy` and writes nothing and opens no pull request.
 A nested module under a releasing module's path, for example a published sub-module the root module requires, has its new `go.sum` lines refused for the same reason; release that module as well, or commit the line, verified against the checksum database, to the base branch first.
-A `GONOPROXY` or `GOPRIVATE` that matches a releasing module is refused with the code `usage`, since
+A `GONOPROXY` or `GOPRIVATE` that matches a releasing module the go command resolves (a `registry`
+one, not an `assets` one) is refused with the code `usage`, since
 the go command would fetch that module from its repository instead of the planned version.
 When `go.work` is tracked by git at HEAD, the release also adds `replace <module> <version> => ./<dir>` to it for each
 releasing Go module distributed as `registry`, so the pull request builds against the planned versions; an untracked `go.work` is not
