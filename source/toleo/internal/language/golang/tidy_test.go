@@ -31,9 +31,17 @@ type tidyCall struct {
 type fakeTidy struct {
 	calls []tidyCall
 	tidy  func(dir string) ([]byte, error)
+	// sumdb answers go env GOSUMDB, which calls does not record.
+	sumdb func() ([]byte, error)
 }
 
 func (f *fakeTidy) run(ctx context.Context, c language.Cmd) ([]byte, error) {
+	if slices.Equal(c.Args, []string{"env", "GOSUMDB"}) {
+		if f.sumdb == nil {
+			return nil, nil
+		}
+		return f.sumdb()
+	}
 	goMod, _ := os.ReadFile(filepath.Join(c.Dir, "go.mod"))
 	call := tidyCall{cmd: c, goMod: string(goMod)}
 	call.deadline, _ = ctx.Deadline()
@@ -183,7 +191,10 @@ func TestPinGivesEveryTidyRunOfAReleaseTheSameDeadline(t *testing.T) {
 
 func TestPinGivesEveryTidyRunTheGOSUMDBOfTheEnvironment(t *testing.T) {
 	fsys := tree()
-	f := &fakeTidy{}
+	f := &fakeTidy{sumdb: func() ([]byte, error) {
+		t.Error("go env ran with GOSUMDB in the environment")
+		return nil, nil
+	}}
 	if _, err := tidyPrepare(t, fsys, treeConfig(), units(), f, t.TempDir(), map[string]string{"GOSUMDB": "sum.example+01234567+AbC/d"}).Pin(fsys); err != nil {
 		t.Fatal(err)
 	}
@@ -194,6 +205,47 @@ func TestPinGivesEveryTidyRunTheGOSUMDBOfTheEnvironment(t *testing.T) {
 		if got, _ := envValue(c.cmd.Env, "GOSUMDB"); got != "sum.example+01234567+AbC/d" {
 			t.Errorf("run %d: GOSUMDB = %q", i, got)
 		}
+	}
+}
+
+func TestPinGivesEveryTidyRunTheGOSUMDBThatGoEnvReportsOrTheDefault(t *testing.T) {
+	for _, tt := range []struct {
+		name, out, want string
+		err             error
+	}{
+		{name: "the value go env -w wrote", out: "off\n", want: "off"},
+		{name: "go env fails", out: "off\n", err: errors.New("exit status 1"), want: "sum.golang.org"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fsys := tree()
+			f := &fakeTidy{sumdb: func() ([]byte, error) { return []byte(tt.out), tt.err }}
+			if _, err := tidyPrepare(t, fsys, treeConfig(), units(), f, t.TempDir(), nil).Pin(fsys); err != nil {
+				t.Fatal(err)
+			}
+			if len(f.calls) != 3 {
+				t.Fatalf("go ran %d times, want once per unit", len(f.calls))
+			}
+			for i, c := range f.calls {
+				if got, _ := envValue(c.cmd.Env, "GOSUMDB"); got != tt.want {
+					t.Errorf("run %d: GOSUMDB = %q, want %q", i, got, tt.want)
+				}
+			}
+		})
+	}
+}
+
+func TestPinRefusesAnUnescapedGOSUMDBURLThatGoEnvReports(t *testing.T) {
+	fsys := tree()
+	f := &fakeTidy{sumdb: func() ([]byte, error) {
+		return []byte("sum.example+01234567+AbC/d https://ci:12/cd@sum.example\n"), nil
+	}}
+	_, err := tidyPrepare(t, fsys, treeConfig(), units(), f, t.TempDir(), nil).Pin(fsys)
+	var oe *output.Error
+	if !errors.As(err, &oe) || oe.Code != language.CodeUsage || !strings.HasPrefix(oe.Message, "the URL in GOSUMDB") {
+		t.Errorf("err = %v, want the GOSUMDB usage error", err)
+	}
+	if len(f.calls) != 0 {
+		t.Errorf("go mod tidy ran %d times, want none", len(f.calls))
 	}
 }
 

@@ -94,18 +94,28 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 	if err := checkGOPROXY(s.getenv("GOPROXY")); err != nil {
 		return nil, err
 	}
-	// The go command reads a variable that is unset or empty in the environment
-	// from the file go env -w writes, so the checked value is always passed.
-	gosumdb := cmp.Or(s.getenv("GOSUMDB"), defaultGOSUMDB)
-	if err := checkGOSUMDB(gosumdb); err != nil {
-		return nil, err
-	}
 	work, err := os.MkdirTemp(s.tempDir, tidyDirPattern)
 	if err != nil {
 		return nil, fmt.Errorf("tidy: %w", err)
 	}
 	defer func() { err = errors.Join(err, removeAll(work)) }()
 	if err := checkProxyDir(work); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), tidyPassTimeout)
+	defer cancel()
+	gosumdb := s.getenv("GOSUMDB")
+	if gosumdb == "" {
+		// The go command reads a variable that is unset or empty in the environment
+		// from the file go env -w writes, so that value is resolved, checked and
+		// passed. When go env fails the default is passed, never an unchecked value.
+		// GOTOOLCHAIN=local keeps go env from downloading a toolchain.
+		if out, err := s.run(ctx, language.Cmd{Dir: work, Args: []string{"env", "GOSUMDB"}, Env: []string{"GOWORK=off", "GOTOOLCHAIN=local"}}); err == nil {
+			gosumdb = strings.TrimSpace(string(out))
+		}
+	}
+	gosumdb = cmp.Or(gosumdb, defaultGOSUMDB)
+	if err := checkGOSUMDB(gosumdb); err != nil {
 		return nil, err
 	}
 	var mods []string
@@ -122,8 +132,6 @@ func (s *session) tidy(staged fs.FS, ws *workspace.Workspace, pinned []language.
 		env = append(env, v.Key+"="+v.Value)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), tidyPassTimeout)
-	defer cancel()
 	tree := filepath.Join(work, tidyTree)
 	changes := slices.Clone(pinned)
 	releasing := strings.Join(mods, ",")
