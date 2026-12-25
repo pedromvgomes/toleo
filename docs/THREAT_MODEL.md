@@ -93,6 +93,7 @@ toleo sends no telemetry. In its output, its errors, CI logs and what it posts t
 | Dependabot's minor and patch updates merge without a person reading them | the waiting period and the checks stand in for one | both stay in place, and a major update needs a person |
 | Commit text reaches a changelog, and the pull request and Release made from it, unescaped | odd text there is cosmetic | it is only shown as text |
 | `TOLEO_ALLOW_UNSIGNED=1` makes `install.sh` accept the checksum alone | the person installing chose it (`README.md`) | it stays off by default |
+| Once added, a dependency is trusted in every job, its install scripts included, even where a job publishes or signs | adding a dependency means vetting it | it was vetted when it was added |
 
 ## Judging a finding
 
