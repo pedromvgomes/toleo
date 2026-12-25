@@ -100,4 +100,7 @@ announce                      draft GitHub Release, runs your ship stage, then p
 - [Versioning](docs/versioning.md): how versions are suggested, majors and floating tags.
 - [CI](docs/ci.md): the generated pipeline, its stages and the install action.
 - [Agents](docs/agents.md): teaching coding agents to release with toleo.
+- [Architecture](docs/ARCHITECTURE.md): where things live and what must stay true.
+- [Threat model](docs/THREAT_MODEL.md): what is trusted, and which risks are accepted. To report a
+  vulnerability, see [SECURITY.md](SECURITY.md).
 - [Decisions](docs/adr/README.md): the reasoning behind the release model.
