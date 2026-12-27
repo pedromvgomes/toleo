@@ -1,6 +1,6 @@
 # 0010. Pre-release channels deferred
 
-Status: accepted.
+Status: superseded by [ADR 0034](0034-releases-have-a-channel-and-a-base.md).
 
 Date: 2026-12-01
 
