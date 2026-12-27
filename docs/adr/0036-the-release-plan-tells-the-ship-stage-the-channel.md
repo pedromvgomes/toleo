@@ -19,8 +19,9 @@ the newest toleo, so a change that demands an updated ship stage stops every rep
 - **The scaffold contract becomes 3 and 2 stays valid.** A ship stage that names 3 states that it
   handles both fields. `toleo repo check` accepts either.
 - **A release that is not a plain stable one needs a ship stage that names 3.** `toleo release`, the
-  release pull request's check and `toleo publish` refuse it before anything is tagged. A repository
-  without a generated ship stage has nothing to update and is not refused.
+  release pull request's check and `toleo publish` refuse it before anything is tagged. `toleo publish
+  --plan` and `--assets` also refuse one that is tagged and not finished, before it is handed to the
+  ship stage. A repository without a generated ship stage has nothing to update and is not refused.
 - **`toleo publish` reads the ship stage at the commit the pipeline runs on**, not at the release commit,
   so a repository that merged too early updates the file and runs the pipeline again.
 - **A Release is marked GitHub's "Latest" only when `latest` is true.** In a repository of several modules

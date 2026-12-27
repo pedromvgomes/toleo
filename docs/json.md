@@ -275,7 +275,7 @@ Each result: `path` (the module's directory), `level`, `exit_code` (the command'
 
 Error codes: `plan`, `config`, `workspace`, `git`, `branch`, `drift`, `guard`, `tag-conflict`,
 `notes`, `github`, `usage`, `assets` (an `--assets` directory that cannot be attached), `requirement-untagged` (a
-`--module` run whose module requires a planned release that has no tag), `ship-contract` (a pending pre-release, or stable version of an older line, while the ship workflow at HEAD names a scaffold contract below 3 or none), `cleanup` (a `--cleanup` pull request left open unmerged, or a working tree that cannot be cleaned up), and for
+`--module` run whose module requires a planned release that has no tag), `ship-contract` (a pending pre-release, or stable version of an older line, or under `--plan` and `--assets` an unfinished one, while the ship workflow at HEAD names a scaffold contract below 3 or none), `cleanup` (a `--cleanup` pull request left open unmerged, or a working tree that cannot be cleaned up), and for
 verification `verify`, `unresolved`, `mismatch`, `build`.
 
 | Field | Type | Meaning |

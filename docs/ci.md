@@ -158,11 +158,16 @@ Contract 2 remains valid only for the newest stable version of a module. Under c
 A pre-release, or a stable version of an older line (one below a tagged stable version of its
 module), is refused with the code `ship-contract` until `toleo-ship.yml` names contract 3:
 by `toleo release`, by the `ship-contract` check of the release pull request, and by
-`toleo publish` before it tags. `publish` reads the file at the commit the pipeline runs on, so when
-the release pull request is merged already, commit the updated file to the default branch and run
-the workflow again. A repository without `toleo-ship.yml` is not refused. The line is your statement
-that the file handles the `channel` and `latest` of each entry: toleo cannot detect a workflow that
-names 3 without handling them.
+`toleo publish` before it tags. `publish --plan` and `publish --assets` also refuse such a version
+whose tag exists and whose Release is a draft or missing, before the ship stage gets it. Re-running
+only a failed `ship` job runs no toleo before it, so nothing checks it.
+
+`publish` reads the file at the commit the pipeline runs on. When the release pull request is merged
+already, including to recover an unfinished beta under contract 2, first commit a ship workflow that
+names contract 3 to the default branch, then run `toleo` with `workflow_dispatch` on that branch; a
+re-run of the old run reads the old file. A repository without `toleo-ship.yml` is not refused. The
+line is your statement that the file handles the `channel` and `latest` of each entry: toleo cannot
+detect a workflow that names 3 without handling them.
 
 ### The build scaffold
 
@@ -304,6 +309,10 @@ branch: `plan` lists every pending and unfinished version, each build rebuilds i
 release commit, `tag` reattaches the files (a file whose name the draft already has replaces that
 asset), and `ship` and `announce` finish the rest. Once every Release is published, nothing is
 pending or unfinished, every module job is skipped and a dispatch does nothing.
+
+A pre-release, or a stable version of an older line, that `ship-contract` refuses needs a ship
+workflow naming contract 3 first
+([moving to contract 3](#moving-a-ship-workflow-from-contract-2-to-3)).
 
 ## `NPM_TOKEN` for a private registry
 
@@ -467,7 +476,9 @@ delete it; release v0.1.1 through the pipeline.
   for. Run `toleo repo sync` and merge its result.
 - **A draft Release is left behind.** The run stopped between `tag` and `announce`, or `ship` failed.
   The tag and the draft exist and `plan` lists the version as `unfinished`: run the workflow again,
-  or with `workflow_dispatch` on the default branch.
+  or with `workflow_dispatch` on the default branch. A pre-release, or a stable version of an older
+  line, under a ship workflow below contract 3 is refused instead: see
+  [moving to contract 3](#moving-a-ship-workflow-from-contract-2-to-3).
 - **A build fails after the merge.** Nothing is tagged for that module. A deterministic failure
   cannot be fixed by a re-run: fix it forward on the default branch and open a new release pull
   request with `toleo release`; its plan replaces the merged one.
