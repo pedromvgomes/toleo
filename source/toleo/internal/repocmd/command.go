@@ -211,8 +211,8 @@ func checkCommand(d Deps) *spec.Command {
 		Summary: "Report the pipeline workflows that differ from .toleo.yaml",
 		Description: "Render the pipeline workflows and compare them with the working tree. A managed\n" +
 			"file is ok when it matches, drifted when it differs and missing when it is absent; a\n" +
-			"scaffold is ok when it exists and names the scaffold contract the workflow calls it\n" +
-			"by, and outdated when it names another or none. Exit non-zero when any file is not ok.",
+			"scaffold is ok when it exists and names a scaffold contract the workflow accepts, and\n" +
+			"outdated when it names another or none. Exit non-zero when any file is not ok.",
 		Flags: []spec.Flag{output.JSONFlag},
 		Run: func(_ context.Context, inv *spec.Invocation) error {
 			p := output.PrinterFor(inv)
@@ -406,7 +406,7 @@ func (r CheckReport) human(w io.Writer) error {
 	return err
 }
 
-// outdated reports whether a scaffold of the report names another contract than the rendering.
+// outdated reports whether a scaffold of the report names a contract that is not accepted.
 func (r SyncReport) outdated() bool {
 	for _, f := range r.Files {
 		if f.Status == StatusOutdated {

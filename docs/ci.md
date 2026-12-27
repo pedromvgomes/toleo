@@ -136,13 +136,24 @@ It has two forms, chosen when the pipeline is rendered:
 
 ### The scaffold contract
 
-Each scaffold carries one comment line, `# toleo-scaffold-contract: 2`, naming the version of the
+Each scaffold carries one comment line, `# toleo-scaffold-contract: 3`, naming the version of the
 contract between `toleo.yml` and the scaffolds: the inputs they receive and what they must do with
-them. `toleo repo check` reads the line of every scaffold that exists. A scaffold whose line is
-missing or names another version is `outdated`: `repo check` fails, naming the scaffold and the
-version toleo expects, and `repo sync` neither rewrites it nor says every file matches. The owner
-brings it up to date by hand and sets the line. A scaffold written before the contract existed
-fails `repo check` until its owner adds the line.
+them. `toleo repo check` reads the line of every scaffold that exists and accepts versions 2 and 3.
+A scaffold whose line is missing or names any other version is `outdated`: `repo check` fails,
+naming the scaffold and the versions toleo accepts, and `repo sync` neither rewrites it nor says
+every file matches. The owner brings it up to date by hand and sets the line.
+
+#### Moving a ship workflow from contract 2 to 3
+
+Contract 2 remains valid for stable releases. Under contract 3 the ship scaffold also handles the
+`channel` and `latest` of each entry. To move `toleo-ship.yml`:
+
+1. Make every step that moves a pointer to the newest release, such as an npm dist-tag, choose it
+   from the entry, as in [Choosing an npm dist-tag](#choosing-an-npm-dist-tag): a `beta` version
+   and a stable version of an older line must not take the pointer of the latest stable one.
+2. Change the line to `# toleo-scaffold-contract: 3`.
+
+`toleo-build.yml` and `toleo-validate.yml` have nothing further to handle.
 
 ### The build scaffold
 
@@ -151,8 +162,8 @@ fails `repo check` until its owner adds the line.
 
 - **Inputs.** `module` is the path of the module to build. `pending` and `unfinished` are JSON
   arrays of that module's versions to build: those with no tag yet, and those whose tag exists but
-  whose Release is a draft or missing. Each entry has `tag`, `module`, `path`, `version`, `level`
-  and `commit`.
+  whose Release is a draft or missing. Each entry has `tag`, `module`, `path`, `version`, `level`,
+  `commit`, `channel` and `latest`.
 - **The `commit`.** A build checks out the entry's `commit`, the release commit that merged the
   plan, not HEAD: a release finished later by a dispatch rebuilds the same commit.
 - **No credentials.** `toleo.yml` passes it no secret, and it holds `contents: read` plus what
@@ -194,6 +205,30 @@ contract:
   stage does not run.
 - **Idempotent.** A run that fails is finished by running the workflow again, which ships every
   unfinished release again, so a step that already succeeded must succeed again.
+- **Channel and latest.** Each entry's `channel` is `stable`, or `beta` for a version with a
+  pre-release suffix, and its `latest` is true for a stable version that no higher stable version
+  of the module exists for.
+
+#### Choosing an npm dist-tag
+
+A ship step that publishes to npm takes the dist-tag from the entry: `latest` when `latest` is
+true, `beta` for the channel `beta`, and another tag, here `previous`, for a stable version of an
+older line. The inputs reach the script through `env:`:
+
+```yaml
+- env:
+    PENDING: ${{ inputs.pending }}
+    UNFINISHED: ${{ inputs.unfinished }}
+  run: |
+    jq -rn 'env.PENDING, env.UNFINISHED | fromjson[]
+      | [.tag, if .latest then "latest" elif .channel == "beta" then "beta" else "previous" end]
+      | @tsv' |
+    while IFS=$'\t' read -r tag dist_tag; do
+      echo "publish the package of ${tag} with: npm publish --tag ${dist_tag}"
+    done
+```
+
+Replace the `echo` with the publish of that entry's package.
 
 #### A mirror in the ship step
 
@@ -404,8 +439,8 @@ delete it; release v0.1.1 through the pipeline.
   paths give the same job id. The rendering needs the workspace, so this is never drift.
 - **A job fails at `toleo repo check`.** The pipeline differs from what `.toleo.yaml` and the
   modules render. Run `toleo repo sync` and merge its result. For a scaffold reported `outdated`,
-  `repo sync` changes nothing: update the scaffold to the contract named in the message and set its
-  `toleo-scaffold-contract` line.
+  `repo sync` changes nothing: update the scaffold to the newest contract named in the message and
+  set its `toleo-scaffold-contract` line.
 - **`toleo repo sync` fails naming a toolchain.** A language reported a toolchain the GitHub
   renderer cannot set up. Nothing in `.toleo.yaml` changes that.
 - **The plan job fails naming a module.** The release plan lists a module the workflow has no chain

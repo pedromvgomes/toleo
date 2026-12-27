@@ -827,10 +827,10 @@ func TestSelfReleaseValidateBuildsAndTestsThePlannedModules(t *testing.T) {
 	}
 }
 
-func TestSelfReleaseScaffoldsNameTheContractTheWorkflowCallsThemBy(t *testing.T) {
+func TestSelfReleaseScaffoldsNameAContractTheWorkflowAccepts(t *testing.T) {
 	for _, p := range []string{githubactions.BuildPath, githubactions.ShipPath, githubactions.ValidatePath} {
-		if got, ok := platform.ReadContract([]byte(readFile(t, repoRoot+"/"+p))); !ok || got != platform.ScaffoldContract {
-			t.Errorf("%s names scaffold contract %d (named: %v), want %d", p, got, ok, platform.ScaffoldContract)
+		if got, ok := platform.ReadContract([]byte(readFile(t, repoRoot+"/"+p))); !ok || got < platform.MinScaffoldContract || got > platform.ScaffoldContract {
+			t.Errorf("%s names scaffold contract %d (named: %v), want %d to %d", p, got, ok, platform.MinScaffoldContract, platform.ScaffoldContract)
 		}
 	}
 }

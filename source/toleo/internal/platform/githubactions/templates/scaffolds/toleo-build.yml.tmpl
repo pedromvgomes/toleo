@@ -18,7 +18,8 @@
 # - `module` is the path of the module to build. `pending` and `unfinished` are the JSON arrays of
 #   that module's versions to build, the ones with no tag yet and the ones whose tag exists but
 #   whose Release is still a draft or missing. Each entry has `tag`, `module`, `path`, `version`,
-#   `level` and `commit`, the release commit to build at.
+#   `level`, `commit` (the release commit to build at), `channel` (`stable` or `beta`) and
+#   `latest` (a boolean).
 # - It uploads one artifact, named by the input `artifact`, laid out `<tag>/<files>`, such as
 #   `libs/a/v0.2.0/a_linux_amd64.tar.gz`. The tag stage of the module attaches each tag's files to
 #   its draft Release.

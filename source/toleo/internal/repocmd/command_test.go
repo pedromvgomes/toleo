@@ -673,12 +673,13 @@ func TestHelpDescribesTheGroupAndItsCommands(t *testing.T) {
 func TestAScaffoldThatNamesAnotherContractIsOutdatedAndCheckNamesIt(t *testing.T) {
 	for name, content := range map[string]struct{ body, have string }{
 		"none":  {"name: mine\n", "contract none"},
-		"older": {"# toleo-scaffold-contract: 0\nname: mine\n", "contract 0"},
+		"older": {"# toleo-scaffold-contract: 1\nname: mine\n", "contract 1"},
+		"newer": {"# toleo-scaffold-contract: 4\nname: mine\n", "contract 4"},
 	} {
 		dir := synced(t)
 		write(t, dir, shipPath, content.body)
 		r := runIn(t, dir, "check")
-		for _, want := range []string{"1 of 5 file(s) need changing", shipPath, content.have, "contract 2", "by hand"} {
+		for _, want := range []string{"1 of 5 file(s) need changing", shipPath, content.have, "contracts 2 to 3", "by hand"} {
 			if r.code == 0 || !strings.Contains(r.stderr, want) {
 				t.Errorf("%s: exit %d, stderr %q does not contain %q", name, r.code, r.stderr, want)
 			}
@@ -688,6 +689,16 @@ func TestAScaffoldThatNamesAnotherContractIsOutdatedAndCheckNamesIt(t *testing.T
 		}
 		if j := runIn(t, dir, "check", "--json"); !strings.Contains(j.stdout, `"status": "outdated"`) {
 			t.Errorf("%s: json %s", name, j.stdout)
+		}
+	}
+}
+
+func TestAScaffoldThatNamesAnAcceptedContractIsOk(t *testing.T) {
+	for _, line := range []string{"# toleo-scaffold-contract: 2", "# toleo-scaffold-contract: 3"} {
+		dir := synced(t)
+		write(t, dir, shipPath, line+"\nname: mine\n")
+		if r := runIn(t, dir, "check"); r.code != 0 {
+			t.Errorf("%s: exit %d, stderr %q", line, r.code, r.stderr)
 		}
 	}
 }
@@ -725,7 +736,7 @@ func TestResultProblemSaysWhatIsWrongAndHowToFixIt(t *testing.T) {
 		{Result{Path: "p", Status: StatusOK}, nil},
 		{Result{Path: "p", Status: StatusDrifted}, []string{"p differs from what .toleo.yaml renders", "toleo repo sync"}},
 		{Result{Path: "p", Status: StatusMissing}, []string{"p is missing", "toleo repo sync"}},
-		{Result{Path: "p", Status: StatusOutdated, Contract: 3, Have: 2, HaveNamed: true}, []string{"scaffold p", "contract 2", "contract 3", "by hand"}},
+		{Result{Path: "p", Status: StatusOutdated, Contract: 3, Have: 1, HaveNamed: true}, []string{"scaffold p", "contract 1", "contracts 2 to 3", "by hand"}},
 		{Result{Path: "p", Status: StatusOutdated, Contract: 3}, []string{"scaffold p", "contract none", "contract 3"}},
 	} {
 		got := tt.r.Problem()

@@ -184,7 +184,7 @@ The pipeline `toleo repo sync` renders calls three scaffolds the repository owns
 `toleo-ship.yml` and `toleo-validate.yml`. Each carries a `# toleo-scaffold-contract: N` line, where
 `N` is the version of the contract between the managed workflow and the scaffolds: the inputs the
 workflow passes and what a scaffold must do with them. toleo raises `N` when that contract changes
-incompatibly, such as a new required input. `toleo repo check` fails a scaffold whose line is
-missing or names another `N`, naming the scaffold and the expected version, and `toleo repo sync`
-never rewrites a scaffold, so its owner updates it to the new contract by hand. The contract version
-is independent of the module versions and of the JSON `schema`. See [CI](ci.md#the-scaffold-contract).
+in what a scaffold has to handle. The current `N` is 3, and 2 is accepted too. `toleo repo check`
+fails a scaffold whose line is missing or names any other `N`, naming the scaffold and the accepted
+versions, and `toleo repo sync` never rewrites a scaffold, so its owner updates it by hand. The
+contract version is independent of the module versions and of the JSON `schema`. See [CI](ci.md#the-scaffold-contract).
