@@ -8,7 +8,7 @@
 # verify. toleo-ship.yml signs checksums.txt once the tag stage has attached them to the draft
 # Release.
 #
-# toleo-scaffold-contract: 2
+# toleo-scaffold-contract: 3
 #
 # The contract with toleo.yml:
 #
@@ -19,8 +19,8 @@
 #   This file declares no `permissions:` of its own, so it never narrows or widens that grant.
 # - `module` is the path of the module to build. `pending` and `unfinished` are JSON arrays of its
 #   versions to build, those with no tag yet and those whose tag exists but whose Release is still
-#   a draft or missing. Each entry has `tag`, `module`, `path`, `version`, `level` and `commit`, the
-#   release commit to build at.
+#   a draft or missing. Each entry has `tag`, `module`, `path`, `version`, `level`, `commit` (the
+#   release commit to build at), `channel` and `latest`. A beta builds as a stable version does.
 # - It uploads one artifact, named by the input `artifact`, laid out `<tag>/<files>`, such as
 #   `v0.1.0/toleo_linux_amd64.tar.gz`. The tag stage of the module attaches each tag's files to
 #   its draft Release.
@@ -33,8 +33,8 @@
 #
 # toleo is the workspace's one module and requires no other workspace module, so a release is
 # at most one entry and the build resolves nothing through the seeded module proxy that
-# `init --release` sets up. A module with more than one entry, or a tag that is not vX.Y.Z, fails
-# the build.
+# `init --release` sets up. A module with more than one entry, or a tag that is neither vX.Y.Z nor
+# a semver pre-release vX.Y.Z-<suffix> (build metadata is refused), fails the build.
 #
 # No expression is expanded into a script: the scripts read every value from `env:`.
 name: toleo-build
@@ -87,8 +87,8 @@ jobs:
             exit 1
           fi
           tag="$(jq -r '.[0].tag' <<<"$entries")"
-          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::the release tag is not vX.Y.Z"
+          if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$ ]]; then
+            echo "::error::the release tag is not vX.Y.Z or vX.Y.Z-<suffix>"
             exit 1
           fi
           commit="$(jq -r '.[0].commit' <<<"$entries")"

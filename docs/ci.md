@@ -416,6 +416,11 @@ rather than downloading a release.
 
 **What differs from other modules.**
 
+- A release is stable, `vX.Y.Z`, or a beta, a semver pre-release such as `v0.7.0-beta.1`;
+  `toleo-build.yml` and `toleo-ship.yml` accept both and refuse any other tag, build metadata
+  included. A beta is built and signed like a stable version. Its GitHub Release is marked a
+  pre-release and never "Latest", so `install.sh`, the download form of the install action and
+  `toleo update` on the stable channel stay on the latest stable release.
 - The first release is v0.1.0, and it does not float: the floating major tag (`v1`) starts at
   v1.0.0, never for a v0.
 - `publish --verify` is vacuous for a `distribution: assets` module: `assets` is a Go module the go

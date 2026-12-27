@@ -449,7 +449,7 @@ func TestSelfReleaseBuildsTheReleaseCommitBeforeItsTag(t *testing.T) {
 	if entry.Env["PENDING"] != "${{ inputs.pending }}" || entry.Env["UNFINISHED"] != "${{ inputs.unfinished }}" {
 		t.Errorf("entry step reads %v", entry.Env)
 	}
-	for _, part := range []string{`^v[0-9]+\.[0-9]+\.[0-9]+$`, `-ne 1`, `"tag=${tag}"`, `"commit=${commit}"`} {
+	for _, part := range []string{`-ne 1`, `"tag=${tag}"`, `"commit=${commit}"`} {
 		if !strings.Contains(entry.Run, part) {
 			t.Errorf("entry step does not hold %q", part)
 		}
@@ -550,8 +550,8 @@ func TestSelfReleaseShipSignsChecksumsBeforeUploadingThem(t *testing.T) {
 	if tags.Env["PENDING"] != "${{ inputs.pending }}" || tags.Env["UNFINISHED"] != "${{ inputs.unfinished }}" {
 		t.Errorf("tags step reads %v", tags.Env)
 	}
-	if !strings.Contains(tags.Run, `^v[0-9]+\.[0-9]+\.[0-9]+$`) {
-		t.Error("tags step does not check each tag is vX.Y.Z")
+	if !strings.Contains(tags.Run, `read -r -d ''`) {
+		t.Error("tags step does not check each tag whole, newlines included")
 	}
 
 	for _, st := range job.Steps {
@@ -584,6 +584,35 @@ func TestSelfReleaseShipSignsChecksumsBeforeUploadingThem(t *testing.T) {
 	}
 	if cs := checkouts(job); len(cs) != 1 {
 		t.Errorf("ship has %d checkouts, want 1 for %s", len(cs), minisignPub)
+	}
+}
+
+func TestSelfReleaseStagesAcceptStableAndPreReleaseSemverTagsOnly(t *testing.T) {
+	// bash and Go read this pattern alike, and `$` matches only the end of the whole value in both.
+	tested := regexp.MustCompile(`"\$tag" =~ (\S+) \]\]`)
+	for path, id := range map[string]string{buildPath: "entry", shipPath: "tags"} {
+		_, job, _ := loadStage(t, path)
+		m := tested.FindStringSubmatch(findSelfStep(t, job, id).Run)
+		if m == nil {
+			t.Fatalf("%s: step %q tests no tag against a pattern", path, id)
+		}
+		pattern := regexp.MustCompile(m[1])
+		for _, tag := range []string{
+			"v0.1.0", "v10.20.30", "v0.7.0-beta.1", "v1.0.0-rc", "v1.0.0-0", "v1.0.0-alpha-1.x", "v1.0.0-01a", "v1.0.0--",
+		} {
+			if !pattern.MatchString(tag) {
+				t.Errorf("%s refuses %q", path, tag)
+			}
+		}
+		for _, tag := range []string{
+			"", "1.0.0", "v1.0", "v1.0.0.0", "v01.0.0", "v1.00.0", "v1.0.01", "v1.0.0-", "v1.0.0-01", "v1.0.0-beta.01",
+			"v1.0.0-beta.", "v1.0.0-.beta", "v1.0.0-beta..1", "v1.0.0+build", "v1.0.0-beta+build", "v1.0.0-beta_1",
+			"libs/a/v1.0.0", " v1.0.0", "v1.0.0 ", "v1.0.0\n", "v1.0.0\nv2.0.0", "v1.0.0-beta\n;id", "x\nv1.0.0",
+		} {
+			if pattern.MatchString(tag) {
+				t.Errorf("%s accepts %q", path, tag)
+			}
+		}
 	}
 }
 
@@ -827,10 +856,10 @@ func TestSelfReleaseValidateBuildsAndTestsThePlannedModules(t *testing.T) {
 	}
 }
 
-func TestSelfReleaseScaffoldsNameAContractTheWorkflowAccepts(t *testing.T) {
+func TestSelfReleaseScaffoldsNameTheNewestContract(t *testing.T) {
 	for _, p := range []string{githubactions.BuildPath, githubactions.ShipPath, githubactions.ValidatePath} {
-		if got, ok := platform.ReadContract([]byte(readFile(t, repoRoot+"/"+p))); !ok || got < platform.MinScaffoldContract || got > platform.ScaffoldContract {
-			t.Errorf("%s names scaffold contract %d (named: %v), want %d to %d", p, got, ok, platform.MinScaffoldContract, platform.ScaffoldContract)
+		if got, ok := platform.ReadContract([]byte(readFile(t, repoRoot+"/"+p))); !ok || got != platform.ScaffoldContract {
+			t.Errorf("%s names scaffold contract %d (named: %v), want %d", p, got, ok, platform.ScaffoldContract)
 		}
 	}
 }
