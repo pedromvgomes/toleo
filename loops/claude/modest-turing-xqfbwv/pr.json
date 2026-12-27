@@ -1,0 +1,18 @@
+{
+  "branch": "claude/modest-turing-xqfbwv",
+  "created": "2026-12-27T13:45:21Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "e59ed9f0c3f8bd12ef407532a0ac67e4ec4cdb95",
+    "opened_by": "run",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-27T13:45:22Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
