@@ -1,0 +1,17 @@
+{
+  "branch": "claude/confident-shannon-bzk4e8",
+  "created": "2026-12-27T22:56:42Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "26adb9c286da3012f045f5765992e0bd3bb9c9ce",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-27T22:56:42Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
