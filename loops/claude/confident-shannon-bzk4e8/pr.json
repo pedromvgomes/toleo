@@ -1,17 +1,41 @@
 {
   "branch": "claude/confident-shannon-bzk4e8",
   "created": "2026-12-27T22:56:42Z",
-  "entries": [],
+  "entries": [
+    {
+      "category": "correctness:documentation",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "8721e44ab2ba",
+      "fix_files": [],
+      "line": 406,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 1,
+      "path": "docs/commands.md",
+      "reason": "would reopen a clean phase",
+      "severity": "GREEN"
+    }
+  ],
   "max": 5,
-  "open": {
-    "head": "26adb9c286da3012f045f5765992e0bd3bb9c9ce",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-27T22:56:42Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "d3574fc3a07eb7ff886ab66d52787e1b080ebef9",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [],
+      "fingerprints": [],
+      "head_after": "26adb9c286da3012f045f5765992e0bd3bb9c9ce",
+      "head_before": "26adb9c286da3012f045f5765992e0bd3bb9c9ce",
+      "pass": 1,
+      "recorded": "2026-12-27T22:57:00Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
