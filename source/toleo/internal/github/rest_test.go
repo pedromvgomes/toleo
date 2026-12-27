@@ -168,7 +168,7 @@ func TestNextPageRefusalReturnsNoTarget(t *testing.T) {
 
 func TestSuccessStatusUpperBound(t *testing.T) {
 	c, _ := serve(t, reply(299, relJSON))
-	rel, err := c.FinalizeRelease(forge.Release{ID: 9})
+	rel, err := c.FinalizeRelease(forge.Release{ID: 9}, forge.Marks{Latest: true})
 	if err != nil || rel == nil || rel.ID != 9 {
 		t.Errorf("got %+v %v", rel, err)
 	}
@@ -230,7 +230,7 @@ func wantRelease(t *testing.T, rel *forge.Release) {
 
 func TestPublishRelease(t *testing.T) {
 	c, reqs := serve(t, reply(201, relJSON))
-	rel, err := c.PublishRelease("v1", "abc123", "N", "B")
+	rel, err := c.PublishRelease("v1", "abc123", "N", "B", forge.Marks{Latest: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,13 +239,13 @@ func TestPublishRelease(t *testing.T) {
 	if s.method != "POST" || s.path != "/repos/own/rep/releases" {
 		t.Errorf("request = %s %s", s.method, s.path)
 	}
-	checkJSON(t, s.body, map[string]any{"tag_name": "v1", "target_commitish": "abc123", "name": "N", "body": "B", "draft": false})
+	checkJSON(t, s.body, map[string]any{"tag_name": "v1", "target_commitish": "abc123", "name": "N", "body": "B", "draft": false, "prerelease": false, "make_latest": "true"})
 	checkHeaders(t, s, true)
 }
 
 func TestPublishReleaseError(t *testing.T) {
 	c, _ := serve(t, reply(500, ""))
-	if _, err := c.PublishRelease("v1", "abc123", "N", "B"); err == nil {
+	if _, err := c.PublishRelease("v1", "abc123", "N", "B", forge.Marks{Latest: true}); err == nil {
 		t.Error("want error")
 	}
 }
@@ -269,7 +269,7 @@ func TestStatusMapping(t *testing.T) {
 				w.WriteHeader(tt.status)
 				_, _ = io.WriteString(w, `{"message":"Bad credentials"}`)
 			})
-			_, err := c.FinalizeRelease(forge.Release{ID: 9})
+			_, err := c.FinalizeRelease(forge.Release{ID: 9}, forge.Marks{Latest: true})
 			if err == nil {
 				t.Fatal("want error")
 			}
@@ -324,7 +324,7 @@ func TestRateLimit(t *testing.T) {
 				w.WriteHeader(tt.status)
 				_, _ = io.WriteString(w, `{"message":"slow down"}`)
 			})
-			_, err := c.FinalizeRelease(forge.Release{ID: 9})
+			_, err := c.FinalizeRelease(forge.Release{ID: 9}, forge.Marks{Latest: true})
 			var rl *RateLimitError
 			if !errors.As(err, &rl) {
 				t.Fatalf("err = %v", err)
@@ -346,14 +346,14 @@ func TestRateLimitErrorWithReset(t *testing.T) {
 
 func TestMalformedJSON(t *testing.T) {
 	c, _ := serve(t, reply(200, "{not json"))
-	if _, err := c.FinalizeRelease(forge.Release{ID: 9}); err == nil || !strings.Contains(err.Error(), "decode") {
+	if _, err := c.FinalizeRelease(forge.Release{ID: 9}, forge.Marks{Latest: true}); err == nil || !strings.Contains(err.Error(), "decode") {
 		t.Errorf("err = %v", err)
 	}
 }
 
 func TestMalformedErrorBody(t *testing.T) {
 	c, _ := serve(t, reply(502, "<html>"))
-	if _, err := c.FinalizeRelease(forge.Release{ID: 9}); err == nil || !strings.Contains(err.Error(), "status 502") {
+	if _, err := c.FinalizeRelease(forge.Release{ID: 9}, forge.Marks{Latest: true}); err == nil || !strings.Contains(err.Error(), "status 502") {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -366,7 +366,7 @@ func (failingTransport) RoundTrip(*http.Request) (*http.Response, error) {
 
 func TestTransportFailure(t *testing.T) {
 	c := NewREST(Repo{Owner: "o", Name: "r"}, testToken, &http.Client{Transport: failingTransport{}}, "http://example.invalid")
-	_, err := c.FinalizeRelease(forge.Release{ID: 9})
+	_, err := c.FinalizeRelease(forge.Release{ID: 9}, forge.Marks{Latest: true})
 	if err == nil || !strings.Contains(err.Error(), "connection refused") || strings.Contains(err.Error(), testToken) {
 		t.Errorf("err = %v", err)
 	}
@@ -385,7 +385,7 @@ func (brokenBodyTransport) RoundTrip(*http.Request) (*http.Response, error) {
 
 func TestBodyReadFailure(t *testing.T) {
 	c := NewREST(Repo{Owner: "o", Name: "r"}, testToken, &http.Client{Transport: brokenBodyTransport{}}, "http://example.invalid")
-	_, err := c.FinalizeRelease(forge.Release{ID: 9})
+	_, err := c.FinalizeRelease(forge.Release{ID: 9}, forge.Marks{Latest: true})
 	if err == nil || !strings.Contains(err.Error(), "read") {
 		t.Errorf("err = %v", err)
 	}
@@ -393,7 +393,7 @@ func TestBodyReadFailure(t *testing.T) {
 
 func TestInvalidBaseURL(t *testing.T) {
 	c := NewREST(Repo{Owner: "o", Name: "r"}, testToken, nil, "http://[::1")
-	_, err := c.FinalizeRelease(forge.Release{ID: 9})
+	_, err := c.FinalizeRelease(forge.Release{ID: 9}, forge.Marks{Latest: true})
 	if err == nil || !strings.Contains(err.Error(), "build") || strings.Contains(err.Error(), testToken) {
 		t.Errorf("err = %v", err)
 	}

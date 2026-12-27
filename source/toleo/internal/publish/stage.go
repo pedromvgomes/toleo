@@ -176,7 +176,7 @@ func Assets(d PublishDeps, res Result, st Stages, dir AssetDir, o PublishOptions
 		if rel == nil {
 			err := d.Effects.Do(fmt.Sprintf("create draft release %q for %s", releaseName(r, res), r.Tag), func() error {
 				var err error
-				rel, err = gh.StageRelease(r.Tag, res.Commit, releaseName(r, res), bodies[r.Tag])
+				rel, err = gh.StageRelease(r.Tag, res.Commit, releaseName(r, res), bodies[r.Tag], forge.Marks{Latest: true})
 				return err
 			})
 			if err != nil {

@@ -63,6 +63,18 @@ type Asset struct {
 	Name string `json:"name"`
 }
 
+// Marks is how a release is presented next to the other releases of the repository.
+type Marks struct {
+	// Prerelease marks a release of a version that is not stable.
+	Prerelease bool
+	// Latest asks for the release to be the one the forge presents as the latest.
+	Latest bool
+}
+
+// IsLatest reports whether a release carrying m becomes the latest one: a pre-release
+// never does, whatever Latest says.
+func (m Marks) IsLatest() bool { return m.Latest && !m.Prerelease }
+
 // Capabilities says what a forge can do beyond the steps every forge implements.
 // Callers never branch on it: it describes a forge, for documentation and for the
 // contract suite, which holds each implementation to what it declares.
@@ -79,6 +91,10 @@ type Capabilities struct {
 // publishing it, AttachAsset adds files to it, and FinalizeRelease publishes it.
 // PublishRelease does all of that at once for a release with no files. What staging
 // and finalizing mean on a forge is that implementation's own business.
+//
+// Each of the three steps takes the Marks of the release. They take effect when the
+// release becomes final: it becomes the latest one when Marks.IsLatest, and otherwise
+// the latest one stays as it is.
 type Forge interface {
 	// FindOpenPR returns the open pull request from head into base, or nil, nil when
 	// there is none.
@@ -108,17 +124,17 @@ type Forge interface {
 	// commit the tag must point to: the forge creates a tag that does not exist at
 	// target, never at the head of the default branch. It fails when tag already has
 	// a final release.
-	StageRelease(tag, target, name, body string) (*Release, error)
+	StageRelease(tag, target, name, body string, marks Marks) (*Release, error)
 	// PublishRelease creates the release of tag already final, in one step, with the
 	// same target as StageRelease. It fails when tag already has a final release.
-	PublishRelease(tag, target, name, body string) (*Release, error)
+	PublishRelease(tag, target, name, body string, marks Marks) (*Release, error)
 	// AttachAsset attaches body, read in full from its start, to the staged release
 	// rel as name with the given content type. A file rel already holds under the same
 	// stored name (see AssetName) is replaced, so attaching is repeatable.
 	AttachAsset(rel Release, name string, body io.ReadSeeker, contentType string) error
 	// FinalizeRelease publishes the staged release rel and returns it. It returns
 	// ErrNotFound when rel does not exist.
-	FinalizeRelease(rel Release) (*Release, error)
+	FinalizeRelease(rel Release, marks Marks) (*Release, error)
 
 	// Capabilities reports what this forge can do.
 	Capabilities() Capabilities

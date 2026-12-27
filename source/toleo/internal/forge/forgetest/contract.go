@@ -20,6 +20,10 @@ import (
 // without it only the unknown pull request is checked, and not the stale head or empty head refusals, and the implementation's own
 // tests hold the merge itself.
 //
+// A forge that also has a LatestTag() string method, returning the tag of the release it
+// presents as the latest, is held to which releases become it; without it the suite
+// cannot see the latest release, and that is not checked.
+//
 // Run takes a testing.TB, so a test of the suite itself can hand it a recorder and
 // watch it fail.
 func Run(t testing.TB, newForge func(testing.TB) forge.Forge) {
@@ -33,10 +37,14 @@ func Run(t testing.TB, newForge func(testing.TB) forge.Forge) {
 		publishInOneStep,
 		existingRelease,
 		unknownReleaseSteps,
+		latestRelease,
 	} {
 		c(t, newForge(t))
 	}
 }
+
+// stable is the marks of the newest stable release.
+var stable = forge.Marks{Latest: true}
 
 // expect reports a failure when ok is false.
 func expect(t testing.TB, ok bool, format string, args ...any) {
@@ -135,7 +143,7 @@ func unknownRelease(t testing.TB, f forge.Forge) {
 // to it, and finalizing makes it final with its files.
 func stageAttachFinalize(t testing.TB, f forge.Forge) {
 	t.Helper()
-	staged, err := f.StageRelease("v1.0.0", "abc123", "Release 1.0.0", "notes")
+	staged, err := f.StageRelease("v1.0.0", "abc123", "Release 1.0.0", "notes", stable)
 	need(t, err, "StageRelease")
 	expect(t, staged.ID != 0 && staged.Tag == "v1.0.0" && !staged.Final && staged.URL != "",
 		"StageRelease = %+v, want an ID, the tag, a URL and Final false", staged)
@@ -155,7 +163,7 @@ func stageAttachFinalize(t testing.TB, f forge.Forge) {
 	need(t, f.AttachAsset(*staged, "tool_linux.tar.gz", strings.NewReader("linux"), "application/gzip"), "AttachAsset")
 	need(t, f.AttachAsset(*staged, "my file.zip", strings.NewReader("zip"), "application/zip"), "AttachAsset of a name with a space")
 
-	final, err := f.FinalizeRelease(*staged)
+	final, err := f.FinalizeRelease(*staged, stable)
 	need(t, err, "FinalizeRelease")
 	expect(t, final.Final && final.ID == staged.ID && final.Tag == "v1.0.0", "FinalizeRelease = %+v, want the same release, final", final)
 
@@ -171,7 +179,7 @@ func stageAttachFinalize(t testing.TB, f forge.Forge) {
 // attachReplaces holds that attaching a name the release already holds replaces the file.
 func attachReplaces(t testing.TB, f forge.Forge) {
 	t.Helper()
-	staged, err := f.StageRelease("v2.0.0", "abc123", "Release 2.0.0", "")
+	staged, err := f.StageRelease("v2.0.0", "abc123", "Release 2.0.0", "", stable)
 	need(t, err, "StageRelease")
 	need(t, f.AttachAsset(*staged, "a.zip", strings.NewReader("first"), "application/zip"), "AttachAsset")
 
@@ -183,7 +191,7 @@ func attachReplaces(t testing.TB, f forge.Forge) {
 	need(t, f.AttachAsset(current, "a.zip", strings.NewReader("second"), "application/zip"), "AttachAsset of a name already attached")
 	need(t, f.AttachAsset(current, "b.zip", strings.NewReader("other"), "application/zip"), "AttachAsset of another name")
 
-	_, err = f.FinalizeRelease(*staged)
+	_, err = f.FinalizeRelease(*staged, stable)
 	need(t, err, "FinalizeRelease")
 	found, err := f.FindRelease("v2.0.0")
 	need(t, err, "FindRelease")
@@ -193,7 +201,7 @@ func attachReplaces(t testing.TB, f forge.Forge) {
 // publishInOneStep holds that PublishRelease creates a final release.
 func publishInOneStep(t testing.TB, f forge.Forge) {
 	t.Helper()
-	pub, err := f.PublishRelease("v3.0.0", "abc123", "Release 3.0.0", "notes")
+	pub, err := f.PublishRelease("v3.0.0", "abc123", "Release 3.0.0", "notes", stable)
 	need(t, err, "PublishRelease")
 	expect(t, pub.Final && pub.ID != 0 && pub.Tag == "v3.0.0" && pub.URL != "", "PublishRelease = %+v, want a final release with an ID, the tag and a URL", pub)
 	found, err := f.FindRelease("v3.0.0")
@@ -205,11 +213,11 @@ func publishInOneStep(t testing.TB, f forge.Forge) {
 // existingRelease holds that a tag with a final release takes no other release.
 func existingRelease(t testing.TB, f forge.Forge) {
 	t.Helper()
-	_, err := f.PublishRelease("v4.0.0", "abc123", "Release 4.0.0", "")
+	_, err := f.PublishRelease("v4.0.0", "abc123", "Release 4.0.0", "", stable)
 	need(t, err, "PublishRelease")
-	_, err = f.PublishRelease("v4.0.0", "abc123", "again", "")
+	_, err = f.PublishRelease("v4.0.0", "abc123", "again", "", stable)
 	expect(t, err != nil, "PublishRelease of a tag with a final release succeeded")
-	_, err = f.StageRelease("v4.0.0", "abc123", "again", "")
+	_, err = f.StageRelease("v4.0.0", "abc123", "again", "", stable)
 	expect(t, err != nil, "StageRelease of a tag with a final release succeeded")
 }
 
@@ -220,6 +228,51 @@ func unknownReleaseSteps(t testing.TB, f forge.Forge) {
 	ghost := forge.Release{ID: 987654, Tag: "v5.0.0"}
 	err := f.AttachAsset(ghost, "a.zip", strings.NewReader("x"), "application/zip")
 	expect(t, err != nil, "AttachAsset to a release that does not exist succeeded")
-	_, err = f.FinalizeRelease(ghost)
+	_, err = f.FinalizeRelease(ghost, stable)
 	expect(t, errors.Is(err, forge.ErrNotFound), "FinalizeRelease of a release that does not exist = %v, want ErrNotFound", err)
+}
+
+// latestRelease holds which releases become the latest: a final release marked latest
+// does, while a staged one, a pre-release and one not marked latest leave the latest one
+// in place.
+func latestRelease(t testing.TB, f forge.Forge) {
+	t.Helper()
+	h, ok := f.(interface{ LatestTag() string })
+	if !ok {
+		return
+	}
+	latest := func(want, after string) {
+		t.Helper()
+		got := h.LatestTag()
+		expect(t, got == want, "latest release after %s = %q, want %q", after, got, want)
+	}
+	older := forge.Marks{}
+	pre := forge.Marks{Prerelease: true, Latest: true}
+
+	_, err := f.PublishRelease("v6.0.0", "abc123", "6.0.0", "", stable)
+	need(t, err, "PublishRelease")
+	latest("v6.0.0", "publishing with latest")
+	_, err = f.PublishRelease("v6.1.0-beta.1", "abc123", "6.1.0-beta.1", "", pre)
+	need(t, err, "PublishRelease of a pre-release")
+	latest("v6.0.0", "publishing a pre-release")
+	_, err = f.PublishRelease("v5.9.1", "abc123", "5.9.1", "", older)
+	need(t, err, "PublishRelease not marked latest")
+	latest("v6.0.0", "publishing without latest")
+
+	for _, c := range []struct {
+		tag   string
+		marks forge.Marks
+		want  string
+	}{
+		{"v5.9.2", older, "v6.0.0"},
+		{"v7.0.0-beta.1", pre, "v6.0.0"},
+		{"v7.0.0", stable, "v7.0.0"},
+	} {
+		staged, err := f.StageRelease(c.tag, "abc123", c.tag, "", c.marks)
+		need(t, err, "StageRelease of "+c.tag)
+		latest("v6.0.0", "staging "+c.tag)
+		_, err = f.FinalizeRelease(*staged, c.marks)
+		need(t, err, "FinalizeRelease of "+c.tag)
+		latest(c.want, "finalizing "+c.tag)
+	}
 }

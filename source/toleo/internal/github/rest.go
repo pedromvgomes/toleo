@@ -188,19 +188,23 @@ func (r *REST) Capabilities() forge.Capabilities {
 
 // StageRelease creates a draft release for tag, sending target as target_commitish so a
 // tag GitHub has to create lands on target. GitHub ignores target for a tag that exists.
-func (r *REST) StageRelease(tag, target, name, body string) (*forge.Release, error) {
-	return r.createRelease(tag, target, name, body, true)
+func (r *REST) StageRelease(tag, target, name, body string, marks forge.Marks) (*forge.Release, error) {
+	return r.createRelease(tag, target, name, body, true, marks)
 }
 
 // PublishRelease creates a published release for tag, with the same target as
 // StageRelease.
-func (r *REST) PublishRelease(tag, target, name, body string) (*forge.Release, error) {
-	return r.createRelease(tag, target, name, body, false)
+func (r *REST) PublishRelease(tag, target, name, body string, marks forge.Marks) (*forge.Release, error) {
+	return r.createRelease(tag, target, name, body, false, marks)
 }
 
-func (r *REST) createRelease(tag, target, name, body string, draft bool) (*forge.Release, error) {
+func (r *REST) createRelease(tag, target, name, body string, draft bool, marks forge.Marks) (*forge.Release, error) {
 	var w wireRelease
-	in := map[string]any{"tag_name": tag, "target_commitish": target, "name": name, "body": body, "draft": draft}
+	in := map[string]any{"tag_name": tag, "target_commitish": target, "name": name, "body": body, "draft": draft, "prerelease": marks.Prerelease}
+	// GitHub refuses to make a draft the latest release.
+	if !draft {
+		in["make_latest"] = makeLatest(marks)
+	}
 	if _, err := r.send(http.MethodPost, r.repoPath("/releases"), in, &w); err != nil {
 		return nil, err
 	}
@@ -280,13 +284,19 @@ func (r *REST) AttachAsset(rel forge.Release, name string, body io.ReadSeeker, c
 }
 
 // FinalizeRelease sets draft to false on the release rel.
-func (r *REST) FinalizeRelease(rel forge.Release) (*forge.Release, error) {
+func (r *REST) FinalizeRelease(rel forge.Release, marks forge.Marks) (*forge.Release, error) {
 	var w wireRelease
-	in := map[string]any{"draft": false}
+	in := map[string]any{"draft": false, "prerelease": marks.Prerelease, "make_latest": makeLatest(marks)}
 	if _, err := r.send(http.MethodPatch, r.repoPath("/releases/"+strconv.FormatInt(rel.ID, 10)), in, &w); err != nil {
 		return nil, err
 	}
 	return w.release(), nil
+}
+
+// makeLatest is the make_latest field of marks, which GitHub takes as a string and
+// defaults to "true" when it is absent.
+func makeLatest(marks forge.Marks) string {
+	return strconv.FormatBool(marks.IsLatest())
 }
 
 // getAll fetches target and every page its Link headers announce, decoding each page into

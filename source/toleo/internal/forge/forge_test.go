@@ -17,3 +17,16 @@ func TestAssetName(t *testing.T) {
 		}
 	}
 }
+
+func TestAPreReleaseIsNeverTheLatest(t *testing.T) {
+	for marks, want := range map[Marks]bool{
+		{}:                               false,
+		{Latest: true}:                   true,
+		{Prerelease: true}:               false,
+		{Prerelease: true, Latest: true}: false,
+	} {
+		if got := marks.IsLatest(); got != want {
+			t.Errorf("%+v.IsLatest() = %v, want %v", marks, got, want)
+		}
+	}
+}

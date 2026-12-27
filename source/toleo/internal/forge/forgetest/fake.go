@@ -41,6 +41,8 @@ type Fake struct {
 	calls       []Call
 	failures    map[string]error
 	nextRelease int64
+	// latest is the tag of the release presented as the latest.
+	latest string
 	// assets holds each attached asset's bytes by asset id.
 	assets    map[int64][]byte
 	nextAsset int64
@@ -126,6 +128,21 @@ func (f *Fake) Releases() []forge.Release {
 	}
 	slices.SortFunc(out, func(a, b forge.Release) int { return cmp.Compare(a.ID, b.ID) })
 	return out
+}
+
+// LatestTag returns the tag of the release presented as the latest, or "" when there is
+// none.
+func (f *Fake) LatestTag() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.latest
+}
+
+// mark makes the final release of tag the latest one when marks say so. The caller holds mu.
+func (f *Fake) mark(tag string, marks forge.Marks) {
+	if marks.IsLatest() {
+		f.latest = tag
+	}
 }
 
 // Asset returns the bytes of the asset stored as name on the release for tag, staged or
@@ -278,10 +295,10 @@ func (f *Fake) create(tag, name, body string, final bool) forge.Release {
 
 // StageRelease creates the staged release for tag. It errors when tag already has a
 // release, except in a Fake without drafts, where a staged release is returned again.
-func (f *Fake) StageRelease(tag, target, name, body string) (*forge.Release, error) {
+func (f *Fake) StageRelease(tag, target, name, body string, marks forge.Marks) (*forge.Release, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if err := f.begin("StageRelease", tag, target, name, body); err != nil {
+	if err := f.begin("StageRelease", tag, target, name, body, marks); err != nil {
 		return nil, err
 	}
 	if old, ok := f.releases[tag]; ok {
@@ -298,10 +315,10 @@ func (f *Fake) StageRelease(tag, target, name, body string) (*forge.Release, err
 // PublishRelease creates the final release for tag. It errors when tag already has a
 // release, except in a Fake without drafts, where a release staged under the tag is
 // made final, with its files and the name and body given here.
-func (f *Fake) PublishRelease(tag, target, name, body string) (*forge.Release, error) {
+func (f *Fake) PublishRelease(tag, target, name, body string, marks forge.Marks) (*forge.Release, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if err := f.begin("PublishRelease", tag, target, name, body); err != nil {
+	if err := f.begin("PublishRelease", tag, target, name, body, marks); err != nil {
 		return nil, err
 	}
 	if old, ok := f.releases[tag]; ok {
@@ -310,10 +327,12 @@ func (f *Fake) PublishRelease(tag, target, name, body string) (*forge.Release, e
 		}
 		old.Name, old.Body, old.Final = name, body, true
 		f.releases[tag] = old
+		f.mark(tag, marks)
 		old = cloneRelease(old)
 		return &old, nil
 	}
 	r := f.create(tag, name, body, true)
+	f.mark(tag, marks)
 	return &r, nil
 }
 
@@ -354,10 +373,10 @@ func (f *Fake) AttachAsset(rel forge.Release, name string, body io.ReadSeeker, c
 }
 
 // FinalizeRelease makes the release rel final, or returns forge.ErrNotFound.
-func (f *Fake) FinalizeRelease(rel forge.Release) (*forge.Release, error) {
+func (f *Fake) FinalizeRelease(rel forge.Release, marks forge.Marks) (*forge.Release, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if err := f.begin("FinalizeRelease", rel.ID); err != nil {
+	if err := f.begin("FinalizeRelease", rel.ID, marks); err != nil {
 		return nil, err
 	}
 	tag, ok := f.releaseByID(rel.ID)
@@ -367,6 +386,7 @@ func (f *Fake) FinalizeRelease(rel forge.Release) (*forge.Release, error) {
 	r := f.releases[tag]
 	r.Final = true
 	f.releases[tag] = r
+	f.mark(tag, marks)
 	r = cloneRelease(r)
 	return &r, nil
 }

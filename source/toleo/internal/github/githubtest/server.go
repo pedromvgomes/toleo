@@ -66,14 +66,15 @@ type ref struct {
 }
 
 type release struct {
-	ID        int64   `json:"id"`
-	TagName   string  `json:"tag_name"`
-	Name      string  `json:"name"`
-	Body      string  `json:"body"`
-	HTMLURL   string  `json:"html_url"`
-	Draft     bool    `json:"draft"`
-	UploadURL string  `json:"upload_url"`
-	Assets    []asset `json:"assets"`
+	ID         int64   `json:"id"`
+	TagName    string  `json:"tag_name"`
+	Name       string  `json:"name"`
+	Body       string  `json:"body"`
+	HTMLURL    string  `json:"html_url"`
+	Draft      bool    `json:"draft"`
+	Prerelease bool    `json:"prerelease"`
+	UploadURL  string  `json:"upload_url"`
+	Assets     []asset `json:"assets"`
 }
 
 type asset struct {
@@ -97,6 +98,7 @@ type Server struct {
 	releases   []release
 	data       map[int64][]byte
 	nextAsset  int64
+	latest     string
 	faults     map[string]fault
 	hideDrafts bool
 	requests   []Request
@@ -165,6 +167,28 @@ func (s *Server) Requests() []Request {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.requests)
+}
+
+// LatestTag returns the tag of the latest release, or "" when there is none.
+func (s *Server) LatestTag() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.latest
+}
+
+// save applies makeLatest to rel as GitHub does, where absent means "true" and a draft
+// or pre-release is not the latest release. It answers 422 to a request that asks for
+// either to be, and reports whether rel is accepted.
+func (s *Server) save(w http.ResponseWriter, rel release, makeLatest string) bool {
+	eligible := !rel.Draft && !rel.Prerelease
+	if makeLatest == "true" && !eligible {
+		invalid(w, http.StatusUnprocessableEntity, "Validation Failed: drafts and prereleases cannot be latest")
+		return false
+	}
+	if makeLatest != "false" && eligible {
+		s.latest = rel.TagName
+	}
+	return true
 }
 
 // Asset returns the bytes of the asset stored as name on the release for tag, and
@@ -326,10 +350,12 @@ func (s *Server) listReleases(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) createRelease(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		TagName string `json:"tag_name"`
-		Name    string
-		Body    string
-		Draft   bool
+		TagName    string `json:"tag_name"`
+		Name       string
+		Body       string
+		Draft      bool
+		Prerelease bool
+		MakeLatest string `json:"make_latest"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -340,10 +366,13 @@ func (s *Server) createRelease(w http.ResponseWriter, r *http.Request) {
 	}
 	id := int64(len(s.releases) + 1)
 	rel := release{
-		ID: id, TagName: in.TagName, Name: in.Name, Body: in.Body, Draft: in.Draft, Assets: []asset{},
+		ID: id, TagName: in.TagName, Name: in.Name, Body: in.Body, Draft: in.Draft, Prerelease: in.Prerelease, Assets: []asset{},
 		HTMLURL: fmt.Sprintf("https://github.com/%s/%s/releases/tag/%s", Owner, Repo, in.TagName),
 		UploadURL: fmt.Sprintf("%s/uploads/repos/%s/%s/releases/%d/assets{?name,label}",
 			s.srv.URL, Owner, Repo, id),
+	}
+	if !s.save(w, rel, in.MakeLatest) {
+		return
 	}
 	s.releases = append(s.releases, rel)
 	reply(w, http.StatusCreated, rel)
@@ -361,7 +390,11 @@ func (s *Server) releaseByID(r *http.Request) *release {
 }
 
 func (s *Server) updateRelease(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Draft bool }
+	var in struct {
+		Draft      bool
+		Prerelease bool
+		MakeLatest string `json:"make_latest"`
+	}
 	if !decode(w, r, &in) {
 		return
 	}
@@ -370,7 +403,12 @@ func (s *Server) updateRelease(w http.ResponseWriter, r *http.Request) {
 		notFound(w)
 		return
 	}
-	rel.Draft = in.Draft
+	next := *rel
+	next.Draft, next.Prerelease = in.Draft, in.Prerelease
+	if !s.save(w, next, in.MakeLatest) {
+		return
+	}
+	*rel = next
 	reply(w, http.StatusOK, rel)
 }
 

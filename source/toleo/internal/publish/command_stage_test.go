@@ -326,7 +326,7 @@ func TestPublishFinalizePrintsWhatItPublished(t *testing.T) {
 	_ = f.run(t, "--assets", writeAssets(t, fixtureAssets))
 	f.gh.Fail("StageRelease", nil)
 	// libs/a gets a draft; services/b keeps no release at all.
-	if _, err := f.gh.StageRelease("libs/a/v0.2.0", f.merged, "libs/a v0.2.0", "notes"); err != nil {
+	if _, err := f.gh.StageRelease("libs/a/v0.2.0", f.merged, "libs/a v0.2.0", "notes", forge.Marks{Latest: true}); err != nil {
 		t.Fatal(err)
 	}
 	got := f.run(t, "--finalize")
