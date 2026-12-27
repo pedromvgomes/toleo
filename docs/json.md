@@ -323,8 +323,12 @@ With `--plan`, `data` is what publishing has left to do:
 | `pending` | list of entry | The planned versions whose tag does not exist, in level order. |
 | `unfinished` | list of entry | The planned versions whose tag exists and whose GitHub Release is a draft or missing, in level order. |
 
-Each entry has `tag`, `module`, `path`, `version`, `level` and `commit`, the release commit: the
-commit that merged the plan, which the tag points to or is to point to. Both lists are present and
+Each entry has `tag`, `module`, `path`, `version`, `level`, `commit`, `channel` and `latest`.
+`commit` is the release commit: the commit that merged the plan, which the tag points to or is to
+point to. `channel` is `stable`, or `beta` for a version with a pre-release suffix (`v1.2.0-rc.1`
+is a beta). `latest` (boolean, always present) is true when the version is stable and no higher
+stable version of the module, of any major, is among its tags and the plan's releases; floating
+`vN` tags are not versions. Both lists are present and
 empty, not null, when there is nothing to do. A token that cannot see draft Releases reads a draft
 as missing, which is unfinished all the same.
 

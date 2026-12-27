@@ -44,6 +44,19 @@ A patch bump of a pre-release drops the suffix and yields the release core: `v1.
 `v2.0.0`. A suggested version never carries a suffix. A pre-release is never given a floating major
 tag.
 
+A version with a pre-release suffix of any kind is on the `beta` channel, any other on the `stable`
+channel, and `toleo publish` marks the GitHub Release of a beta as a pre-release.
+
+### Latest
+
+`toleo publish` asks GitHub to show a Release as "Latest" only when its version is stable and no
+higher stable version of its module is tagged, across majors. A pre-release never is, and neither is
+a patch of an older line, such as `v1.1.1` released after `v1.2.0`. It is worked out from the tags
+each time a Release is published.
+
+"Latest" on GitHub belongs to the whole repository, while this is decided per module. With several
+modules, the last newest-stable release published holds the mark.
+
 ## What counts for a module
 
 ([ADR 0011](adr/0011-squash-merge-attribution.md).) In a squash-merging repository each pull request

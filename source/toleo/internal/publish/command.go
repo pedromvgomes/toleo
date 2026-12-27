@@ -139,6 +139,11 @@ type PlanEntry struct {
 	Version string `json:"version"`
 	Level   int    `json:"level"`
 	Commit  string `json:"commit"`
+	// Channel is "stable", or "beta" for a version with a pre-release suffix.
+	Channel string `json:"channel"`
+	// Latest is true for a stable version that no higher stable version of the
+	// module exceeds.
+	Latest bool `json:"latest"`
 }
 
 // ReportRelease is one tag and the GitHub Release created for it.
@@ -441,7 +446,7 @@ func planOf(d CommandDeps, inv *spec.Invocation) (PlanReport, error) {
 	entries := func(rels []Release) []PlanEntry {
 		out := []PlanEntry{}
 		for _, r := range rels {
-			out = append(out, PlanEntry{Tag: r.Tag, Module: r.Module, Path: r.Path, Version: r.Version, Level: r.Level, Commit: s.res.Commit})
+			out = append(out, PlanEntry{Tag: r.Tag, Module: r.Module, Path: r.Path, Version: r.Version, Level: r.Level, Commit: s.res.Commit, Channel: r.Channel, Latest: r.Latest})
 		}
 		return out
 	}

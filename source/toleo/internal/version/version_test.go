@@ -184,3 +184,16 @@ func TestNeedsMigration(t *testing.T) {
 		})
 	}
 }
+
+func TestChannelIsBetaForAnyPreReleaseSuffix(t *testing.T) {
+	for v, want := range map[string]string{
+		"v1.2.0":         Stable,
+		"v1.2.0+build.1": Stable,
+		"v1.2.0-rc.1":    Beta,
+		"v2.0.0-alpha":   Beta,
+	} {
+		if got := Channel(v); got != want {
+			t.Errorf("Channel(%q) = %q, want %q", v, got, want)
+		}
+	}
+}

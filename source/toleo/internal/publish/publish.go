@@ -15,11 +15,15 @@ import (
 	"slices"
 	"strings"
 
+	"golang.org/x/mod/semver"
+
 	"github.com/pedromvgomes/toleo/internal/config"
+	"github.com/pedromvgomes/toleo/internal/forge"
 	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/language"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/planfile"
+	"github.com/pedromvgomes/toleo/internal/version"
 	"github.com/pedromvgomes/toleo/internal/workspace"
 )
 
@@ -103,6 +107,16 @@ type Release struct {
 	// Tagged is true when Tag exists, which is always at the release commit:
 	// a tag elsewhere is refused with [CodeTagConflict].
 	Tagged bool `json:"tagged"`
+	// Channel is [version.Stable] or [version.Beta], as Version calls for.
+	Channel string `json:"channel"`
+	// Latest is true when Version is stable and no tag of the module holds a
+	// higher stable version, of any major.
+	Latest bool `json:"latest"`
+}
+
+// marks is how the GitHub Release of r is presented.
+func (r Release) marks() forge.Marks {
+	return forge.Marks{Prerelease: r.Channel == version.Beta, Latest: r.Latest}
 }
 
 // Pending returns the releases whose tag does not exist yet, in level order.
@@ -241,7 +255,10 @@ func releases(f planfile.File, ws *workspace.Workspace, tags map[string][]git.Ta
 	}
 	out := []Release{}
 	for _, r := range f.Releases {
+		channel := version.Channel(r.Version)
 		out = append(out, Release{
+			Channel:  channel,
+			Latest:   channel == version.Stable && !stableAbove(tags[r.Path], prefix(r.Path), r.Version),
 			Path:     r.Path,
 			Module:   r.Module,
 			Previous: r.Previous,
@@ -255,6 +272,18 @@ func releases(f planfile.File, ws *workspace.Workspace, tags map[string][]git.Ta
 		return cmp.Or(cmp.Compare(a.Level, b.Level), cmp.Compare(a.Path, b.Path))
 	})
 	return out
+}
+
+// stableAbove reports whether tags, those of the module with tag prefix prefix,
+// hold a stable version higher than v. A tag counts only when what follows the
+// prefix is a canonical semantic version, which floating tags such as "v1" and
+// the tags of a module nested under the prefix are not.
+func stableAbove(tags []git.Tag, prefix, v string) bool {
+	return slices.ContainsFunc(tags, func(t git.Tag) bool {
+		have := strings.TrimPrefix(t.Name, prefix)
+		return semver.IsValid(have) && semver.Canonical(have) == have &&
+			version.Channel(have) == version.Stable && semver.Compare(have, v) > 0
+	})
 }
 
 // conflicts refuses every tagged release of res whose tag points at a commit

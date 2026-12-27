@@ -9,7 +9,9 @@
         "path": "libs/a",
         "version": "v0.2.0",
         "level": 0,
-        "commit": "<release commit>"
+        "commit": "<release commit>",
+        "channel": "stable",
+        "latest": true
       },
       {
         "tag": "services/b/v0.1.1",
@@ -17,7 +19,9 @@
         "path": "services/b",
         "version": "v0.1.1",
         "level": 1,
-        "commit": "<release commit>"
+        "commit": "<release commit>",
+        "channel": "stable",
+        "latest": true
       }
     ],
     "unfinished": []
