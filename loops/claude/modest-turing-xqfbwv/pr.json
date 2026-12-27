@@ -1,31 +1,221 @@
 {
   "branch": "claude/modest-turing-xqfbwv",
   "created": "2026-12-27T13:45:21Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "docs/ci.md:474-476",
+        "docs/ci.md:301-302",
+        "source/toleo/internal/platform/githubactions/templates/toleo.yml.tmpl:234-235",
+        "source/toleo/internal/publish/publish.go:285-287"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 47,
+        "failure_scenario": "The release of v1.1.0 is merged. The plan job outputs `latest: true` for it, and ship-<id> fails (registry outage). v1.2.0 is then merged, shipped and published with dist-tag `latest`. Someone follows docs/ci.md:302 (\"Re-run the failed run\") and uses GitHub's re-run of failed jobs on the first run. GitHub reuses the successful plan job's outputs (toleo.yml.tmpl:234), so ship gets `latest: true` for v1.1.0 and runs `npm publish --tag latest`. npm `latest` now points at v1.1.0. The announce job re-reads the tags and correctly marks the GitHub Release as not latest, so the two disagree.",
+        "fingerprint": "92b7688b055f",
+        "issue": "The recommended ship recipe takes `latest` from the JSON the plan job produced. That value is fixed when the plan job runs and is never recomputed. `toleo publish --finalize` recomputes Latest from the current tags, but the ship stage does not. A ship job re-run after a newer version shipped still sees `latest: true` and moves the npm `latest` dist-tag back to the older version. Every consumer running a plain `npm install` is then downgraded. The same recipe is in docs/ci.md.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/platform/githubactions/templates/scaffolds/toleo-ship.yml.tmpl",
+        "reviewed_head": "e59ed9f0c3f8bd12ef407532a0ac67e4ec4cdb95",
+        "roots": [
+          5066605697
+        ],
+        "severity": "AMBER",
+        "start_line": 47,
+        "suggestion": "Have the ship recipe re-derive whether the version is still the newest just before publishing, for example by comparing with the registry's current `latest` or the current tags. At minimum, state in the scaffold and docs/ci.md that `latest` is a plan-time snapshot, and that an old run must be finished with workflow_dispatch and not by re-running its failed jobs."
+      },
+      "fingerprint": "92b7688b055f",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 47,
+      "loses": null,
+      "needs": [
+        {
+          "condition": "The ship job of a release fails (such as a registry outage) after its tag is pushed, leaving the version unfinished",
+          "line": "docs/ci.md:301"
+        },
+        {
+          "condition": "A newer release of the same module is merged and shipped before the failed one is finished, against the documented instruction to wait",
+          "line": "docs/ci.md:474"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "source/toleo/internal/platform/githubactions/templates/scaffolds/toleo-ship.yml.tmpl",
+      "reachable_by": null,
+      "reason": "The scenario follows from the code. The ship job takes `latest` from the plan job's outputs, so re-running only the failed jobs of an old run reuses the old value, and docs/ci.md:302 allows re-running the failed run. It needs two independent unlikely conditions at once. First, a ship job fails and leaves v1.1.0 tagged with a draft Release. Second, v1.2.0 is merged and shipped before v1.1.0 is finished, although docs/ci.md tells the owner to wait until a release's pipeline has finished before merging the next, and records the overlap as a known limitation. The harm is a registry pointer moved back by a green run: silent, and not lost or corrupted data or an access bypass. A full re-run of the old run repeats the plan job, which recomputes `latest` from the tags that exist then.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/publish/command.go:445-448",
+        "source/toleo/internal/publish/command.go:531-536",
+        "source/toleo/internal/publish/stage.go:58-68",
+        "docs/ci.md:468-470"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 445,
+        "failure_scenario": "A repository's toleo-ship.yml names contract 2 and runs plain `npm publish`. v1.2.0-rc.1 was tagged by a toleo release without this gate, or the tag was pushed by hand, and its ship job failed, leaving a draft Release. The workflow is dispatched to finish it, and the install action fetches the newest toleo. `toleo repo check` accepts contract 2. `publish --plan` calls checkShip with an empty pending list, passes, and lists the rc under `unfinished`. The build, tag and ship jobs run, and the contract-2 ship publishes v1.2.0-rc.1 under the npm `latest` tag. TestPublishDoesNotRefuseATaggedPreRelease pins this behaviour.",
+        "fingerprint": "c89bc45e1ce5",
+        "issue": "The ship-contract gate looks only at `Pending()` releases, while `--plan` also emits the unfinished ones and the ship stage runs for those too. A beta or older-line version that is already tagged but unfinished is therefore handed to a contract-2 ship workflow that ignores `channel` and `latest`. The gate exists to prevent exactly this: a beta published to every npm consumer as `latest`.",
+        "origin": "preexisting",
+        "path": "source/toleo/internal/publish/command.go",
+        "reviewed_head": "e59ed9f0c3f8bd12ef407532a0ac67e4ec4cdb95",
+        "roots": [
+          5066605698
+        ],
+        "severity": "AMBER",
+        "start_line": 445,
+        "suggestion": "In planOf, compute the stages first and pass both Pending and Unfinished to checkShip. The workflow is read at HEAD, so a refused repository can still recover by committing an updated toleo-ship.yml. `--finalize` can stay ungated."
+      },
+      "fingerprint": "c89bc45e1ce5",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 445,
+      "loses": null,
+      "needs": [
+        {
+          "condition": "The pre-release was tagged without passing the gate (by an older toleo, by hand, or with the contract line lowered after tagging), since every phase that tags checks the ship workflow first",
+          "line": "source/toleo/internal/publish/command.go:533"
+        },
+        {
+          "condition": "That release's run failed between tag and announce, so its GitHub Release is still a draft or missing",
+          "line": "docs/ci.md:468"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": true,
+      "origin": "preexisting",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "source/toleo/internal/publish/command.go",
+      "reachable_by": null,
+      "reason": "The gap is real. planOf passes only Pending() to checkShip, while Plan also lists tagged versions whose Release is a draft or missing, and the ship stage runs for those. It needs two independent unlikely conditions at once. First, the pre-release was tagged without passing the gate: every phase of this toleo that tags (bare publish and --assets) calls checkShip first, so the tag has to come from an older toleo or a hand push, or the contract line has to be lowered after tagging. Second, that release's run then failed between tag and announce, so the version is still unfinished when the gated toleo runs. The older-line variant also needs two: a stable version tagged while it was the newest whose ship failed, and a higher version of the module released before it was finished, which docs/ci.md:474-476 says not to do. The harm is a wrong npm dist-tag set by a green run: silent, and not lost or corrupted data or an access bypass.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "category": "security:log-injection",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "8df983783c7d",
+      "fix_files": [],
+      "line": 67,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 1,
+      "path": "source/toleo/internal/app/drift.go",
+      "reason": "",
+      "severity": "GREEN"
+    },
+    {
+      "category": "correctness",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "51546cd01f79",
+      "fix_files": [],
+      "line": 36,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 1,
+      "path": "source/toleo/internal/platform/githubactions/ship.go",
+      "reason": "",
+      "severity": "GREEN"
+    },
+    {
+      "category": "security:fail-open-gate",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "772f15f7ac6d",
+      "fix_files": [],
+      "line": 36,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 1,
+      "path": "source/toleo/internal/platform/githubactions/ship.go",
+      "reason": "",
+      "severity": "GREEN"
+    }
+  ],
   "max": 5,
-  "open": {
-    "head": "e59ed9f0c3f8bd12ef407532a0ac67e4ec4cdb95",
-    "opened_by": "run",
-    "pass": 1,
-    "review_base": null,
-    "reviewed": {
-      "already_reviewed": false,
-      "at": "2026-12-27T13:51:16Z",
-      "available": true,
-      "cost_usd": 3.1540903999999994,
-      "docs_base": "bce23dd32caeab8e5b4b23507941e7899939e413",
+  "open": null,
+  "origin_base": "bce23dd32caeab8e5b4b23507941e7899939e413",
+  "phase": "pr",
+  "steps": [
+    {
+      "commits": [
+        "4fd61ea9bd3c9c514308c76f20a51102bf9a4eca"
+      ],
       "fingerprints": [
         "92b7688b055f",
         "c89bc45e1ce5"
       ],
-      "head": "e59ed9f0c3f8bd12ef407532a0ac67e4ec4cdb95",
-      "scope": "full change (no earlier review by this installation reached a verdict)"
-    },
-    "started": "2026-12-27T13:45:22Z",
-    "step": "pass"
-  },
-  "phase": "pr",
-  "steps": [],
+      "head_after": "4fd61ea9bd3c9c514308c76f20a51102bf9a4eca",
+      "head_before": "e59ed9f0c3f8bd12ef407532a0ac67e4ec4cdb95",
+      "other_commits": [
+        {
+          "commit": "4fd61ea9bd3c9c514308c76f20a51102bf9a4eca",
+          "reason": "Kills the two surviving mutants lydite reported on forgetest/contract.go and githubtest/server.go"
+        }
+      ],
+      "pass": 1,
+      "recorded": "2026-12-27T13:53:11Z",
+      "reviewed": {
+        "already_reviewed": false,
+        "at": "2026-12-27T13:51:16Z",
+        "available": true,
+        "cost_usd": 3.1540903999999994,
+        "docs_base": "bce23dd32caeab8e5b4b23507941e7899939e413",
+        "fingerprints": [
+          "92b7688b055f",
+          "c89bc45e1ce5"
+        ],
+        "head": "e59ed9f0c3f8bd12ef407532a0ac67e4ec4cdb95",
+        "scope": "full change (no earlier review by this installation reached a verdict)"
+      },
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
