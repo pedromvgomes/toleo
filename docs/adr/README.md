@@ -15,7 +15,7 @@ another is recorded as a new ADR that supersedes it.
 | [0007](0007-versioning-below-1-0.md) | Versioning below 1.0 | accepted |
 | [0008](0008-major-v2-plus-is-automated.md) | Major v2+ is automated | accepted |
 | [0009](0009-initial-release.md) | Initial release | accepted |
-| [0010](0010-pre-release-channels-deferred.md) | Pre-release channels deferred | accepted |
+| [0010](0010-pre-release-channels-deferred.md) | Pre-release channels deferred | superseded by [0034](0034-releases-have-a-channel-and-a-base.md) |
 | [0011](0011-squash-merge-attribution.md) | Squash-merge attribution | accepted |
 | [0012](0012-release-notes-and-zero-manual-steps.md) | Release notes and zero manual steps | accepted, superseded in part by [0021](0021-build-before-tag-draft-releases-one-shot-module-versions.md) |
 | [0013](0013-toolchain.md) | Toolchain | accepted |
@@ -39,3 +39,5 @@ another is recorded as a new ADR that supersedes it.
 | [0031](0031-a-go-module-served-through-a-mirror-is-a-registry-module.md) | A Go module served through a mirror is a registry module | accepted |
 | [0032](0032-release-tidies-the-go-modules-and-a-bot-app-cleans-up-go-work.md) | Release tidies the Go modules, and a bot app cleans up go.work | accepted |
 | [0033](0033-a-forced-release-re-releases-an-unchanged-module.md) | A forced release re-releases an unchanged module | accepted |
+| [0034](0034-releases-have-a-channel-and-a-base.md) | A release has a channel and a base | accepted |
+| [0035](0035-a-release-from-another-branch-runs-the-default-branchs-workflow.md) | A release from another branch runs the default branch's workflow | proposed |

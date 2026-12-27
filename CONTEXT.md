@@ -36,6 +36,29 @@ _Avoid_: Plugin command, language flag
 A release of a **Module** the user names that has no changes since its latest tag, because the tag cannot be reused: a published version is immutable, so the only remedy for a tag whose served files are wrong is a new version.
 _Avoid_: Re-release, republish, retag
 
+**Channel**:
+Who a release is meant for: *stable*, *beta* or *edge*. The version's pre-release suffix names it, and a version without one is stable.
+_Avoid_: Track, stream, pre-release type
+
+**Beta**:
+The **Channel** of a reviewed candidate for the next stable version, numbered `1.2.0-beta.1`, `1.2.0-beta.2`, released from the default branch.
+_Avoid_: rc, alpha, preview
+
+**Edge**:
+The **Channel** of an unreviewed branch, released so it can be tried in a real environment before it is merged. An edge version never counts when another release's version is decided.
+_Avoid_: Nightly, snapshot, canary
+
+**Promotion**:
+The stable release of a version whose latest release is a **Beta**.
+_Avoid_: Graduation, finalizing
+
+**Base**:
+The branch a release is made from; the default branch unless the user names another.
+
+**Hotfix**:
+A stable patch release from a **Base** other than the default branch, numbered from the versions in that branch's own history. It is not a **Channel**.
+_Avoid_: Backport, maintenance release
+
 **Pipeline**:
 The generated release workflow of a repository: a chain of jobs (build, tag, ship, announce) for each **Module**, gated by the release plan, in which a **Module** waits for the **Modules** it requires.
 
