@@ -36,6 +36,10 @@ _Avoid_: Plugin command, language flag
 A release of a **Module** the user names that has no changes since its latest tag, because the tag cannot be reused: a published version is immutable, so the only remedy for a tag whose served files are wrong is a new version.
 _Avoid_: Re-release, republish, retag
 
+**Joined release**:
+A release of a **Module** made only because the range it requires excludes a sibling's new version, so the repository could not be installed without it.
+_Avoid_: Cascade (that is `bump_on`), forced dependent
+
 **Channel**:
 Who a release is meant for: *stable*, *beta* or *edge*. The version's pre-release suffix names it, and a version without one is stable.
 _Avoid_: Track, stream, pre-release type
