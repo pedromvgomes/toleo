@@ -1,0 +1,7 @@
+{
+  "toleo": {
+    "covered": 7242,
+    "total": 7242,
+    "producer": "go 1.27.5"
+  }
+}
