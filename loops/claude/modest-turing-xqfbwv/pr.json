@@ -277,9 +277,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Both conditions hold at their lines and neither follows from the other: the tag was made without the gate (command.go:532-536), and the run that made it failed between tag and announce (stage.go:61-67). No ordinary route found. The harm is silent.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/toleo/internal/publish/command.go:445-447",
@@ -397,9 +398,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:signature-binding",
+      "check_reason": "Replacing a published Release's assets takes contents: write on this repository, and the same permission sets which Release is Latest, which default installs follow, so the unbound signature adds no capability on the same axis. No one small change closes the gap. toleo update is not exposed: go.vipengele.org/update v0.2.1 preflight.go:181 refuses a staged binary whose reported version differs from the selected tag.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         ".github/workflows/toleo.yml:240",
@@ -468,9 +470,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Both conditions hold at their lines and neither follows from the other: the tag was made without the gate (command.go:532-536), and the run that made it failed between tag and announce (stage.go:61-67). No ordinary route found. The harm is silent.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/toleo/internal/publish/command.go:445-448",
@@ -544,13 +547,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "895917794131ce77933a1c6477e0ac86a7304293",
-    "pass": 4,
-    "review_base": null,
-    "started": "2026-12-27T14:21:09Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "bce23dd32caeab8e5b4b23507941e7899939e413",
   "phase": "pr",
   "steps": [
@@ -681,6 +678,20 @@
         "scope": "full change (no earlier review by this installation reached a verdict)"
       },
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "9bfe6432026e",
+        "c89bc45e1ce5"
+      ],
+      "head_after": "895917794131ce77933a1c6477e0ac86a7304293",
+      "head_before": "895917794131ce77933a1c6477e0ac86a7304293",
+      "pass": 4,
+      "recorded": "2026-12-27T14:22:16Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
