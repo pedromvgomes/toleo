@@ -270,8 +270,9 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   sits on another commit, a module whose tree drifted from the plan, or a manifest its language's
   `Check` stage rejects; it loads the workspace at the release commit through `git.FS`. It gives each
   release its `Channel` (`version.Channel`) and `Latest` (stable, with no higher stable tag of the
-  module), which are the `forge.Marks` of its GitHub Release, and refuses a pending release that is not `Latest` with
-  `ship-contract` when `githubactions.ShipRefusal` does so for the ship workflow at HEAD. A bare `Publish` tags the pending versions on the release commit in `workspace.Levels`
+  module), which are the `forge.Marks` of its GitHub Release. Before `--plan`, `--assets` or a bare run,
+  the command refuses a pending release that is not `Latest` with `ship-contract` when
+  `githubactions.ShipRefusal` does so for the ship workflow at HEAD; `--finalize` does not check. A bare `Publish` tags the pending versions on the release commit in `workspace.Levels`
   order, pushes them in one atomic push, then creates the GitHub Release of every planned tag that
   has none, or publishes its draft (a sweep, so a run that failed part way is finished by the next
   one). A module with `float_major` then has its floating major tag (`<prefix>vN`, from v1.0.0 on,
