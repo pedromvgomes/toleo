@@ -272,31 +272,201 @@
       "path": "source/toleo/internal/release/prepare.go",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/publish/command.go:445-447",
+        "source/toleo/internal/publish/command.go:531-536",
+        "docs/adr/0036-the-release-plan-tells-the-ship-stage-the-channel.md:21-23",
+        "docs/ci.md:468-470"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 447,
+        "failure_scenario": "A repository with a contract-2 toleo-ship.yml merges a release plan for v1.0.0-beta.1 while the pipeline installs a toleo without the gate. The tag stage pushes the tag, then the build upload or ship job fails. The owner re-dispatches toleo.yml, which installs the newest toleo. repo check accepts contract 2. planOf calls checkShip with an empty Pending() and succeeds. The beta is emitted in `unfinished` with channel=beta and latest=false. The ship-<module> job runs the old toleo-ship.yml, which ignores both fields and publishes the beta under npm's default `latest` tag. TestPublishDoesNotRefuseATaggedPreRelease asserts that this passes.",
+        "fingerprint": "c89bc45e1ce5",
+        "issue": "The ship-contract gate looks only at Pending() releases. `--plan` still lists a tagged but unfinished pre-release or older-line version as `unfinished`, and the pipeline hands it to a contract-2 ship workflow. That is the outcome the gate exists to prevent: an unaware ship stage runs `npm publish` without a dist-tag, and the beta reaches every consumer as `latest`. ADR 0036 says a release that is not a plain stable one needs a ship stage naming 3. The case is not reported at all.",
+        "origin": "preexisting",
+        "path": "source/toleo/internal/publish/command.go",
+        "reviewed_head": "b76c95914ccf5020443c07f392f427c343a2ac67",
+        "roots": [
+          5066656143
+        ],
+        "severity": "AMBER",
+        "start_line": 445,
+        "suggestion": "In planOf, also run checkShip over the unfinished releases returned by Plan, since they are about to be shipped. The workflow is read at HEAD, so the owner can still fix it with a later commit and re-dispatch. If the exemption is intended, at least emit a warning naming the release and the contract."
+      },
+      "fingerprint": "c89bc45e1ce5",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 445,
+      "loses": null,
+      "needs": [
+        {
+          "condition": "The pre-release or older-line version was tagged without passing the gate, by a toleo that does not have it, or the ship workflow's contract line was lowered after the tag",
+          "line": "source/toleo/internal/publish/command.go:533"
+        },
+        {
+          "condition": "The run that tagged it failed or stopped between tag and announce, which leaves the release a draft or missing",
+          "line": "docs/ci.md:468"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": true,
+      "origin": "preexisting",
+      "outcome": "dismissed",
+      "pass": 3,
+      "path": "source/toleo/internal/publish/command.go",
+      "reachable_by": null,
+      "reason": "The scenario is reachable but rests on two independent unlikely conditions, and its harm is silent. Every phase that creates a tag runs checkShip over the pending releases first, and the pipeline's plan job runs it too. So a pre-release or older-line version is tagged under a contract-2 ship workflow only if something without the gate tagged it (the finding's own scenario uses a toleo that lacks it), or if the workflow's contract line was lowered after the tag. The release must also have stopped between tag and announce, so that --plan still lists it as unfinished. ADR 0036 places the refusal before anything is tagged, and docs/ci.md says the same.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "895917794131ce77933a1c6477e0ac86a7304293",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/version/version.go:38-44"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 41,
+        "failure_scenario": "1) Module libs/a is at v1.2.0. `toleo release --bump libs/a=v1.3.0+build.1` is accepted, because version.Validate (version.go:139) only checks semver.IsValid and the ordering. It is published with Channel stable and Latest true. 2) The next `toleo release` computes from v1.2.0, because history.latest skips non-canonical tags, and suggests v1.2.1. 3) publish.releases() calls StableAbove(\"libs/a/v1.3.0+build.1\", \"libs/a/\", \"v1.2.1\"). Canonical(have) != have, so it returns false. 4) v1.2.1 gets Latest=true and make_latest \"true\", and replaces the higher v1.3.0+build.1 as Latest. A contract-2 ship workflow is not refused either. This repository's own toleo-build.yml refuses build-metadata tags, but the generated scaffold and a bare `toleo publish` do not.",
+        "fingerprint": "5fa8b5e86608",
+        "issue": "StableAbove ignores every tag that is not canonical, including stable versions with build metadata. Channel calls those same versions Stable, and version.Validate and planfile.Validate accept them as releases. A released v1.3.0+build is therefore invisible when a lower stable version is judged, so the lower version gets latest=true. That moves GitHub's Latest, and any npm dist-tag chosen from `latest`, back to an older version. The ship-contract gate is also skipped for it.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/version/version.go",
+        "reviewed_head": "b76c95914ccf5020443c07f392f427c343a2ac67",
+        "roots": [
+          5066656146
+        ],
+        "severity": "AMBER",
+        "start_line": 40,
+        "suggestion": "Either refuse build metadata and shortened versions in version.Validate and planfile.Validate, so such a tag is never released, or have StableAbove accept a full vX.Y.Z with a +build suffix by comparing after stripping semver.Build(have). Floating vN and vN.M tags should stay excluded. Add a StableAbove test case for a `+build` tag."
+      },
+      "fingerprint": "5fa8b5e86608",
+      "fix_files": [
+        "source/toleo/internal/version/version.go",
+        "source/toleo/internal/version/version_test.go"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 40,
+      "loses": "Consumers of the module: GitHub's Latest, and any npm dist-tag the ship stage chooses from `latest`, move back to a lower version than the newest stable one, and nobody is told.",
+      "needs": [
+        {
+          "condition": "The person releasing overrides the version with one that carries build metadata, which toleo never suggests",
+          "line": "source/toleo/internal/prompt/scripted.go:55"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/toleo/internal/version/version.go",
+      "reachable_by": "docs/versioning.md:35",
+      "reason": "StableAbove required a canonical tag, and semver.Canonical drops build metadata, so a released v1.3.0+build.1 was invisible when v1.2.1 was judged. It now compares the canonical form with the tag less its build metadata, so v1.2.1 gets latest=false and passes through the ship-contract gate.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestStableAbove",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:signature-binding",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        ".github/workflows/toleo.yml:240",
+        ".github/workflows/toleo.yml:276",
+        ".toleo.yaml:10",
+        "install.sh:173-177",
+        "install.sh:226",
+        "docs/THREAT_MODEL.md:58"
+      ],
+      "finding": {
+        "category": "security:signature-binding",
+        "end_line": 1,
+        "failure_scenario": "v0.7.0-beta.1 ships and is signed by toleo-ship.yml:138. Someone with a `contents: write` token but no access to the `release` environment's MINISIGN_KEY copies toleo_linux_amd64.tar.gz, checksums.txt and checksums.txt.minisig from the beta Release over the assets of the Latest stable Release v0.6.0 (`gh release upload v0.6.0 --clobber`). install.sh resolves v0.6.0, verifies the signature at install.sh:226 with `-q` and output discarded, matches the unversioned asset name at install.sh:249-255, and installs the beta while printing `installing v0.6.0`. The install action's download form checks the same things. Unconfirmed: whether `toleo update` (go.vipengele.org/update, not in the tree) compares the binary's version with the tag.",
+        "fingerprint": "9bfe6432026e",
+        "issue": "The change makes the ship stage sign pre-release checksums with the same minisign key as stable ones, but the signature says nothing about the version or channel it covers. The archive names in checksums.txt carry no version (`toleo_{{ .Os }}_{{ .Arch }}` in source/toleo/.goreleaser.yaml), and minisign gets no `-t` trusted comment. The signed file set of a beta is therefore valid under any stable tag. The signature exists to protect users from someone who can write Releases but lacks the signing key, and that person can now deliver a beta build to stable users with every check passing. Replaying an old stable release was already possible; betas entering the signed set is new, because the tag pattern refused them at the base. The writer needs `contents: write` on the repository. Is binding the version at signing time worth doing?",
+        "origin": "introduced",
+        "path": ".github/workflows/toleo-ship.yml",
+        "reviewed_head": "b76c95914ccf5020443c07f392f427c343a2ac67",
+        "roots": [
+          5066656229
+        ],
+        "severity": "AMBER",
+        "start_line": 1,
+        "suggestion": "Sign with a trusted comment naming the release, for example `-t \"toleo ${tag}\"`, and have install.sh and the install action compare the verified trusted comment with the tag they resolved. Putting the version in the archive names would also bind it, but `toleo update` selects assets by the current names."
+      },
+      "fingerprint": "9bfe6432026e",
+      "fix_files": [],
+      "gap_because": "No one small change closes it. A trusted comment at signing time protects nobody until every verifier compares it with the tag it resolved: install.sh, which is rendered from go.vipengele.org/update/installscript, the download form of the install action, and toleo update, whose code is outside this tree. Versioned archive names would break toleo update, which selects assets by the current names.",
+      "harm": "security",
+      "issue": null,
+      "line": 1,
+      "loses": null,
+      "needs": null,
+      "no_gain": true,
+      "no_gain_because": "The hostile input is the set of assets on a published Release. Only a holder of contents: write on pedromvgomes/toleo can write it: the pipeline's own ship job is granted that permission to upload assets (.toleo.yaml:10), and the announce job is granted it to publish Releases (.github/workflows/toleo.yml:240 and 276). Capability needed: contents: write on this repository's Releases. Capability gained: choosing which genuine, already signed toleo build an installer receives. The first covers the second, because install.sh installs whatever Release is Latest (install.sh:173-177). The failure exposes no signing key, runs no code toleo did not build, and gives no access to another repository or credential.",
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 3,
+      "path": ".github/workflows/toleo-ship.yml",
+      "reachable_by": null,
+      "reason": "The gap is real: the signature covers checksums.txt, which names neither the version nor the channel, so a signed beta's file set also verifies under a stable tag. It gives whoever can use it nothing beyond what they hold. The scenario needs a contents: write token on this repository to replace a Release's assets. The same permission decides which Release is published and shown as Latest, which is the one install.sh resolves by default, so that party can already lead default installs to the same genuine signed beta without mixing any assets. They still cannot get a binary accepted that the build stage did not produce, which is what the threat model says the signature is for.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "category": "security:log-injection",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "8df983783c7d",
+      "fix_files": [],
+      "line": 74,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 3,
+      "path": "source/toleo/internal/app/drift.go",
+      "reason": "",
+      "severity": "GREEN"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "b76c95914ccf5020443c07f392f427c343a2ac67",
-    "opened_by": "run",
-    "pass": 3,
-    "review_base": "4fd61ea9bd3c9c514308c76f20a51102bf9a4eca",
-    "reviewed": {
-      "already_reviewed": false,
-      "at": "2026-12-27T14:02:51Z",
-      "available": true,
-      "cost_usd": 3.1249116,
-      "docs_base": "bce23dd32caeab8e5b4b23507941e7899939e413",
-      "fingerprints": [
-        "5fa8b5e86608",
-        "9bfe6432026e",
-        "c89bc45e1ce5"
-      ],
-      "head": "b76c95914ccf5020443c07f392f427c343a2ac67",
-      "scope": "full change (no earlier review by this installation reached a verdict)"
-    },
-    "started": "2026-12-27T13:59:44Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "bce23dd32caeab8e5b4b23507941e7899939e413",
   "phase": "pr",
   "steps": [
@@ -371,6 +541,37 @@
       "pass": 2,
       "recorded": "2026-12-27T13:58:34Z",
       "step": "check",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "895917794131ce77933a1c6477e0ac86a7304293"
+      ],
+      "fingerprints": [
+        "5fa8b5e86608",
+        "9bfe6432026e",
+        "c89bc45e1ce5"
+      ],
+      "head_after": "895917794131ce77933a1c6477e0ac86a7304293",
+      "head_before": "b76c95914ccf5020443c07f392f427c343a2ac67",
+      "pass": 3,
+      "recorded": "2026-12-27T14:11:31Z",
+      "reviewed": {
+        "already_reviewed": false,
+        "at": "2026-12-27T14:02:51Z",
+        "available": true,
+        "cost_usd": 3.1249116,
+        "docs_base": "bce23dd32caeab8e5b4b23507941e7899939e413",
+        "fingerprints": [
+          "5fa8b5e86608",
+          "9bfe6432026e",
+          "c89bc45e1ce5"
+        ],
+        "head": "b76c95914ccf5020443c07f392f427c343a2ac67",
+        "scope": "full change (no earlier review by this installation reached a verdict)"
+      },
+      "step": "pass",
       "unfixed": [],
       "warnings": []
     }
