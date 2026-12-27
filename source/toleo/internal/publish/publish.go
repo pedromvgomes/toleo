@@ -15,8 +15,6 @@ import (
 	"slices"
 	"strings"
 
-	"golang.org/x/mod/semver"
-
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/forge"
 	"github.com/pedromvgomes/toleo/internal/git"
@@ -52,8 +50,8 @@ const (
 	// CodeTagConflict is a planned tag that exists at a commit other than the
 	// release commit.
 	CodeTagConflict = "tag-conflict"
-	// CodeShipContract is a pending pre-release that the ship workflow at HEAD
-	// does not handle.
+	// CodeShipContract is a pending pre-release, or stable version of an older
+	// line, that the ship workflow at HEAD does not handle.
 	CodeShipContract = githubactions.CodeShipContract
 )
 
@@ -201,18 +199,19 @@ func Determine(d Deps, o Options) (Result, error) {
 	return res, nil
 }
 
-// checkShip refuses the pre-releases of pending when the ship workflow does
+// checkShip refuses the releases of pending that are not the latest (a
+// pre-release, or a stable version of an older line) when the ship workflow does
 // not handle channels, as [githubactions.ShipRefusal] decides. The workflow is
 // read at HEAD, not at the release commit, so a later commit that fixes it
 // lets the pipeline run again.
 func checkShip(g git.Git, pending []Release) error {
-	var betas []string
+	var older []string
 	for _, r := range pending {
-		if r.Channel == version.Beta {
-			betas = append(betas, r.Path+" "+r.Version)
+		if !r.Latest {
+			older = append(older, r.Path+" "+r.Version)
 		}
 	}
-	msg, err := githubactions.ShipRefusal(git.FS(g, "HEAD"), betas)
+	msg, err := githubactions.ShipRefusal(git.FS(g, "HEAD"), older)
 	if err != nil {
 		return gitError(err)
 	}
@@ -282,8 +281,10 @@ func releases(f planfile.File, ws *workspace.Workspace, tags map[string][]git.Ta
 	for _, r := range f.Releases {
 		channel := version.Channel(r.Version)
 		out = append(out, Release{
-			Channel:  channel,
-			Latest:   channel == version.Stable && !stableAbove(tags[r.Path], prefix(r.Path), r.Version),
+			Channel: channel,
+			Latest: channel == version.Stable && !slices.ContainsFunc(tags[r.Path], func(t git.Tag) bool {
+				return version.StableAbove(t.Name, prefix(r.Path), r.Version)
+			}),
 			Path:     r.Path,
 			Module:   r.Module,
 			Previous: r.Previous,
@@ -297,18 +298,6 @@ func releases(f planfile.File, ws *workspace.Workspace, tags map[string][]git.Ta
 		return cmp.Or(cmp.Compare(a.Level, b.Level), cmp.Compare(a.Path, b.Path))
 	})
 	return out
-}
-
-// stableAbove reports whether tags, those of the module with tag prefix prefix,
-// hold a stable version higher than v. A tag counts only when what follows the
-// prefix is a canonical semantic version, which floating tags such as "v1" and
-// the tags of a module nested under the prefix are not.
-func stableAbove(tags []git.Tag, prefix, v string) bool {
-	return slices.ContainsFunc(tags, func(t git.Tag) bool {
-		have := strings.TrimPrefix(t.Name, prefix)
-		return semver.IsValid(have) && semver.Canonical(have) == have &&
-			version.Channel(have) == version.Stable && semver.Compare(have, v) > 0
-	})
 }
 
 // conflicts refuses every tagged release of res whose tag points at a commit

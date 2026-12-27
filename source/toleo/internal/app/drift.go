@@ -38,12 +38,13 @@ func pipelineDriftCheck(d repocmd.Deps) checkcmd.Check {
 	}
 }
 
-// IDShipContract is the id of the check that reports a planned pre-release that the ship workflow
-// does not handle.
+// IDShipContract is the id of the check that reports a planned pre-release, or stable version of
+// an older line, that the ship workflow does not handle.
 const IDShipContract = githubactions.CodeShipContract
 
-// shipContractCheck is the release-branch check that reports the pre-releases of the release plan
-// that have no tag yet while the ship workflow does not handle channels. A plan that is missing or
+// shipContractCheck is the release-branch check that reports the releases of the release plan
+// that have no tag yet and are pre-releases, or stable versions of an older line, while the ship
+// workflow does not handle channels. A plan that is missing or
 // does not parse, and a release of a directory that is not a module, are plan-invalid's findings.
 func shipContractCheck() checkcmd.Check {
 	return checkcmd.Check{
@@ -54,21 +55,26 @@ func shipContractCheck() checkcmd.Check {
 			if err != nil {
 				return nil, nil
 			}
-			var betas []string
+			var refused []string
 			for _, r := range f.Releases {
 				m := c.Workspace.Module(r.Path)
-				if m == nil || version.Channel(r.Version) != version.Beta {
+				if m == nil {
 					continue
 				}
 				tags, err := c.Git.Tags(m.Config.TagPrefix)
 				if err != nil {
 					return nil, err
 				}
-				if !slices.ContainsFunc(tags, func(t git.Tag) bool { return t.Name == m.Config.TagPrefix+r.Version }) {
-					betas = append(betas, r.Path+" "+r.Version)
+				if slices.ContainsFunc(tags, func(t git.Tag) bool { return t.Name == m.Config.TagPrefix+r.Version }) {
+					continue
+				}
+				if version.Channel(r.Version) == version.Beta || slices.ContainsFunc(tags, func(t git.Tag) bool {
+					return version.StableAbove(t.Name, m.Config.TagPrefix, r.Version)
+				}) {
+					refused = append(refused, r.Path+" "+r.Version)
 				}
 			}
-			msg, err := githubactions.ShipRefusal(c.FS, betas)
+			msg, err := githubactions.ShipRefusal(c.FS, refused)
 			if msg == "" {
 				return nil, err
 			}

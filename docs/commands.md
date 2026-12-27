@@ -105,7 +105,8 @@ The CI gate. It runs every check of the workspace (`unlisted-module`, `bump-on-e
 `release.branch` names, or with `--release`, the checks of a release branch (`plan-invalid`,
 `changed-not-planned`, `tree-drift`, `pipeline-drift`, `ship-contract`). `pipeline-drift` renders the release pipeline as
 `toleo repo check` does and reports each file that is drifted, missing or outdated as an error.
-`ship-contract` is an error when the release plan holds a pre-release that has no tag yet and
+`ship-contract` is an error when the release plan holds a pre-release, or a stable version of an
+older line (one below a tagged stable version of its module), that has no tag yet and
 `toleo-ship.yml` names a scaffold contract below 3, or none; a repository without that file, or
 without a release plan, has no finding. It exits non-zero when a check reports an error.
 
@@ -203,7 +204,8 @@ releasing Go module distributed as `registry`, so the pull request builds agains
 touched. The owners remove the lines once the versions are tagged.
 Tidy keeps a private module cache, so the planned versions never enter yours; each release therefore downloads the third-party modules of the releasing modules once, into that fresh cache shared by all its units, and a tidy of a release that exceeds 20 minutes in all, not per module, stops the release with the code `tidy`.
 
-A pre-release is refused with the code `ship-contract`, before anything is written, in a
+A pre-release, or a stable version of an older line (one below a tagged stable version of its
+module), is refused with the code `ship-contract`, before anything is written, in a
 `--dry-run` too, while `toleo-ship.yml` names a scaffold contract below 3, or none
 ([moving to contract 3](ci.md#moving-a-ship-workflow-from-contract-2-to-3)). A repository without
 that file is not refused.
@@ -243,7 +245,8 @@ the tags to `origin` in one atomic push. Then it makes the GitHub Release of eve
 published: it creates the Release of a tag that has none, with the version's section of the
 module's `CHANGELOG.md` as its notes, and publishes a draft one, so a draft is never duplicated.
 
-A pre-release that has no tag yet is refused with the code `ship-contract` while `toleo-ship.yml`
+A pre-release, or a stable version of an older line (one below a tagged stable version of its
+module), that has no tag yet is refused with the code `ship-contract` while `toleo-ship.yml`
 names a scaffold contract below 3, or none: by a bare run, `--plan` and `--assets`, with
 `--dry-run` too, before anything is tagged, and under `--module` only for that module. The file is
 read at HEAD, not at the release commit, so a later commit that brings it up to date lets the

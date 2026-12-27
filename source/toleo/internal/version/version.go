@@ -31,6 +31,16 @@ func Channel(v string) string {
 	return Stable
 }
 
+// StableAbove reports whether tag, a tag of the module with tag prefix prefix, names a stable
+// version higher than v. A tag names a version only when what follows the prefix is a canonical
+// semantic version, which floating tags such as "v1" and the tags of a module nested under the
+// prefix are not.
+func StableAbove(tag, prefix, v string) bool {
+	have := strings.TrimPrefix(tag, prefix)
+	return semver.IsValid(have) && semver.Canonical(have) == have &&
+		Channel(have) == Stable && semver.Compare(have, v) > 0
+}
+
 // Bump is the size of a version change. The values are ordered so the larger one wins when
 // several commits disagree.
 type Bump int

@@ -60,8 +60,8 @@ const (
 	StepWrite = "write"
 	// StepForce is a module named to be forced that is not a workspace module.
 	StepForce = "force"
-	// StepShipContract is a pre-release that the ship workflow does not handle, or a ship
-	// workflow that cannot be read.
+	// StepShipContract is a pre-release, or a stable version of an older line, that the ship
+	// workflow does not handle, or a ship workflow that cannot be read.
 	StepShipContract = githubactions.CodeShipContract
 )
 
@@ -232,8 +232,9 @@ func (r Result) File() planfile.File {
 // requiring it requires and imports that path. Those dependents release, at least as a patch
 // and whether or not they were selected, since their files change in the release.
 //
-// A pre-release is refused at [StepShipContract], before anything is written, while the ship
-// workflow does not handle channels.
+// A pre-release, or a stable version below a tagged stable version of its module, is refused at
+// [StepShipContract], before anything is written, while the ship workflow does not handle
+// channels.
 //
 // A working tree with uncommitted changes is refused with [ErrDirty]. Every error is an
 // [*Error].
@@ -320,8 +321,8 @@ func Prepare(deps Deps, opts Options) (Result, error) {
 	}
 	slices.SortFunc(res.Skipped, func(a, b planfile.Skip) int { return cmp.Compare(a.Path, b.Path) })
 	res.Unreleased = d.unreleased(force)
-	if err := checkShip(deps.FS, res.Releases); err != nil {
-		return Result{}, &Error{Step: StepShipContract, Err: err}
+	if err := checkShip(deps, d.ws, res.Releases); err != nil {
+		return Result{}, err
 	}
 
 	if len(res.Releases) == 0 || deps.Write == nil {
@@ -333,20 +334,33 @@ func Prepare(deps Deps, opts Options) (Result, error) {
 	return res, nil
 }
 
-// checkShip refuses the pre-releases of releases when the ship workflow in fsys does not handle
-// channels, as [githubactions.ShipRefusal] decides.
-func checkShip(fsys fs.FS, releases []Release) error {
-	var betas []string
+// checkShip refuses the releases that are not the newest stable version of their module (the
+// pre-releases, and the stable versions of an older line) when the ship workflow does not handle
+// channels, as [githubactions.ShipRefusal] decides. A failure is an [*Error].
+func checkShip(deps Deps, ws *workspace.Workspace, releases []Release) error {
+	var refused []string
 	for _, r := range releases {
-		if version.Channel(r.Version) == version.Beta {
-			betas = append(betas, r.Dir+" "+r.Version)
+		older := version.Channel(r.Version) == version.Beta
+		if !older {
+			prefix := ws.Module(r.Dir).Config.TagPrefix
+			tags, err := deps.Git.Tags(prefix)
+			if err != nil {
+				return &Error{Step: StepGit, Err: err}
+			}
+			older = slices.ContainsFunc(tags, func(t git.Tag) bool { return version.StableAbove(t.Name, prefix, r.Version) })
+		}
+		if older {
+			refused = append(refused, r.Dir+" "+r.Version)
 		}
 	}
-	msg, err := githubactions.ShipRefusal(fsys, betas)
+	msg, err := githubactions.ShipRefusal(deps.FS, refused)
 	if msg != "" {
 		err = errors.New(msg)
 	}
-	return err
+	if err != nil {
+		return &Error{Step: StepShipContract, Err: err}
+	}
+	return nil
 }
 
 // loadWorkspace loads the workspace cfg configures from fsys and checks it can be released: its

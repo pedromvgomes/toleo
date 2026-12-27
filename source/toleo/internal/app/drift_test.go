@@ -160,12 +160,12 @@ func TestCheckReleaseReportsAPlannedPreReleaseThatTheShipWorkflowDoesNotHandle(t
 	}
 	write(githubactions.ShipPath, strings.Replace(string(content), "toleo-scaffold-contract: 3", "toleo-scaffold-contract: 2", 1))
 	got := runIn(t, d, dir, "check", "--release")
-	if got.code != 1 || !strings.Contains(got.stdout, "["+IDShipContract+"] pre-release . v0.1.0-beta.1") {
+	if got.code != 1 || !strings.Contains(got.stdout, "["+IDShipContract+"] release . v0.1.0-beta.1") {
 		t.Errorf("contract 2: exit code = %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
 	}
 }
 
-func TestShipContractCheckReportsOnlyUntaggedPreReleases(t *testing.T) {
+func TestShipContractCheckReportsOnlyUntaggedReleasesThatAreNotTheNewestStable(t *testing.T) {
 	plan := func(version, path string) fstest.MapFS {
 		return fstest.MapFS{
 			planfile.FileName:      {Data: []byte("version: 1\nreleases:\n  - path: " + path + "\n    module: example.com/m\n    version: " + version + "\n    level: 0\n    tree: abc\n    reason: changed\n")},
@@ -177,6 +177,8 @@ func TestShipContractCheckReportsOnlyUntaggedPreReleases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	contract3 := plan("v1.5.1", "m")
+	contract3[githubactions.ShipPath] = &fstest.MapFile{Data: []byte("# toleo-scaffold-contract: 3\n")}
 	for name, c := range map[string]struct {
 		fsys     fstest.MapFS
 		tag      string
@@ -186,6 +188,9 @@ func TestShipContractCheckReportsOnlyUntaggedPreReleases(t *testing.T) {
 		"untagged":     {fsys: plan("v1.0.0-beta.1", "m"), findings: 1},
 		"tagged":       {fsys: plan("v1.0.0-beta.1", "m"), tag: "m/v1.0.0-beta.1"},
 		"stable":       {fsys: plan("v1.0.0", "m")},
+		"newest":       {fsys: plan("v2.0.1", "m"), tag: "m/v2.0.0"},
+		"older line":   {fsys: plan("v1.5.1", "m"), tag: "m/v2.0.0", findings: 1},
+		"contract 3":   {fsys: contract3, tag: "m/v2.0.0"},
 		"not a module": {fsys: plan("v1.0.0-beta.1", "other")},
 		"no plan":      {fsys: fstest.MapFS{}},
 		"git fails":    {fsys: plan("v1.0.0-beta.1", "m"), tagsErr: errors.New("boom")},

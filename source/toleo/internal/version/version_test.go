@@ -197,3 +197,24 @@ func TestChannelIsBetaForAnyPreReleaseSuffix(t *testing.T) {
 		}
 	}
 }
+
+func TestStableAbove(t *testing.T) {
+	cases := []struct {
+		tag, prefix, v string
+		want           bool
+	}{
+		{"v2.0.0", "", "v1.5.1", true},
+		{"m/v2.0.0", "m/", "v1.5.1", true},
+		{"m/v2.0.0", "m/", "v1.5.1-beta.1", true},
+		{"m/v1.5.1", "m/", "v1.5.1", false},
+		{"m/v1.5.0", "m/", "v1.5.1", false},
+		{"m/v2.0.0-beta.1", "m/", "v1.5.1", false},
+		{"m/v2", "m/", "v1.5.1", false},
+		{"m/n/v2.0.0", "m/", "v1.5.1", false},
+	}
+	for _, c := range cases {
+		if got := StableAbove(c.tag, c.prefix, c.v); got != c.want {
+			t.Errorf("StableAbove(%q, %q, %q) = %v, want %v", c.tag, c.prefix, c.v, got, c.want)
+		}
+	}
+}

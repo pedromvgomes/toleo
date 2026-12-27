@@ -88,6 +88,19 @@ func TestPublishOfStableVersionsIgnoresAContract2ShipWorkflow(t *testing.T) {
 	f.succeeds(t)
 }
 
+func TestPublishRefusesAPendingOlderLineUntilTheShipWorkflowNamesContract3(t *testing.T) {
+	f := newFixture(t, nil)
+	f.ship(githubactions.ShipPath, "# toleo-scaffold-contract: 2\n")
+	f.repo.Run("tag", "services/b/v2.0.0", f.merged)
+	got := f.run(t, "--plan", "--json")
+	if got.code == 0 || !strings.Contains(got.stdout, `"code": "ship-contract"`) ||
+		!strings.Contains(got.stdout, "services/b v0.1.1") || strings.Contains(got.stdout, "libs/a v0.2.0") {
+		t.Errorf("contract 2: %+v", got)
+	}
+	f.ship(githubactions.ShipPath, "# toleo-scaffold-contract: 3\n")
+	f.succeeds(t, "--plan")
+}
+
 func TestPublishFailsOnAShipWorkflowThatCannotBeRead(t *testing.T) {
 	f := betaFixture(t, githubactions.ShipPath+"/x", "x")
 	got := f.run(t, "--plan", "--json")

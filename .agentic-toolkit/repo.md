@@ -105,7 +105,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   pre-release rules), `Initial` gives a never-released module its first version, `Validate` checks
   that a proposed version is valid semver and greater than the current one, and `NeedsMigration`
   reports whether it enters a major of 2 or higher, which changes the module path. `Channel` is
-  `Stable`, or `Beta` for a version with a pre-release suffix of any kind. It does no I/O.
+  `Stable`, or `Beta` for a version with a pre-release suffix of any kind, and `StableAbove` reports
+  whether a module's tag names a stable version higher than a given one. It does no I/O.
 - `internal/history` reads git through `git.Git`: `Collect` gives every workspace module its latest
   release tag within the major its name pins (a Go `/vN` path takes only vN tags; no suffix
   takes v0 and v1; major 0 takes any) and the commits since. A module with none within its major
@@ -139,7 +140,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   branch with `--release`. Another package adds a check with `checkcmd.Register`, which replaces a
   check of the same id, so registering twice runs it once; the `Context` carries the working
   `Dir` and `LookupEnv`, and `internal/app` registers `pipeline-drift` and `ship-contract` (both
-  `Release` checks; `ship-contract` reports the planned, untagged pre-releases that
+  `Release` checks; `ship-contract` reports the planned, untagged pre-releases and stable versions of
+  an older line that
   `githubactions.ShipRefusal` refuses). Each finding has
   a stable id, so ids are part of the `--json` interface. The built-in `release-guardrails` check
   runs each language's `Check` stage and keeps `go-directive-lower` out when the workspace check
@@ -226,7 +228,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   workflow ends with a `cleanup` job that needs every module's stage jobs, mints a token from the
   App and runs `toleo publish --cleanup`.
   `platformtest.RunRender` is the contract suite of a renderer. Contract 3 is a ship scaffold that
-  handles a release's channel and latest: `githubactions.ShipRefusal` refuses pre-releases, with the
+  handles a release's channel and latest: `githubactions.ShipRefusal` refuses pre-releases and stable
+  versions of an older line, with the
   code `ship-contract` (`CodeShipContract`), while `toleo-ship.yml` names a lower contract or none,
   and refuses nothing when the file does not exist (ADR 0036).
 - `internal/pipeline` is the neutral model of the release pipeline: `FromWorkspace(cfg, ws)` returns
@@ -254,7 +257,7 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   updates the release pull request (`PRBody`, `CommitMessage`), then switches back to the base.
   `--no-pr` stops after `Prepare`, leaving the release in the working tree. `--dry-run` records the
   changes, branch moves, push and GitHub writes without making them; a release whose `go.mod`
-  files the guardrails reject fails with `CodeGuard`, and a pre-release that
+  files the guardrails reject fails with `CodeGuard`, and a pre-release or older-line version that
   `githubactions.ShipRefusal` refuses fails with `ship-contract` before anything is written. A confirmed version whose major is 2 or higher and differs from
   the module path's major migrates the module: its path gains `/vN`, the module's files and its dependents'
   imports and requires are rewritten, and the dependents are released too. It is confirmed through
@@ -267,7 +270,7 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   sits on another commit, a module whose tree drifted from the plan, or a manifest its language's
   `Check` stage rejects; it loads the workspace at the release commit through `git.FS`. It gives each
   release its `Channel` (`version.Channel`) and `Latest` (stable, with no higher stable tag of the
-  module), which are the `forge.Marks` of its GitHub Release, and refuses a pending pre-release with
+  module), which are the `forge.Marks` of its GitHub Release, and refuses a pending release that is not `Latest` with
   `ship-contract` when `githubactions.ShipRefusal` does so for the ship workflow at HEAD. A bare `Publish` tags the pending versions on the release commit in `workspace.Levels`
   order, pushes them in one atomic push, then creates the GitHub Release of every planned tag that
   has none, or publishes its draft (a sweep, so a run that failed part way is finished by the next

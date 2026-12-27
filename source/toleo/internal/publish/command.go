@@ -222,8 +222,9 @@ func Command(d CommandDeps) *spec.Command {
 			"be created or pushed deletes the tags the run created, so nothing reaches\n" +
 			"origin. A failure after the push leaves tags without published Releases, which\n" +
 			"the next run finishes.\n" +
-			"A pending pre-release is refused, by --plan and --assets too, while\n" +
-			githubactions.ShipPath + " at HEAD names a scaffold contract below 3.\n" +
+			"A pending pre-release, or stable version of an older line, is refused, by\n" +
+			"--plan and --assets too, while " + githubactions.ShipPath + " at HEAD\n" +
+			"names a scaffold contract below 3.\n" +
 			"A module that sets float_major then has its floating major tag, <prefix>vN, or\n" +
 			"vN for an empty prefix, moved to the release commit and force-pushed alone, when\n" +
 			"the version it releases is v1.0.0 or later and not a pre-release. A failure moving\n" +

@@ -44,6 +44,6 @@ func TestShipRefusal(t *testing.T) {
 		t.Errorf("unreadable file: error %v", err)
 	}
 	if msg, err := ShipRefusal(deniedFS{}, nil); msg != "" || err != nil {
-		t.Errorf("no pre-release: message %q, error %v", msg, err)
+		t.Errorf("nothing to refuse: message %q, error %v", msg, err)
 	}
 }

@@ -189,8 +189,8 @@ func Command(d CommandDeps) *spec.Command {
 			"no changes, which is the remedy for a released version that cannot be used.\n" +
 			"A version entering a new major version of 2 or higher moves the module to the\n" +
 			"path of that major and rewrites its dependents, once confirmed, or with --migrate.\n" +
-			"A pre-release is refused while " + githubactions.ShipPath + " names a scaffold\n" +
-			"contract below 3.\n" +
+			"A pre-release, or a stable version of an older line, is refused while\n" +
+			githubactions.ShipPath + " names a scaffold contract below 3.\n" +
 			"With --dry-run, print the plan, the diff of every file, the commit and the pull\n" +
 			"request instead of changing anything.",
 		Flags: []spec.Flag{NoPRFlag, BaseFlag, YesFlag, BumpFlag, SkipFlag, ForceFlag, MigrateFlag, NotesFlag, output.DryRunFlag, output.JSONFlag},
