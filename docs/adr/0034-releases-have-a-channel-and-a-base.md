@@ -23,6 +23,8 @@ before it is merged. All three are releases that the stable flow from the defaul
 - **Hotfix** (`--base hotfix/<name>`) is a stable release and not a channel. Its versions are computed
   from the tags in that branch's own history, and it accepts patch versions only. It has to start from
   the newest stable patch of its minor version. The default branch skips a version a hotfix has taken.
+  Any release becomes the latest one, or moves a floating major tag, only when that moves them forward: no
+  newer stable version of the module exists, or none in that major.
 - **Edge** (`--edge`) gives `1.2.0-0.edge.<timestamp>` with no release pull request. Edge tags are
   ignored whenever another release's version is computed, and an edge version stays in the major its
   module is in, so that it never moves a Go module path.
