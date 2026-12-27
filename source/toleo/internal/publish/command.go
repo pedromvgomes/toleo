@@ -222,9 +222,10 @@ func Command(d CommandDeps) *spec.Command {
 			"be created or pushed deletes the tags the run created, so nothing reaches\n" +
 			"origin. A failure after the push leaves tags without published Releases, which\n" +
 			"the next run finishes.\n" +
-			"A pending pre-release, or stable version of an older line, is refused, by\n" +
-			"--plan and --assets too, while " + githubactions.ShipPath + " at HEAD\n" +
-			"names a scaffold contract below 3.\n" +
+			"While " + githubactions.ShipPath + " at HEAD names a scaffold contract\n" +
+			"below 3, or none, a pending pre-release, or stable version of an older line, is\n" +
+			"refused, by --plan and --assets too. Those two also refuse such a version whose\n" +
+			"tag exists and whose Release is a draft or missing.\n" +
 			"A module that sets float_major then has its floating major tag, <prefix>vN, or\n" +
 			"vN for an empty prefix, moved to the release commit and force-pushed alone, when\n" +
 			"the version it releases is v1.0.0 or later and not a pre-release. A failure moving\n" +
@@ -449,6 +450,9 @@ func planOf(d CommandDeps, inv *spec.Invocation) (PlanReport, error) {
 	if err != nil {
 		return PlanReport{}, err
 	}
+	if err := checkShip(s.git, st.Unfinished); err != nil {
+		return PlanReport{}, err
+	}
 	entries := func(rels []Release) []PlanEntry {
 		out := []PlanEntry{}
 		for _, r := range rels {
@@ -528,7 +532,9 @@ func run(ctx context.Context, d CommandDeps, inv *spec.Invocation, o options) (R
 			return Report{}, err
 		}
 	}
-	// --finalize tags nothing, so only the other phases need the ship workflow.
+	// --finalize tags nothing and feeds no ship stage, so only the other phases
+	// need the ship workflow. The pending versions are checked before any GitHub
+	// lookup, which would otherwise hide the refusal behind its own failure.
 	if !o.finalize {
 		if err := checkShip(s.git, s.res.Pending()); err != nil {
 			return Report{}, err
@@ -540,6 +546,10 @@ func run(ctx context.Context, d CommandDeps, inv *spec.Invocation, o options) (R
 	case o.assets != "":
 		st, err := Plan(s.client, s.res)
 		if err != nil {
+			return Report{}, err
+		}
+		// The ship stage takes the unfinished versions too.
+		if err := checkShip(s.git, st.Unfinished); err != nil {
 			return Report{}, err
 		}
 		dir, err := assetDir(inv, o.assets, st)

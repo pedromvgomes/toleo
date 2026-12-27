@@ -2,9 +2,12 @@ package publish
 
 import (
 	"errors"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/pedromvgomes/toleo/internal/forge"
 	"github.com/pedromvgomes/toleo/internal/git/gittest"
 	"github.com/pedromvgomes/toleo/internal/planfile"
 	"github.com/pedromvgomes/toleo/internal/platform/githubactions"
@@ -66,15 +69,104 @@ func TestPublishModuleIsRefusedOnlyForItsOwnPreRelease(t *testing.T) {
 	f.refused(t, "--assets", assets, "--module", "services/b")
 }
 
-func TestPublishDoesNotRefuseATaggedPreRelease(t *testing.T) {
+// contract2 is [betaFixture] with a ship workflow that names contract 2 and the
+// tags given at the release commit, pushed to origin.
+func contract2(t *testing.T, tags ...string) fixture {
+	t.Helper()
 	f := betaFixture(t, githubactions.ShipPath, "# toleo-scaffold-contract: 2\n")
-	f.repo.Run("tag", "libs/a/v0.2.0", f.merged)
-	f.repo.Run("tag", betaTag, f.merged)
-	f.repo.Run("push", "-q", "origin", "libs/a/v0.2.0", betaTag)
+	f.tag(t, tags...)
+	return f
+}
+
+func (f fixture) tag(t *testing.T, tags ...string) {
+	t.Helper()
+	for _, tag := range tags {
+		f.repo.Run("tag", tag, f.merged)
+		f.repo.Run("push", "-q", "origin", tag)
+	}
+}
+
+func TestPublishPlanAndAssetsRefuseATaggedUnfinishedPreRelease(t *testing.T) {
+	for name, draft := range map[string]bool{"missing release": false, "draft release": true} {
+		t.Run(name, func(t *testing.T) {
+			f := contract2(t, betaTag)
+			staged := 0
+			if draft {
+				if _, err := f.gh.StageRelease(betaTag, f.merged, "b", "notes", forge.Marks{}); err != nil {
+					t.Fatal(err)
+				}
+				staged = 1
+			}
+			// The assets directory does not exist: the refusal comes before it is read.
+			assets := filepath.Join(t.TempDir(), "absent")
+			for _, args := range [][]string{{"--plan"}, {"--assets", assets}, {"--assets", assets, "--dry-run"}} {
+				f.refused(t, args...)
+			}
+			if f.repo.Run("tag", "-l", "libs/a/v0.2.0") != "" || len(f.gh.CallsTo("StageRelease")) != staged ||
+				len(f.gh.CallsTo("AttachAsset")) != 0 || len(f.gh.CallsTo("PublishRelease")) != 0 {
+				t.Errorf("tags %q, calls %+v", f.repo.Run("tag", "-l"), f.gh.Calls())
+			}
+		})
+	}
+}
+
+func TestPublishPlanRefusesATaggedUnfinishedOlderLine(t *testing.T) {
+	f := newFixture(t, nil)
+	f.ship(githubactions.ShipPath, "# toleo-scaffold-contract: 2\n")
+	f.tag(t, "services/b/v0.1.1", "services/b/v2.0.0")
+	got := f.run(t, "--plan", "--json")
+	if got.code == 0 || !strings.Contains(got.stdout, `"code": "ship-contract"`) || !strings.Contains(got.stdout, "services/b v0.1.1") {
+		t.Errorf("--plan = %+v", got)
+	}
+}
+
+func TestPublishDoesNotRefuseAPublishedPreRelease(t *testing.T) {
+	f := contract2(t, betaTag)
+	if _, err := f.gh.PublishRelease(betaTag, f.merged, "b", "notes", forge.Marks{}); err != nil {
+		t.Fatal(err)
+	}
 	f.succeeds(t, "--plan")
 	f.succeeds(t, "--assets", t.TempDir())
-	f.succeeds(t)
-	f.succeeds(t, "--finalize")
+}
+
+func TestPublishDoesNotRefuseAnUnfinishedNewestStableVersion(t *testing.T) {
+	f := newFixture(t, nil)
+	f.ship(githubactions.ShipPath, "# toleo-scaffold-contract: 2\n")
+	f.tag(t, "libs/a/v0.2.0", "services/b/v0.1.1")
+	f.succeeds(t, "--plan")
+	f.succeeds(t, "--assets", t.TempDir())
+}
+
+func TestPublishModuleIsRefusedOnlyForItsOwnUnfinishedPreRelease(t *testing.T) {
+	f := contract2(t, "libs/a/v0.2.0", betaTag)
+	assets := t.TempDir()
+	f.succeeds(t, "--assets", assets, "--module", "libs/a")
+	f.refused(t, "--assets", assets, "--module", "services/b")
+}
+
+func TestPublishBareAndFinalizeFinishATaggedPreRelease(t *testing.T) {
+	for _, args := range [][]string{nil, {"--finalize"}} {
+		f := contract2(t, "libs/a/v0.2.0", betaTag)
+		f.succeeds(t, args...)
+		if rel, err := f.gh.FindRelease(betaTag); err != nil || !rel.Final {
+			t.Errorf("%v: release of %s = %+v, %v", args, betaTag, rel, err)
+		}
+	}
+}
+
+func TestPublishRefusesAPendingPreReleaseWhenGitHubCannotBeReached(t *testing.T) {
+	f := contract2(t, "libs/a/v0.2.0")
+	f.gh.Fail("FindRelease", errors.New("service unavailable"))
+	f.refused(t, "--plan")
+	f.refused(t, "--assets", t.TempDir())
+}
+
+func TestPublishPlanListsATaggedPreReleaseWhenTheShipWorkflowNamesContract3(t *testing.T) {
+	f := betaFixture(t, githubactions.ShipPath, "# toleo-scaffold-contract: 3\n")
+	f.tag(t, betaTag)
+	if got := entryTags(planOfRun(t, f).Unfinished); !slices.Equal(got, []string{betaTag}) {
+		t.Errorf("unfinished = %q, want %s", got, betaTag)
+	}
 }
 
 func TestPublishFinalizeIsNeverRefused(t *testing.T) {

@@ -50,8 +50,9 @@ const (
 	// CodeTagConflict is a planned tag that exists at a commit other than the
 	// release commit.
 	CodeTagConflict = "tag-conflict"
-	// CodeShipContract is a pending pre-release, or stable version of an older
-	// line, that the ship workflow at HEAD does not handle.
+	// CodeShipContract is a pre-release, or stable version of an older line,
+	// that is pending, or unfinished and headed for the ship stage, and that the
+	// ship workflow at HEAD does not handle.
 	CodeShipContract = githubactions.CodeShipContract
 )
 
@@ -199,14 +200,14 @@ func Determine(d Deps, o Options) (Result, error) {
 	return res, nil
 }
 
-// checkShip refuses the releases of pending that are not the latest (a
+// checkShip refuses the releases of rels that are not the latest (a
 // pre-release, or a stable version of an older line) when the ship workflow does
 // not handle channels, as [githubactions.ShipRefusal] decides. The workflow is
 // read at HEAD, not at the release commit, so a later commit that fixes it
 // lets the pipeline run again.
-func checkShip(g git.Git, pending []Release) error {
+func checkShip(g git.Git, rels []Release) error {
 	var older []string
-	for _, r := range pending {
+	for _, r := range rels {
 		if !r.Latest {
 			older = append(older, r.Path+" "+r.Version)
 		}
