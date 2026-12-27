@@ -463,29 +463,88 @@
       "path": "source/toleo/internal/app/drift.go",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/publish/command.go:445-448",
+        "source/toleo/internal/publish/command.go:532-536",
+        "source/toleo/internal/publish/publish.go:207-221",
+        "source/toleo/internal/publish/stage.go:58-68"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 447,
+        "failure_scenario": "A repository whose toleo-ship.yml names contract 2 and runs `npm publish` releases v1.0.0-rc.1 with a toleo that has no gate (`toleo release --bump x=v1.0.0-rc.1`). The tag stage pushes the tag and creates the draft, then ship fails, for example on an expired token. The pipeline installs the newest toleo, so the owner re-dispatches toleo.yml with this version. Determine marks the release Tagged, Pending() is empty, and checkShip returns nil. Plan lists the release under `unfinished`, and toleo.yml.tmpl:224-235 calls the contract 2 ship workflow with it. `npm publish` without --tag moves `latest` to the rc. publish/ship_test.go TestPublishDoesNotRefuseATaggedPreRelease asserts that this passes.",
+        "fingerprint": "c89bc45e1ce5",
+        "issue": "The ship-contract gate only inspects Result.Pending(), the untagged releases. `--plan` also returns already-tagged releases whose GitHub Release is a draft or missing (`unfinished`), and the ship stage runs for those with the same workflow. A tagged pre-release or older-line version therefore reaches a contract 2 ship workflow without a refusal. Such a workflow does not read `channel` or `latest`, so a plain `npm publish` gives the beta to every consumer, which is the harm ADR 0036 names.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/publish/command.go",
+        "reviewed_head": "895917794131ce77933a1c6477e0ac86a7304293",
+        "roots": [
+          5066708832
+        ],
+        "severity": "AMBER",
+        "start_line": 445,
+        "suggestion": "In planOf, compute the Stages first and pass checkShip both st.Pending and st.Unfinished, so a release still to be shipped is refused until the workflow names contract 3. Published releases stay exempt, and --finalize can stay unchecked."
+      },
+      "fingerprint": "c89bc45e1ce5",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 445,
+      "loses": null,
+      "needs": [
+        {
+          "condition": "The pre-release or older-line tag was pushed by a toleo that has no ship-contract gate, and the toleo that has it is released and installed before that same release is finished; the toleo at HEAD refuses such a release before it tags",
+          "line": "source/toleo/internal/publish/command.go:533"
+        },
+        {
+          "condition": "The run that pushed the tag failed after the tag stage and before announce published the GitHub Release, for example on an expired registry token, so the tagged release is still unfinished",
+          "line": "source/toleo/internal/publish/stage.go:65"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 4,
+      "path": "source/toleo/internal/publish/command.go",
+      "reachable_by": null,
+      "reason": "The scenario follows from the code: planOf passes only Result.Pending() to checkShip, while Plan also lists a tagged release with a draft or missing Release as unfinished, and the ship job receives it. It is reachable only when two independent unlikely conditions meet. Every phase that tags runs checkShip on the untagged releases first (command.go:532-536 covers --assets, --module and the bare run), so toleo at HEAD never tags a pre-release or older-line version under a ship workflow naming a contract below 3. The tag must therefore have been pushed by a toleo without the gate, with the toleo carrying it installed before that same release is finished. Separately, that first run must have failed after its tag stage and before announce published the Release, otherwise the release is not unfinished. Neither condition follows from the other. The loss is that consumers silently get a beta by default: harm silent, neither access nor data loss.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "category": "security:log-injection",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "8df983783c7d",
+      "fix_files": [],
+      "line": 71,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 4,
+      "path": "source/toleo/internal/app/drift.go",
+      "reason": "",
+      "severity": "GREEN"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "895917794131ce77933a1c6477e0ac86a7304293",
-    "opened_by": "run",
-    "pass": 4,
-    "review_base": "b76c95914ccf5020443c07f392f427c343a2ac67",
-    "reviewed": {
-      "already_reviewed": false,
-      "at": "2026-12-27T14:14:56Z",
-      "available": true,
-      "cost_usd": 3.4775772000000003,
-      "docs_base": "bce23dd32caeab8e5b4b23507941e7899939e413",
-      "fingerprints": [
-        "c89bc45e1ce5"
-      ],
-      "head": "895917794131ce77933a1c6477e0ac86a7304293",
-      "scope": "full change (no earlier review by this installation reached a verdict)"
-    },
-    "started": "2026-12-27T14:11:54Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "bce23dd32caeab8e5b4b23507941e7899939e413",
   "phase": "pr",
   "steps": [
@@ -588,6 +647,31 @@
           "c89bc45e1ce5"
         ],
         "head": "b76c95914ccf5020443c07f392f427c343a2ac67",
+        "scope": "full change (no earlier review by this installation reached a verdict)"
+      },
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "c89bc45e1ce5"
+      ],
+      "head_after": "895917794131ce77933a1c6477e0ac86a7304293",
+      "head_before": "895917794131ce77933a1c6477e0ac86a7304293",
+      "pass": 4,
+      "recorded": "2026-12-27T14:21:07Z",
+      "reviewed": {
+        "already_reviewed": false,
+        "at": "2026-12-27T14:14:56Z",
+        "available": true,
+        "cost_usd": 3.4775772000000003,
+        "docs_base": "bce23dd32caeab8e5b4b23507941e7899939e413",
+        "fingerprints": [
+          "c89bc45e1ce5"
+        ],
+        "head": "895917794131ce77933a1c6477e0ac86a7304293",
         "scope": "full change (no earlier review by this installation reached a verdict)"
       },
       "step": "pass",
