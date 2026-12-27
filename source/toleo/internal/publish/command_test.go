@@ -123,7 +123,7 @@ func newFixture(t *testing.T, edit func(*planfile.File)) fixture {
 		"libs/a/a.go":             "package a\n",
 		"libs/a/CHANGELOG.md":     "# Changelog\n\n## v0.2.0 - 2026-12-01\n\n### Features\n\n- add a\n",
 		"services/b/go.mod":       "module example.com/b\n\ngo 1.22\n\nrequire example.com/a v0.2.0\n",
-		"services/b/CHANGELOG.md": "# Changelog\n\n## v0.1.1 - 2026-12-01\n\n### Dependencies\n\n- example.com/a v0.2.0\n",
+		"services/b/CHANGELOG.md": "# Changelog\n\n## v0.1.1-beta.1 - 2026-12-01\n\n- try b\n\n## v0.1.1 - 2026-12-01\n\n### Dependencies\n\n- example.com/a v0.2.0\n",
 	}
 	a := moduleSums(t, files, "libs/a", "example.com/a", "v0.2.0")
 	files["services/b/go.sum"] = "example.com/a v0.2.0 " + a[0] + "\nexample.com/a v0.2.0/go.mod " + a[1] + "\n"

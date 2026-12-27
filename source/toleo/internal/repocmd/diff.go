@@ -21,8 +21,8 @@ const (
 	StatusDrifted Status = "drifted"
 	// StatusMissing is a file that does not exist.
 	StatusMissing Status = "missing"
-	// StatusOutdated is a scaffold that exists and names another scaffold contract than the one
-	// its rendering names, or none. Its owner brings it up to date by hand: sync never writes it.
+	// StatusOutdated is a scaffold that exists and names a scaffold contract that is not accepted,
+	// or none. Its owner brings it up to date by hand: sync never writes it.
 	StatusOutdated Status = "outdated"
 )
 
@@ -56,16 +56,16 @@ func (r Result) Problem() string {
 		if r.HaveNamed {
 			have = strconv.Itoa(r.Have)
 		}
-		return fmt.Sprintf("scaffold %s names scaffold contract %s but toleo calls it by contract %d: update it by hand to that contract and set its %s line, since sync never rewrites a scaffold",
-			r.Path, have, r.Contract, platform.ContractLine())
+		return fmt.Sprintf("scaffold %s names scaffold contract %s but toleo accepts contracts %d to %d: update it by hand to contract %d and set its %s line, since sync never rewrites a scaffold",
+			r.Path, have, platform.MinScaffoldContract, r.Contract, r.Contract, platform.ContractLine())
 	}
 	return ""
 }
 
 // Diff compares files with what fsys holds. A scaffold that exists is [StatusOK] whatever its
 // content, since it holds the repository's own stage, bar the one line that names the contract it
-// follows: when its rendering names a contract and the file names another, or none, it is
-// [StatusOutdated].
+// follows: when its rendering names a contract and the file names none, or one older than
+// [platform.MinScaffoldContract] or newer than the rendering's, it is [StatusOutdated].
 func Diff(fsys fs.FS, files []platform.File) ([]Result, error) {
 	results := make([]Result, 0, len(files))
 	for _, f := range files {
@@ -81,7 +81,7 @@ func Diff(fsys fs.FS, files []platform.File) ([]Result, error) {
 		case f.Mode == platform.ModeScaffold:
 			want, named := platform.ReadContract(f.Content)
 			have, haveNamed := platform.ReadContract(got)
-			if named && (!haveNamed || have != want) {
+			if named && (!haveNamed || have < platform.MinScaffoldContract || have > want) {
 				r.Status = StatusOutdated
 				r.Contract, r.Have, r.HaveNamed = want, have, haveNamed
 			}

@@ -139,6 +139,11 @@ type PlanEntry struct {
 	Version string `json:"version"`
 	Level   int    `json:"level"`
 	Commit  string `json:"commit"`
+	// Channel is "stable", or "beta" for a version with a pre-release suffix.
+	Channel string `json:"channel"`
+	// Latest is true for a stable version that no higher stable version of the
+	// module exceeds.
+	Latest bool `json:"latest"`
 }
 
 // ReportRelease is one tag and the GitHub Release created for it.
@@ -217,6 +222,9 @@ func Command(d CommandDeps) *spec.Command {
 			"be created or pushed deletes the tags the run created, so nothing reaches\n" +
 			"origin. A failure after the push leaves tags without published Releases, which\n" +
 			"the next run finishes.\n" +
+			"A pending pre-release, or stable version of an older line, is refused, by\n" +
+			"--plan and --assets too, while " + githubactions.ShipPath + " at HEAD\n" +
+			"names a scaffold contract below 3.\n" +
 			"A module that sets float_major then has its floating major tag, <prefix>vN, or\n" +
 			"vN for an empty prefix, moved to the release commit and force-pushed alone, when\n" +
 			"the version it releases is v1.0.0 or later and not a pre-release. A failure moving\n" +
@@ -434,6 +442,9 @@ func planOf(d CommandDeps, inv *spec.Invocation) (PlanReport, error) {
 	if err != nil {
 		return PlanReport{}, err
 	}
+	if err := checkShip(s.git, s.res.Pending()); err != nil {
+		return PlanReport{}, err
+	}
 	st, err := Plan(s.client, s.res)
 	if err != nil {
 		return PlanReport{}, err
@@ -441,7 +452,7 @@ func planOf(d CommandDeps, inv *spec.Invocation) (PlanReport, error) {
 	entries := func(rels []Release) []PlanEntry {
 		out := []PlanEntry{}
 		for _, r := range rels {
-			out = append(out, PlanEntry{Tag: r.Tag, Module: r.Module, Path: r.Path, Version: r.Version, Level: r.Level, Commit: s.res.Commit})
+			out = append(out, PlanEntry{Tag: r.Tag, Module: r.Module, Path: r.Path, Version: r.Version, Level: r.Level, Commit: s.res.Commit, Channel: r.Channel, Latest: r.Latest})
 		}
 		return out
 	}
@@ -514,6 +525,12 @@ func run(ctx context.Context, d CommandDeps, inv *spec.Invocation, o options) (R
 
 	if o.module != "" {
 		if s.res, err = s.res.forModule(o.module); err != nil {
+			return Report{}, err
+		}
+	}
+	// --finalize tags nothing, so only the other phases need the ship workflow.
+	if !o.finalize {
+		if err := checkShip(s.git, s.res.Pending()); err != nil {
 			return Report{}, err
 		}
 	}

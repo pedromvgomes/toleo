@@ -16,10 +16,13 @@ import (
 	"strings"
 
 	"github.com/pedromvgomes/toleo/internal/config"
+	"github.com/pedromvgomes/toleo/internal/forge"
 	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/language"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/planfile"
+	"github.com/pedromvgomes/toleo/internal/platform/githubactions"
+	"github.com/pedromvgomes/toleo/internal/version"
 	"github.com/pedromvgomes/toleo/internal/workspace"
 )
 
@@ -47,6 +50,9 @@ const (
 	// CodeTagConflict is a planned tag that exists at a commit other than the
 	// release commit.
 	CodeTagConflict = "tag-conflict"
+	// CodeShipContract is a pending pre-release, or stable version of an older
+	// line, that the ship workflow at HEAD does not handle.
+	CodeShipContract = githubactions.CodeShipContract
 )
 
 // DefaultBranch is the branch the release commit must be on when
@@ -103,6 +109,16 @@ type Release struct {
 	// Tagged is true when Tag exists, which is always at the release commit:
 	// a tag elsewhere is refused with [CodeTagConflict].
 	Tagged bool `json:"tagged"`
+	// Channel is [version.Stable] or [version.Beta], as Version calls for.
+	Channel string `json:"channel"`
+	// Latest is true when Version is stable and no tag of the module holds a
+	// higher stable version, of any major.
+	Latest bool `json:"latest"`
+}
+
+// marks is how the GitHub Release of r is presented.
+func (r Release) marks() forge.Marks {
+	return forge.Marks{Prerelease: r.Channel == version.Beta, Latest: r.Latest}
 }
 
 // Pending returns the releases whose tag does not exist yet, in level order.
@@ -183,6 +199,28 @@ func Determine(d Deps, o Options) (Result, error) {
 	return res, nil
 }
 
+// checkShip refuses the releases of pending that are not the latest (a
+// pre-release, or a stable version of an older line) when the ship workflow does
+// not handle channels, as [githubactions.ShipRefusal] decides. The workflow is
+// read at HEAD, not at the release commit, so a later commit that fixes it
+// lets the pipeline run again.
+func checkShip(g git.Git, pending []Release) error {
+	var older []string
+	for _, r := range pending {
+		if !r.Latest {
+			older = append(older, r.Path+" "+r.Version)
+		}
+	}
+	msg, err := githubactions.ShipRefusal(git.FS(g, "HEAD"), older)
+	if err != nil {
+		return gitError(err)
+	}
+	if msg != "" {
+		return &output.Error{Code: CodeShipContract, Message: msg}
+	}
+	return nil
+}
+
 // gitError gives a failing git query its code.
 func gitError(err error) error {
 	return &output.Error{Code: CodeGit, Message: err.Error()}
@@ -241,7 +279,12 @@ func releases(f planfile.File, ws *workspace.Workspace, tags map[string][]git.Ta
 	}
 	out := []Release{}
 	for _, r := range f.Releases {
+		channel := version.Channel(r.Version)
 		out = append(out, Release{
+			Channel: channel,
+			Latest: channel == version.Stable && !slices.ContainsFunc(tags[r.Path], func(t git.Tag) bool {
+				return version.StableAbove(t.Name, prefix(r.Path), r.Version)
+			}),
 			Path:     r.Path,
 			Module:   r.Module,
 			Previous: r.Previous,

@@ -44,6 +44,19 @@ A patch bump of a pre-release drops the suffix and yields the release core: `v1.
 `v2.0.0`. A suggested version never carries a suffix. A pre-release is never given a floating major
 tag.
 
+A version with a pre-release suffix of any kind is on the `beta` channel, any other on the `stable`
+channel, and `toleo publish` marks the GitHub Release of a beta as a pre-release.
+
+### Latest
+
+`toleo publish` asks GitHub to show a Release as "Latest" only when its version is stable and no
+higher stable version of its module is tagged, across majors. A pre-release never is, and neither is
+a patch of an older line, such as `v1.1.1` released after `v1.2.0`. It is worked out from the tags
+each time a Release is published.
+
+"Latest" on GitHub belongs to the whole repository, while this is decided per module. With several
+modules, the last newest-stable release published holds the mark.
+
 ## What counts for a module
 
 ([ADR 0011](adr/0011-squash-merge-attribution.md).) In a squash-merging repository each pull request
@@ -171,7 +184,7 @@ The pipeline `toleo repo sync` renders calls three scaffolds the repository owns
 `toleo-ship.yml` and `toleo-validate.yml`. Each carries a `# toleo-scaffold-contract: N` line, where
 `N` is the version of the contract between the managed workflow and the scaffolds: the inputs the
 workflow passes and what a scaffold must do with them. toleo raises `N` when that contract changes
-incompatibly, such as a new required input. `toleo repo check` fails a scaffold whose line is
-missing or names another `N`, naming the scaffold and the expected version, and `toleo repo sync`
-never rewrites a scaffold, so its owner updates it to the new contract by hand. The contract version
-is independent of the module versions and of the JSON `schema`. See [CI](ci.md#the-scaffold-contract).
+in what a scaffold has to handle. The current `N` is 3, and 2 is accepted too. `toleo repo check`
+fails a scaffold whose line is missing or names any other `N`, naming the scaffold and the accepted
+versions, and `toleo repo sync` never rewrites a scaffold, so its owner updates it by hand. The
+contract version is independent of the module versions and of the JSON `schema`. See [CI](ci.md#the-scaffold-contract).

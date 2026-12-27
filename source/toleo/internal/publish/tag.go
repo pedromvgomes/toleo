@@ -176,9 +176,9 @@ func finish(d PublishDeps, gh forge.Forge, res Result, r Release, rel *forge.Rel
 		var made *forge.Release
 		var err error
 		if rel != nil {
-			made, err = gh.FinalizeRelease(*rel)
+			made, err = gh.FinalizeRelease(*rel, r.marks())
 		} else {
-			made, err = gh.PublishRelease(r.Tag, res.Commit, releaseName(r, res), body)
+			made, err = gh.PublishRelease(r.Tag, res.Commit, releaseName(r, res), body, r.marks())
 		}
 		if err != nil {
 			return err

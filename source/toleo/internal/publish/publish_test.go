@@ -98,8 +98,8 @@ func TestPendingReleasesAreOrderedByLevelOnTheReleaseCommit(t *testing.T) {
 		t.Errorf("commit = %s, want the commit that merged the plan %s", res.Commit, r.merged)
 	}
 	want := []Release{
-		{Path: "libs/a", Module: "example.com/a", Previous: "v0.1.0", Version: "v0.2.0", Level: 0, Tag: "libs/a/v0.2.0"},
-		{Path: "libs/b", Module: "example.com/b", Previous: "v0.1.0", Version: "v0.2.0", Level: 1, Tag: "libs/b/v0.2.0"},
+		{Path: "libs/a", Module: "example.com/a", Previous: "v0.1.0", Version: "v0.2.0", Level: 0, Tag: "libs/a/v0.2.0", Channel: "stable", Latest: true},
+		{Path: "libs/b", Module: "example.com/b", Previous: "v0.1.0", Version: "v0.2.0", Level: 1, Tag: "libs/b/v0.2.0", Channel: "stable", Latest: true},
 	}
 	if !reflect.DeepEqual(res.Releases, want) || !reflect.DeepEqual(res.Pending(), want) {
 		t.Errorf("releases = %+v, pending = %+v, want %+v", res.Releases, res.Pending(), want)

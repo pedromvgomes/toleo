@@ -57,8 +57,8 @@ func TestPublishTagsInLevelOrderOnTheReleaseCommitAndPushesOnce(t *testing.T) {
 		t.Errorf("pushes = %+v, want one atomic push %+v", r.git.PushedTags, wantPush)
 	}
 	wantCalls := []forgetest.Call{
-		{Method: "PublishRelease", Args: []any{"libs/a/v0.2.0", r.merged, "libs/a v0.2.0", "### Features\n\n- add a"}},
-		{Method: "PublishRelease", Args: []any{"libs/b/v0.2.0", r.merged, "libs/b v0.2.0", "### Dependencies\n\n- example.com/a v0.2.0"}},
+		{Method: "PublishRelease", Args: []any{"libs/a/v0.2.0", r.merged, "libs/a v0.2.0", "### Features\n\n- add a", forge.Marks{Latest: true}}},
+		{Method: "PublishRelease", Args: []any{"libs/b/v0.2.0", r.merged, "libs/b v0.2.0", "### Dependencies\n\n- example.com/a v0.2.0", forge.Marks{Latest: true}}},
 	}
 	if got := gh.Calls(); !reflect.DeepEqual(got, wantCalls) {
 		t.Errorf("GitHub calls = %+v, want %+v", got, wantCalls)
@@ -107,7 +107,7 @@ func TestPublishLeavesTagsWithReleasesAlone(t *testing.T) {
 	r.git.AddTag("libs/b/v0.2.0", r.merged)
 	gh := forgetest.NewFake()
 	for _, tag := range []string{"libs/a/v0.2.0", "libs/b/v0.2.0"} {
-		if _, err := gh.PublishRelease(tag, r.merged, tag, ""); err != nil {
+		if _, err := gh.PublishRelease(tag, r.merged, tag, "", forge.Marks{Latest: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -377,7 +377,7 @@ func TestPublishTagsAGenericModuleAndCreatesItsRelease(t *testing.T) {
 	if want := []gittest.CreatedTag{{Name: "docs/v2.1.0", Commit: merged, Message: "docs v2.1.0"}}; !reflect.DeepEqual(g.CreatedTags, want) {
 		t.Errorf("created tags = %+v, want %+v", g.CreatedTags, want)
 	}
-	wantCalls := []forgetest.Call{{Method: "PublishRelease", Args: []any{"docs/v2.1.0", merged, "docs v2.1.0", "### Features\n\n- more docs"}}}
+	wantCalls := []forgetest.Call{{Method: "PublishRelease", Args: []any{"docs/v2.1.0", merged, "docs v2.1.0", "### Features\n\n- more docs", forge.Marks{Latest: true}}}}
 	if got := gh.Calls(); !reflect.DeepEqual(got, wantCalls) {
 		t.Errorf("GitHub calls = %+v, want %+v", got, wantCalls)
 	}

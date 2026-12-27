@@ -13,8 +13,11 @@
 # - It keeps `on: workflow_call` and the inputs `module`, `pending` and `unfinished`. toleo.yml
 #   calls it with all three, and fails when one is missing.
 # - `module` is the path of the module to ship. `pending` and `unfinished` are the JSON arrays the
-#   build stage received, of entries with `tag`, `module`, `path`, `version`, `level` and `commit`.
-#   Every one of them is tagged by now.
+#   build stage received, of entries with `tag`, `module`, `path`, `version`, `level`, `commit`,
+#   `channel` and `latest`. Every one of them is tagged by now.
+# - `channel` is `stable`, or `beta` for a version with a pre-release suffix. `latest` is true for
+#   a stable version that no higher stable version of the module exists for. A step that publishes
+#   somewhere with a moving pointer, such as an npm dist-tag, moves the pointer by them.
 # - It holds this repository's credentials: toleo.yml passes it `secrets: inherit`, and grants
 #   its token exactly what pipeline.stages.ship in .toleo.yaml adds to `contents: read`. This
 #   file declares no `permissions:` of its own, so that grant is what its jobs get: to publish
@@ -30,6 +33,22 @@
 #   all skip stops the module's release as a failed ship would.
 # - It may attach more files to a draft Release, as `gh release upload <tag> <file> --clobber`,
 #   which needs `contents: write` in pipeline.stages.ship.
+#
+# A step that publishes to npm chooses each version's dist-tag from its entry: `latest` when
+# `latest` is true, `beta` for the channel `beta`, and another tag, here `previous`, for a stable
+# version of an older line. The inputs reach the script through `env:`, never as expressions
+# inside it:
+#
+#   - env:
+#       PENDING: ${{ inputs.pending }}
+#       UNFINISHED: ${{ inputs.unfinished }}
+#     run: |
+#       jq -rn 'env.PENDING, env.UNFINISHED | fromjson[]
+#         | [.tag, if .latest then "latest" elif .channel == "beta" then "beta" else "previous" end]
+#         | @tsv' |
+#       while IFS=$'\t' read -r tag dist_tag; do
+#         <publish the package of "$tag" with npm publish --tag "$dist_tag">
+#       done
 name: toleo-ship
 
 on:

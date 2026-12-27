@@ -16,7 +16,11 @@ const ManagedMarker = "Managed by toleo"
 // included: the stage after them runs only on its predecessor's success, so a scaffold that skips
 // stops the module's release as a failure would. A scaffold names the version it was written for
 // with [ContractLine].
-const ScaffoldContract = 2
+const ScaffoldContract = 3
+
+// MinScaffoldContract is the oldest contract the managed files still call a scaffold by: a
+// scaffold naming any version from it to [ScaffoldContract] is current.
+const MinScaffoldContract = 2
 
 const contractKey = "toleo-scaffold-contract"
 

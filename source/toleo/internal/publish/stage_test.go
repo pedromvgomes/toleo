@@ -83,10 +83,10 @@ func TestPlanCountsADraftOrMissingReleaseAsUnfinished(t *testing.T) {
 			r.git.AddTag("libs/b/v0.2.0", r.merged)
 			gh := forgetest.NewFake()
 			for _, tag := range tt.draft {
-				_, _ = gh.StageRelease(tag, r.merged, tag, "")
+				_, _ = gh.StageRelease(tag, r.merged, tag, "", forge.Marks{Latest: true})
 			}
 			for _, tag := range tt.published {
-				_, _ = gh.PublishRelease(tag, r.merged, tag, "")
+				_, _ = gh.PublishRelease(tag, r.merged, tag, "", forge.Marks{Latest: true})
 			}
 			_, st := r.stagesOf(t, gh)
 			if got := tagsOf(st.Unfinished); !reflect.DeepEqual(got, tt.want) || len(st.Pending) != 0 {
@@ -141,7 +141,7 @@ func TestOnlyNarrowsTheUnfinishedReleasesToTags(t *testing.T) {
 	_, err = st.only(res, []string{"libs/c/v1.0.0"})
 	wantCode(t, err, CodeUsage, "libs/c/v1.0.0", "does not release")
 
-	if _, err := gh.PublishRelease("libs/a/v0.2.0", r.merged, "a", ""); err != nil {
+	if _, err := gh.PublishRelease("libs/a/v0.2.0", r.merged, "a", "", forge.Marks{Latest: true}); err != nil {
 		t.Fatal(err)
 	}
 	res, st = r.stagesOf(t, gh)
@@ -173,10 +173,10 @@ func TestAssetsTagsDraftsAndAttachesWithoutPublishing(t *testing.T) {
 		t.Errorf("pushes = %+v, want %+v", r.git.PushedTags, want)
 	}
 	wantCalls := []forgetest.Call{
-		{Method: "StageRelease", Args: []any{"libs/a/v0.2.0", r.merged, "libs/a v0.2.0", "### Features\n\n- add a"}},
+		{Method: "StageRelease", Args: []any{"libs/a/v0.2.0", r.merged, "libs/a v0.2.0", "### Features\n\n- add a", forge.Marks{Latest: true}}},
 		{Method: "AttachAsset", Args: []any{int64(1), "a.json", "application/json"}},
 		{Method: "AttachAsset", Args: []any{int64(1), "bin", "application/octet-stream"}},
-		{Method: "StageRelease", Args: []any{"libs/b/v0.2.0", r.merged, "libs/b v0.2.0", "### Dependencies\n\n- example.com/a v0.2.0"}},
+		{Method: "StageRelease", Args: []any{"libs/b/v0.2.0", r.merged, "libs/b v0.2.0", "### Dependencies\n\n- example.com/a v0.2.0", forge.Marks{Latest: true}}},
 	}
 	if got := gh.Calls(); !reflect.DeepEqual(got, wantCalls) {
 		t.Errorf("GitHub calls = %+v, want %+v", got, wantCalls)
@@ -202,7 +202,7 @@ func TestAssetsReusesADraftAndReplacesItsAssets(t *testing.T) {
 	r := withChangelogs()
 	r.git.AddTag("libs/a/v0.2.0", r.merged)
 	gh := forgetest.NewFake()
-	draft, _ := gh.StageRelease("libs/a/v0.2.0", r.merged, "libs/a v0.2.0", "")
+	draft, _ := gh.StageRelease("libs/a/v0.2.0", r.merged, "libs/a v0.2.0", "", forge.Marks{Latest: true})
 	if err := gh.AttachAsset(*draft, "bin", strings.NewReader("old"), "application/octet-stream"); err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +216,7 @@ func TestAssetsReusesADraftAndReplacesItsAssets(t *testing.T) {
 	wantCalls := []forgetest.Call{
 		{Method: "AttachAsset", Args: []any{int64(1), "a.json", "application/json"}},
 		{Method: "AttachAsset", Args: []any{int64(1), "bin", "application/octet-stream"}},
-		{Method: "StageRelease", Args: []any{"libs/b/v0.2.0", r.merged, "libs/b v0.2.0", "### Dependencies\n\n- example.com/a v0.2.0"}},
+		{Method: "StageRelease", Args: []any{"libs/b/v0.2.0", r.merged, "libs/b v0.2.0", "### Dependencies\n\n- example.com/a v0.2.0", forge.Marks{Latest: true}}},
 	}
 	if got := gh.Calls()[before:]; !reflect.DeepEqual(got, wantCalls) {
 		t.Errorf("GitHub calls = %+v, want %+v", got, wantCalls)
@@ -249,7 +249,7 @@ func TestAssetsDryRunReadsOnlyAndPrintsEveryChange(t *testing.T) {
 	r := withChangelogs()
 	r.git.AddTag("libs/a/v0.2.0", r.merged)
 	gh := forgetest.NewFake()
-	draft, _ := gh.StageRelease("libs/a/v0.2.0", r.merged, "libs/a v0.2.0", "")
+	draft, _ := gh.StageRelease("libs/a/v0.2.0", r.merged, "libs/a v0.2.0", "", forge.Marks{Latest: true})
 	_ = gh.AttachAsset(*draft, "bin", strings.NewReader("old"), "application/octet-stream")
 	res, st := r.stagesOf(t, gh)
 	before := len(gh.Calls())
@@ -444,7 +444,7 @@ func TestFinalizePublishesDraftsAndCreatesMissingReleases(t *testing.T) {
 	r.git.AddTag("libs/a/v0.2.0", r.merged)
 	r.git.AddTag("libs/b/v0.2.0", r.merged)
 	gh := forgetest.NewFake()
-	_, _ = gh.StageRelease("libs/a/v0.2.0", r.merged, "libs/a v0.2.0", "notes")
+	_, _ = gh.StageRelease("libs/a/v0.2.0", r.merged, "libs/a v0.2.0", "notes", forge.Marks{Latest: true})
 	res, st := r.stagesOf(t, gh)
 	before := len(gh.Calls())
 	out, err := Finalize(PublishDeps{Git: r.git, Forge: clientOf(gh), Effects: output.Real{}}, res, st, PublishOptions{})
@@ -452,8 +452,8 @@ func TestFinalizePublishesDraftsAndCreatesMissingReleases(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantCalls := []forgetest.Call{
-		{Method: "FinalizeRelease", Args: []any{int64(1)}},
-		{Method: "PublishRelease", Args: []any{"libs/b/v0.2.0", r.merged, "libs/b v0.2.0", "### Dependencies\n\n- example.com/a v0.2.0"}},
+		{Method: "FinalizeRelease", Args: []any{int64(1), forge.Marks{Latest: true}}},
+		{Method: "PublishRelease", Args: []any{"libs/b/v0.2.0", r.merged, "libs/b v0.2.0", "### Dependencies\n\n- example.com/a v0.2.0", forge.Marks{Latest: true}}},
 	}
 	if got := gh.Calls()[before:]; !reflect.DeepEqual(got, wantCalls) {
 		t.Errorf("GitHub calls = %+v, want %+v", got, wantCalls)
@@ -486,7 +486,7 @@ func TestFinalizeDryRunPrintsAndChangesNothing(t *testing.T) {
 	r.git.AddTag("libs/a/v0.2.0", r.merged)
 	r.git.AddTag("libs/b/v0.2.0", r.merged)
 	gh := forgetest.NewFake()
-	_, _ = gh.StageRelease("libs/a/v0.2.0", r.merged, "libs/a v0.2.0", "notes")
+	_, _ = gh.StageRelease("libs/a/v0.2.0", r.merged, "libs/a v0.2.0", "notes", forge.Marks{Latest: true})
 	res, st := r.stagesOf(t, gh)
 	before := len(gh.Calls())
 	var printed bytes.Buffer
@@ -515,7 +515,7 @@ func finalizeFloat(t *testing.T) (repo, Result, Stages, *forgetest.Fake) {
 		t.Fatal(err)
 	}
 	gh := forgetest.NewFake()
-	_, _ = gh.StageRelease("libs/a/v1.3.0", r.merged, "libs/a v1.3.0", "")
+	_, _ = gh.StageRelease("libs/a/v1.3.0", r.merged, "libs/a v1.3.0", "", forge.Marks{Latest: true})
 	st, err := Plan(clientOf(gh), res)
 	if err != nil {
 		t.Fatal(err)
@@ -573,7 +573,7 @@ func TestFinalizeReportsAFailingStep(t *testing.T) {
 			r.git.AddTag("libs/a/v0.2.0", r.merged)
 			r.git.AddTag("libs/b/v0.2.0", r.merged)
 			gh := forgetest.NewFake()
-			_, _ = gh.StageRelease("libs/a/v0.2.0", r.merged, "libs/a v0.2.0", "notes")
+			_, _ = gh.StageRelease("libs/a/v0.2.0", r.merged, "libs/a v0.2.0", "notes", forge.Marks{Latest: true})
 			res, st := r.stagesOf(t, gh)
 			_, err := Finalize(tt.setup(r, gh), res, st, PublishOptions{})
 			wantCode(t, err, tt.code, tt.parts...)
@@ -620,7 +620,7 @@ func TestPublishPublishesAnExistingDraftWithoutDuplicatingIt(t *testing.T) {
 	r := withChangelogs()
 	r.git.AddTag("libs/a/v0.2.0", r.merged)
 	gh := forgetest.NewFake()
-	_, _ = gh.StageRelease("libs/a/v0.2.0", r.merged, "libs/a v0.2.0", "notes")
+	_, _ = gh.StageRelease("libs/a/v0.2.0", r.merged, "libs/a v0.2.0", "notes", forge.Marks{Latest: true})
 	out, err := r.publishOf(t, gh, output.Real{}, PublishOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -640,7 +640,7 @@ func TestPublishReportsAFailingDraftPublication(t *testing.T) {
 	r := withChangelogs()
 	r.git.AddTag("libs/a/v0.2.0", r.merged)
 	gh := forgetest.NewFake()
-	_, _ = gh.StageRelease("libs/a/v0.2.0", r.merged, "libs/a v0.2.0", "notes")
+	_, _ = gh.StageRelease("libs/a/v0.2.0", r.merged, "libs/a v0.2.0", "notes", forge.Marks{Latest: true})
 	gh.Fail("FinalizeRelease", errors.New("forbidden"))
 	_, err := r.publishOf(t, gh, output.Real{}, PublishOptions{})
 	wantCode(t, err, CodeGitHub, "publish the release of libs/a/v0.2.0", "forbidden", "tags are pushed")

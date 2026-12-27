@@ -15,26 +15,28 @@ func rest(srv *githubtest.Server) *github.REST {
 	return github.NewREST(github.Repo{Owner: githubtest.Owner, Name: githubtest.Repo}, githubtest.Emulator, srv.Client(), srv.URL())
 }
 
-// headSetter is the REST client with the emulator's SetHead, which the contract suite
-// needs to merge a pull request.
-type headSetter struct {
+// observed is the REST client with what the contract suite needs from the emulator:
+// SetHead to merge a pull request and LatestTag to see the latest release.
+type observed struct {
 	*github.REST
 	srv *githubtest.Server
 }
 
-func (h headSetter) SetHead(branch, sha string) { h.srv.SetHead(branch, sha) }
+func (o observed) SetHead(branch, sha string) { o.srv.SetHead(branch, sha) }
+
+func (o observed) LatestTag() string { return o.srv.LatestTag() }
 
 func TestRESTPassesTheForgeContract(t *testing.T) {
 	forgetest.Run(t, func(tb testing.TB) forge.Forge {
 		srv := githubtest.New(tb)
-		return headSetter{rest(srv), srv}
+		return observed{rest(srv), srv}
 	})
 }
 
 func TestAReadTokenSeesADraftAsMissing(t *testing.T) {
 	srv := githubtest.New(t)
 	r := rest(srv)
-	if _, err := r.StageRelease("v1.0.0", "abc", "n", ""); err != nil {
+	if _, err := r.StageRelease("v1.0.0", "abc", "n", "", forge.Marks{Latest: true}); err != nil {
 		t.Fatal(err)
 	}
 	srv.HideDrafts(true)
@@ -46,7 +48,7 @@ func TestAReadTokenSeesADraftAsMissing(t *testing.T) {
 func TestAttachedFilesReachTheEmulatorWhole(t *testing.T) {
 	srv := githubtest.New(t)
 	r := rest(srv)
-	rel, err := r.StageRelease("v1.0.0", "abc", "n", "")
+	rel, err := r.StageRelease("v1.0.0", "abc", "n", "", forge.Marks{Latest: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +66,7 @@ func TestAttachedFilesReachTheEmulatorWhole(t *testing.T) {
 func TestAnInjectedFaultReachesTheCaller(t *testing.T) {
 	srv := githubtest.New(t)
 	r := rest(srv)
-	rel, err := r.StageRelease("v1.0.0", "abc", "n", "")
+	rel, err := r.StageRelease("v1.0.0", "abc", "n", "", forge.Marks{Latest: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +154,7 @@ func TestStatusConflictIsNotAMergeRefusalElsewhere(t *testing.T) {
 	r := rest(srv)
 	for _, status := range []int{409, 405} {
 		srv.Fail(githubtest.CreateRelease, status, "nope")
-		_, err := r.StageRelease("v1.0.0", "main", "n", "b")
+		_, err := r.StageRelease("v1.0.0", "main", "n", "b", forge.Marks{Latest: true})
 		if err == nil || errors.Is(err, forge.ErrHeadMoved) || errors.Is(err, forge.ErrNotMergeable) {
 			t.Errorf("status %d on StageRelease = %v, want a plain status error", status, err)
 		}

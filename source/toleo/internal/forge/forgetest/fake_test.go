@@ -28,16 +28,16 @@ func TestPullRequests(t *testing.T) {
 
 func TestStageRecordsTheTarget(t *testing.T) {
 	f := NewFake()
-	if _, err := f.StageRelease("v1", "c1", "one", "notes"); err != nil {
+	if _, err := f.StageRelease("v1", "c1", "one", "notes", forge.Marks{Latest: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.PublishRelease("v2", "c2", "two", ""); err != nil {
+	if _, err := f.PublishRelease("v2", "c2", "two", "", forge.Marks{Latest: true}); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.CallsTo("StageRelease"); len(got) != 1 || !reflect.DeepEqual(got[0].Args, []any{"v1", "c1", "one", "notes"}) {
+	if got := f.CallsTo("StageRelease"); len(got) != 1 || !reflect.DeepEqual(got[0].Args, []any{"v1", "c1", "one", "notes", forge.Marks{Latest: true}}) {
 		t.Fatalf("StageRelease calls = %+v, want the target recorded", got)
 	}
-	if got := f.CallsTo("PublishRelease"); len(got) != 1 || !reflect.DeepEqual(got[0].Args, []any{"v2", "c2", "two", ""}) {
+	if got := f.CallsTo("PublishRelease"); len(got) != 1 || !reflect.DeepEqual(got[0].Args, []any{"v2", "c2", "two", "", forge.Marks{Latest: true}}) {
 		t.Fatalf("PublishRelease calls = %+v", got)
 	}
 }
@@ -45,7 +45,7 @@ func TestStageRecordsTheTarget(t *testing.T) {
 func TestReleasesAreNumberedAndListedInCreationOrder(t *testing.T) {
 	f := NewFake()
 	for _, tag := range []string{"z", "a", "m"} {
-		if _, err := f.StageRelease(tag, "c", tag, ""); err != nil {
+		if _, err := f.StageRelease(tag, "c", tag, "", forge.Marks{Latest: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -60,13 +60,13 @@ func TestReleasesAreNumberedAndListedInCreationOrder(t *testing.T) {
 
 func TestADuplicateReleaseIsRefusedWithDrafts(t *testing.T) {
 	f := NewFake()
-	if _, err := f.StageRelease("v1", "c", "n", ""); err != nil {
+	if _, err := f.StageRelease("v1", "c", "n", "", forge.Marks{Latest: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.StageRelease("v1", "c", "n", ""); err == nil {
+	if _, err := f.StageRelease("v1", "c", "n", "", forge.Marks{Latest: true}); err == nil {
 		t.Error("StageRelease of a staged tag succeeded")
 	}
-	if _, err := f.PublishRelease("v1", "c", "n", ""); err == nil {
+	if _, err := f.PublishRelease("v1", "c", "n", "", forge.Marks{Latest: true}); err == nil {
 		t.Error("PublishRelease of a staged tag succeeded")
 	}
 }
@@ -76,49 +76,49 @@ func TestWithoutDraftsAStagedReleaseIsHiddenUntilFinalized(t *testing.T) {
 	if f.Capabilities().DraftReleases {
 		t.Fatal("DraftReleases = true")
 	}
-	rel, _ := f.StageRelease("v1", "c", "n", "")
+	rel, _ := f.StageRelease("v1", "c", "n", "", forge.Marks{Latest: true})
 	if _, err := f.FindRelease("v1"); !errors.Is(err, forge.ErrNotFound) {
 		t.Fatalf("FindRelease of a staged release = %v, want ErrNotFound", err)
 	}
-	again, err := f.StageRelease("v1", "c", "other", "")
+	again, err := f.StageRelease("v1", "c", "other", "", forge.Marks{Latest: true})
 	if err != nil || again.ID != rel.ID || again.Name != "n" {
 		t.Fatalf("StageRelease again = %+v, %v, want the staged release", again, err)
 	}
 	if err := f.AttachAsset(*rel, "a", strings.NewReader("x"), "text/plain"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.FinalizeRelease(*rel); err != nil {
+	if _, err := f.FinalizeRelease(*rel, forge.Marks{Latest: true}); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := f.FindRelease("v1"); err != nil || !got.Final || len(got.Assets) != 1 {
 		t.Fatalf("FindRelease after finalizing = %+v, %v", got, err)
 	}
-	if _, err := f.StageRelease("v1", "c", "n", ""); err == nil {
+	if _, err := f.StageRelease("v1", "c", "n", "", forge.Marks{Latest: true}); err == nil {
 		t.Error("StageRelease of a final tag succeeded")
 	}
 }
 
 func TestWithoutDraftsPublishFinalizesTheStagedRelease(t *testing.T) {
 	f := NewFake(WithoutDrafts())
-	rel, _ := f.StageRelease("v1", "c", "n", "")
+	rel, _ := f.StageRelease("v1", "c", "n", "", forge.Marks{Latest: true})
 	if err := f.AttachAsset(*rel, "a", strings.NewReader("x"), "text/plain"); err != nil {
 		t.Fatal(err)
 	}
-	pub, err := f.PublishRelease("v1", "c", "name", "notes")
+	pub, err := f.PublishRelease("v1", "c", "name", "notes", forge.Marks{Latest: true})
 	if err != nil || !pub.Final || pub.ID != rel.ID || pub.Name != "name" || pub.Body != "notes" || len(pub.Assets) != 1 {
 		t.Fatalf("PublishRelease = %+v, %v, want the staged release made final", pub, err)
 	}
 	if got, err := f.FindRelease("v1"); err != nil || !got.Final {
 		t.Fatalf("FindRelease = %+v, %v", got, err)
 	}
-	if _, err := f.PublishRelease("v1", "c", "again", ""); err == nil {
+	if _, err := f.PublishRelease("v1", "c", "again", "", forge.Marks{Latest: true}); err == nil {
 		t.Error("PublishRelease of a final tag succeeded")
 	}
 }
 
 func TestAttachedAssetsAreStoredReplacedAndRead(t *testing.T) {
 	f := NewFake()
-	rel, _ := f.StageRelease("v1", "c1", "one", "")
+	rel, _ := f.StageRelease("v1", "c1", "one", "", forge.Marks{Latest: true})
 	if err := f.AttachAsset(*rel, "my file.tar.gz", strings.NewReader("one"), "application/gzip"); err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func TestAttachAssetFailures(t *testing.T) {
 	if err := f.AttachAsset(forge.Release{ID: 7}, "a", strings.NewReader("x"), "text/plain"); !errors.Is(err, forge.ErrNotFound) {
 		t.Fatalf("attach to an unknown release = %v", err)
 	}
-	rel, _ := f.StageRelease("v1", "c1", "one", "")
+	rel, _ := f.StageRelease("v1", "c1", "one", "", forge.Marks{Latest: true})
 	if err := f.AttachAsset(*rel, "a", badSeeker{}, "text/plain"); err == nil || !strings.Contains(err.Error(), "seek") {
 		t.Fatalf("attach of an unseekable body = %v", err)
 	}
@@ -178,7 +178,7 @@ func TestAttachAssetFailures(t *testing.T) {
 }
 
 func TestFinalizeUnknownRelease(t *testing.T) {
-	if _, err := NewFake().FinalizeRelease(forge.Release{ID: 99}); !errors.Is(err, forge.ErrNotFound) {
+	if _, err := NewFake().FinalizeRelease(forge.Release{ID: 99}, forge.Marks{Latest: true}); !errors.Is(err, forge.ErrNotFound) {
 		t.Fatalf("FinalizeRelease unknown = %v", err)
 	}
 }
@@ -223,17 +223,26 @@ func TestMergePR(t *testing.T) {
 
 func TestFailInjection(t *testing.T) {
 	calls := map[string]func(f *Fake) error{
-		"FindOpenPR":     func(f *Fake) error { _, err := f.FindOpenPR("h", "b"); return err },
-		"CreatePR":       func(f *Fake) error { _, err := f.CreatePR("h", "b", "t", ""); return err },
-		"UpdatePR":       func(f *Fake) error { _, err := f.UpdatePR(1, "t", ""); return err },
-		"MergePR":        func(f *Fake) error { _, err := f.MergePR(1, "c1", "squash"); return err },
-		"StageRelease":   func(f *Fake) error { _, err := f.StageRelease("v1", "c1", "n", ""); return err },
-		"PublishRelease": func(f *Fake) error { _, err := f.PublishRelease("v1", "c1", "n", ""); return err },
-		"FindRelease":    func(f *Fake) error { _, err := f.FindRelease("v1"); return err },
+		"FindOpenPR": func(f *Fake) error { _, err := f.FindOpenPR("h", "b"); return err },
+		"CreatePR":   func(f *Fake) error { _, err := f.CreatePR("h", "b", "t", ""); return err },
+		"UpdatePR":   func(f *Fake) error { _, err := f.UpdatePR(1, "t", ""); return err },
+		"MergePR":    func(f *Fake) error { _, err := f.MergePR(1, "c1", "squash"); return err },
+		"StageRelease": func(f *Fake) error {
+			_, err := f.StageRelease("v1", "c1", "n", "", forge.Marks{Latest: true})
+			return err
+		},
+		"PublishRelease": func(f *Fake) error {
+			_, err := f.PublishRelease("v1", "c1", "n", "", forge.Marks{Latest: true})
+			return err
+		},
+		"FindRelease": func(f *Fake) error { _, err := f.FindRelease("v1"); return err },
 		"AttachAsset": func(f *Fake) error {
 			return f.AttachAsset(forge.Release{ID: 1}, "a.zip", strings.NewReader("x"), "application/zip")
 		},
-		"FinalizeRelease": func(f *Fake) error { _, err := f.FinalizeRelease(forge.Release{ID: 1}); return err },
+		"FinalizeRelease": func(f *Fake) error {
+			_, err := f.FinalizeRelease(forge.Release{ID: 1}, forge.Marks{Latest: true})
+			return err
+		},
 	}
 	for method, call := range calls {
 		t.Run(method, func(t *testing.T) {
@@ -290,5 +299,18 @@ func TestConcurrentUse(t *testing.T) {
 	wg.Wait()
 	if len(f.PRs()) != 20 || len(f.Calls()) != 40 {
 		t.Fatal("concurrent calls lost")
+	}
+}
+
+func TestPublishingAReleaseStagedWithoutDraftsAppliesItsMarks(t *testing.T) {
+	f := NewFake(WithoutDrafts())
+	if _, err := f.StageRelease("v1", "c", "n", "", forge.Marks{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.PublishRelease("v1", "c", "n", "", forge.Marks{Latest: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.LatestTag(); got != "v1" {
+		t.Errorf("latest = %q, want v1", got)
 	}
 }

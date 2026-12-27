@@ -16,6 +16,31 @@ import (
 // DefaultInitial is the first version of a module that has never been released.
 const DefaultInitial = "v0.1.0"
 
+// The channels [Channel] gives.
+const (
+	Stable = "stable"
+	Beta   = "beta"
+)
+
+// Channel returns the channel of v, a valid version: [Beta] when it carries a
+// pre-release suffix of any kind, else [Stable].
+func Channel(v string) string {
+	if semver.Prerelease(v) != "" {
+		return Beta
+	}
+	return Stable
+}
+
+// StableAbove reports whether tag, a tag of the module with tag prefix prefix, names a stable
+// version higher than v. A tag names a version only when what follows the prefix is a full
+// vMAJOR.MINOR.PATCH semantic version, with or without pre-release and build suffixes, which
+// floating tags such as "v1" and the tags of a module nested under the prefix are not.
+func StableAbove(tag, prefix, v string) bool {
+	have := strings.TrimPrefix(tag, prefix)
+	return semver.IsValid(have) && semver.Canonical(have) == strings.TrimSuffix(have, semver.Build(have)) &&
+		Channel(have) == Stable && semver.Compare(have, v) > 0
+}
+
 // Bump is the size of a version change. The values are ordered so the larger one wins when
 // several commits disagree.
 type Bump int

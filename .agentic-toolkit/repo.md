@@ -104,7 +104,9 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   largest `Bump` (none, patch, minor, major), `Next` applies a bump to a semver (with the 0.x and
   pre-release rules), `Initial` gives a never-released module its first version, `Validate` checks
   that a proposed version is valid semver and greater than the current one, and `NeedsMigration`
-  reports whether it enters a major of 2 or higher, which changes the module path. It does no I/O.
+  reports whether it enters a major of 2 or higher, which changes the module path. `Channel` is
+  `Stable`, or `Beta` for a version with a pre-release suffix of any kind, and `StableAbove` reports
+  whether a module's tag names a stable version higher than a given one. It does no I/O.
 - `internal/history` reads git through `git.Git`: `Collect` gives every workspace module its latest
   release tag within the major its name pins (a Go `/vN` path takes only vN tags; no suffix
   takes v0 and v1; major 0 takes any) and the commits since. A module with none within its major
@@ -137,7 +139,10 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   release-branch checks run on the branch the configuration's `release.branch` names, or on any
   branch with `--release`. Another package adds a check with `checkcmd.Register`, which replaces a
   check of the same id, so registering twice runs it once; the `Context` carries the working
-  `Dir` and `LookupEnv`, and `internal/app` registers `pipeline-drift` (a `Release` check). Each finding has
+  `Dir` and `LookupEnv`, and `internal/app` registers `pipeline-drift` and `ship-contract` (both
+  `Release` checks; `ship-contract` reports the planned, untagged pre-releases and stable versions of
+  an older line that
+  `githubactions.ShipRefusal` refuses). Each finding has
   a stable id, so ids are part of the `--json` interface. The built-in `release-guardrails` check
   runs each language's `Check` stage and keeps `go-directive-lower` out when the workspace check
   already reports it.
@@ -175,13 +180,16 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   `MergePR(number, headSHA, method)`, which merges only while the head is `headSHA` (`ErrHeadMoved`
   otherwise, `ErrNotMergeable` when the forge refuses, and an empty `headSHA` is refused); a release is `FindRelease` (which reports `Final`), `StageRelease`, `AttachAsset`
   (which replaces a same-named asset), `FinalizeRelease` and `PublishRelease` (create already
-  final in one step); `Capabilities` declares what a forge can do, a draft Release being one.
+  final in one step). Those last three release calls (`StageRelease`, `FinalizeRelease` and
+  `PublishRelease`) take `Marks{Prerelease, Latest}`, which takes effect when the release is final:
+  it is the latest one only when `Latest` is set and `Prerelease` is not. `Capabilities` declares what a forge can do, a draft Release being one.
   `publish` calls the same steps on every forge and never branches on a capability: what staging
   and finalizing mean on a forge without drafts is that implementation's business. `ErrNotFound`,
   `ErrUnauthorized`, `ErrHeadMoved` and `ErrNotMergeable` are the errors, and `AssetName` is the name a forge stores an attached
   asset under. `internal/forge/forgetest` has the in-memory `Fake` (`NewFake`, `WithoutDrafts`,
   with `Fail`, `Calls`, `CallsTo`, `PRs`, `Releases` and `Asset`) and `Run`, the contract suite
-  every implementation passes; it takes a `testing.TB`, so a recorder can watch it fail.
+  every implementation passes; it takes a `testing.TB`, so a recorder can watch it fail. It checks
+  which release is the latest only for a forge that also has `LatestTag() string`.
 - `internal/github` is the GitHub implementation: `REST` (`NewREST`) implements `forge.Forge` over
   the REST API. `FindRelease` looks a release up by tag through the list endpoint, which shows a
   draft only to a token with push access, so a read token sees a draft as missing, which `Plan`
@@ -204,7 +212,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   (`NewFake(Scene)`) and `Run`, the contract suite every implementation passes. The package also
   holds `Renderer`, `Render(pipeline.Model, RenderInput{SigningKey, Repository}) ([]File, error)`,
   with `File{Path, Mode, Content}` and `Mode` (`ModeManaged` or `ModeScaffold`) and `ManagedMarker`.
-  `ScaffoldContract` (2) is the version of the contract between the managed files and the scaffolds:
+  `ScaffoldContract` (3) is the version of the contract between the managed files and the scaffolds,
+  and `MinScaffoldContract` (2) the oldest one still current:
   the build and ship scaffolds conclude `success` for every module the plan lists, since the tag,
   ship and announce jobs of a module run only when its previous stage and the same stage of each
   listed requirement succeeded. `ContractLine` the `# toleo-scaffold-contract: N` comment each scaffold carries and `ReadContract`
@@ -218,7 +227,11 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   its version read at run time from `toleo graph --json`; an unmapped name is a render error). When `pipeline.bot` is set the
   workflow ends with a `cleanup` job that needs every module's stage jobs, mints a token from the
   App and runs `toleo publish --cleanup`.
-  `platformtest.RunRender` is the contract suite of a renderer.
+  `platformtest.RunRender` is the contract suite of a renderer. Contract 3 is a ship scaffold that
+  handles a release's channel and latest: `githubactions.ShipRefusal` refuses pre-releases and stable
+  versions of an older line, with the
+  code `ship-contract` (`CodeShipContract`), while `toleo-ship.yml` names a lower contract or none,
+  and refuses nothing when the file does not exist (ADR 0036).
 - `internal/pipeline` is the neutral model of the release pipeline: `FromWorkspace(cfg, ws)` returns
   a `Model{DefaultBranch, Build, Ship, Modules}` whose modules, ordered by path, carry a `Path`, an
   `ID` (the slug of the path, `root` for `.`, a collision between two paths an error), the
@@ -244,7 +257,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   updates the release pull request (`PRBody`, `CommitMessage`), then switches back to the base.
   `--no-pr` stops after `Prepare`, leaving the release in the working tree. `--dry-run` records the
   changes, branch moves, push and GitHub writes without making them; a release whose `go.mod`
-  files the guardrails reject fails with `CodeGuard`. A confirmed version whose major is 2 or higher and differs from
+  files the guardrails reject fails with `CodeGuard`, and a pre-release or older-line version that
+  `githubactions.ShipRefusal` refuses fails with `ship-contract` before anything is written. A confirmed version whose major is 2 or higher and differs from
   the module path's major migrates the module: its path gains `/vN`, the module's files and its dependents'
   imports and requires are rewritten, and the dependents are released too. It is confirmed through
   `Prompter.Confirm`, or `--migrate`/`--yes` when scripted; the PR body marks it, and the JSON
@@ -254,7 +268,11 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   HEAD), decides which planned versions have no tag yet; it refuses (with a stable `Code`) a plan
   that does not fit the workspace, a release commit `--branch` does not reach, a planned tag that
   sits on another commit, a module whose tree drifted from the plan, or a manifest its language's
-  `Check` stage rejects; it loads the workspace at the release commit through `git.FS`. A bare `Publish` tags the pending versions on the release commit in `workspace.Levels`
+  `Check` stage rejects; it loads the workspace at the release commit through `git.FS`. It gives each
+  release its `Channel` (`version.Channel`) and `Latest` (stable, with no higher stable tag of the
+  module), which are the `forge.Marks` of its GitHub Release. Before `--plan`, `--assets` or a bare run,
+  the command refuses a pending release that is not `Latest` with `ship-contract` when
+  `githubactions.ShipRefusal` does so for the ship workflow at HEAD; `--finalize` does not check. A bare `Publish` tags the pending versions on the release commit in `workspace.Levels`
   order, pushes them in one atomic push, then creates the GitHub Release of every planned tag that
   has none, or publishes its draft (a sweep, so a run that failed part way is finished by the next
   one). A module with `float_major` then has its floating major tag (`<prefix>vN`, from v1.0.0 on,
@@ -264,7 +282,7 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   them.
   The phases split that run so a build can sit before the tag. `--plan` (stage.go) changes nothing
   and reports `pending` (no tag) and `unfinished` (tagged, Release a draft or missing), each entry
-  carrying its release `commit`. `--assets <dir>` tags the pending versions, gives every pending
+  carrying its release `commit`, `channel` and `latest`. `--assets <dir>` tags the pending versions, gives every pending
   and unfinished tag a draft Release with the changelog section as notes, and attaches the files of
   `<dir>/<tag>/`, replacing same-named assets; the `drafts` field lists them, and a directory for
   any other tag is refused with `CodeAssets`. `--finalize` publishes the unfinished Releases (or
@@ -304,8 +322,9 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   from the rendering is `drifted`, and sync rewrites it after a confirmation (`--yes`, else a
   terminal). `toleo-build.yml`, `toleo-ship.yml` and `toleo-validate.yml` are scaffolds, created
   once and then never rewritten or deleted, so they are `ok` whatever they hold, bar one line: the
-  `toleo-scaffold-contract` they carry must equal the one their rendering names, else they are
-  `outdated` (the status's `Problem` names the scaffold and the expected version) and their owner
+  `toleo-scaffold-contract` they carry must be from `platform.MinScaffoldContract` to the one their
+  rendering names (2 or 3), else they are
+  `outdated` (the status's `Problem` names the scaffold and the versions accepted) and their owner
   updates them by hand; their header comments state the contract with `toleo.yml`. `Deps.Drift`
   renders and compares for a workspace already loaded, and the app registers it as the
   `pipeline-drift` release check of `internal/checkcmd`. A manifest that cannot be loaded is a `workspace` error, not drift.

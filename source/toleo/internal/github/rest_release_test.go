@@ -24,14 +24,27 @@ var draft = forge.Release{
 
 func TestStageRelease(t *testing.T) {
 	c, reqs := serve(t, reply(201, draftJSON))
-	rel, err := c.StageRelease("v1", "abc123", "N", "B")
+	rel, err := c.StageRelease("v1", "abc123", "N", "B", forge.Marks{Latest: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(rel, &draft) {
 		t.Errorf("release = %+v, want %+v", rel, draft)
 	}
-	checkJSON(t, (*reqs)[0].body, map[string]any{"tag_name": "v1", "target_commitish": "abc123", "name": "N", "body": "B", "draft": true})
+	checkJSON(t, (*reqs)[0].body, map[string]any{"tag_name": "v1", "target_commitish": "abc123", "name": "N", "body": "B", "draft": true, "prerelease": false})
+}
+
+func TestAPreReleaseIsSentAsOneAndNotAsTheLatest(t *testing.T) {
+	pre := forge.Marks{Prerelease: true, Latest: true}
+	c, reqs := serve(t, reply(200, draftJSON))
+	if _, err := c.StageRelease("v1", "abc123", "N", "B", pre); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.FinalizeRelease(forge.Release{ID: 9}, pre); err != nil {
+		t.Fatal(err)
+	}
+	checkJSON(t, (*reqs)[0].body, map[string]any{"tag_name": "v1", "target_commitish": "abc123", "name": "N", "body": "B", "draft": true, "prerelease": true})
+	checkJSON(t, (*reqs)[1].body, map[string]any{"draft": false, "prerelease": true, "make_latest": "false"})
 }
 
 func TestFindReleaseFindsADraftOnALaterPage(t *testing.T) {
@@ -184,7 +197,7 @@ func TestDeleteAsset(t *testing.T) {
 
 func TestFinalizeRelease(t *testing.T) {
 	c, reqs := serve(t, reply(200, relJSON))
-	rel, err := c.FinalizeRelease(forge.Release{ID: 9})
+	rel, err := c.FinalizeRelease(forge.Release{ID: 9}, forge.Marks{Latest: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,13 +206,13 @@ func TestFinalizeRelease(t *testing.T) {
 	if s.method != "PATCH" || s.path != "/repos/own/rep/releases/9" {
 		t.Errorf("request = %s %s", s.method, s.path)
 	}
-	checkJSON(t, s.body, map[string]any{"draft": false})
+	checkJSON(t, s.body, map[string]any{"draft": false, "prerelease": false, "make_latest": "true"})
 	checkHeaders(t, s, true)
 }
 
 func TestFinalizeReleaseMalformedJSON(t *testing.T) {
 	c, _ := serve(t, reply(200, "{not json"))
-	if _, err := c.FinalizeRelease(forge.Release{ID: 9}); err == nil || !strings.Contains(err.Error(), "decode") {
+	if _, err := c.FinalizeRelease(forge.Release{ID: 9}, forge.Marks{Latest: true}); err == nil || !strings.Contains(err.Error(), "decode") {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -209,14 +222,23 @@ func TestReleaseEndpointsMapErrors(t *testing.T) {
 		path string
 		call func(c *REST) error
 	}{
-		"StageRelease":   {"/repos/own/rep/releases", func(c *REST) error { _, err := c.StageRelease("v1", "c", "n", ""); return err }},
-		"PublishRelease": {"/repos/own/rep/releases", func(c *REST) error { _, err := c.PublishRelease("v1", "c", "n", ""); return err }},
-		"FindRelease":    {"/repos/own/rep/releases", func(c *REST) error { _, err := c.FindRelease("v1"); return err }},
+		"StageRelease": {"/repos/own/rep/releases", func(c *REST) error {
+			_, err := c.StageRelease("v1", "c", "n", "", forge.Marks{Latest: true})
+			return err
+		}},
+		"PublishRelease": {"/repos/own/rep/releases", func(c *REST) error {
+			_, err := c.PublishRelease("v1", "c", "n", "", forge.Marks{Latest: true})
+			return err
+		}},
+		"FindRelease": {"/repos/own/rep/releases", func(c *REST) error { _, err := c.FindRelease("v1"); return err }},
 		"uploadAsset": {"/uploads/9/assets", func(c *REST) error {
 			return c.uploadAsset(forge.Release{ID: 9, UploadURL: c.base + "/uploads/9/assets{?name,label}"}, "a", strings.NewReader("x"), "text/plain")
 		}},
-		"DeleteAsset":     {"/repos/own/rep/releases/assets/5", func(c *REST) error { return c.deleteAsset(5) }},
-		"FinalizeRelease": {"/repos/own/rep/releases/9", func(c *REST) error { _, err := c.FinalizeRelease(forge.Release{ID: 9}); return err }},
+		"DeleteAsset": {"/repos/own/rep/releases/assets/5", func(c *REST) error { return c.deleteAsset(5) }},
+		"FinalizeRelease": {"/repos/own/rep/releases/9", func(c *REST) error {
+			_, err := c.FinalizeRelease(forge.Release{ID: 9}, forge.Marks{Latest: true})
+			return err
+		}},
 		"AttachAsset": {"/uploads/9/assets", func(c *REST) error {
 			return c.AttachAsset(forge.Release{ID: 9, UploadURL: c.base + "/uploads/9/assets{?name,label}"}, "a", strings.NewReader("x"), "text/plain")
 		}},

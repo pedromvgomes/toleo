@@ -7,15 +7,18 @@
 # minisign and uploads checksums.txt.minisig beside it, so `toleo update` and the install action of
 # other repositories can verify the archives against the key every toleo binary trusts.
 #
-# toleo-scaffold-contract: 2
+# toleo-scaffold-contract: 3
 #
 # The contract with toleo.yml:
 #
 # - It keeps `on: workflow_call` and the inputs `module`, `pending` and `unfinished`. toleo.yml
 #   calls it with all three, and fails when one is missing.
 # - `module` is the path of the module to ship. `pending` and `unfinished` are the JSON arrays the
-#   build stage received, of entries with `tag`, `module`, `path`, `version`, `level` and `commit`.
-#   Every one of them is tagged by now.
+#   build stage received, of entries with `tag`, `module`, `path`, `version`, `level`, `commit`,
+#   `channel` and `latest`. Every one of them is tagged by now.
+# - A tag is vX.Y.Z or a semver pre-release vX.Y.Z-<suffix>; any other fails the ship. Every channel
+#   is signed alike: this file moves no pointer to the newest release, so it reads neither `channel`
+#   nor `latest`. A step that publishes under such a pointer chooses it from those fields.
 # - It holds this repository's credentials: toleo.yml passes it `secrets: inherit`, and grants
 #   its token exactly what pipeline.stages.ship in .toleo.yaml adds to `contents: read`, which
 #   here is `contents: write`, to upload the signature to the draft Release. This file declares no
@@ -65,12 +68,13 @@ jobs:
           UNFINISHED: ${{ inputs.unfinished }}
         run: |
           tags="$(jq -c -n '[(env.PENDING | fromjson) + (env.UNFINISHED | fromjson) | .[].tag]')"
-          while read -r tag; do
-            if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              echo "::error::a release tag is not vX.Y.Z"
+          # NUL-delimited, so a tag holding a newline is checked whole.
+          while IFS= read -r -d '' tag; do
+            if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$ ]]; then
+              echo "::error::a release tag is not vX.Y.Z or vX.Y.Z-<suffix>"
               exit 1
             fi
-          done < <(jq -r '.[]' <<<"$tags")
+          done < <(jq -j '.[] | tostring + "\u0000"' <<<"$tags")
           echo "tags=${tags}" >> "$GITHUB_OUTPUT"
 
       # The checkout holds the public key the signature is verified against.

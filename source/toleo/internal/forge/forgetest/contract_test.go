@@ -102,10 +102,27 @@ func TestEveryHelperOfTheSuiteMarksItself(t *testing.T) {
 	r := record(func(testing.TB) forge.Forge { return NewFake() })
 	for _, name := range []string{
 		"Run", "expect", "need", "pullRequests", "mergePullRequest", "unknownRelease", "stageAttachFinalize",
-		"attachReplaces", "publishInOneStep", "existingRelease", "unknownReleaseSteps",
+		"attachReplaces", "publishInOneStep", "existingRelease", "unknownReleaseSteps", "latestRelease",
 	} {
 		if !r.helpers[name] {
 			t.Errorf("%s never calls Helper", name)
+		}
+	}
+}
+
+// LatestTag passes through after, which receives a pointer to the tag.
+func (f *flawed) LatestTag() string {
+	tag := f.Fake.LatestTag()
+	var err error
+	f.apply("LatestTag", "", &tag, &err)
+	return tag
+}
+
+// wrongLatest makes the nth read of the latest release report another tag.
+func wrongLatest(n int) func(string, string, int, any, *error) {
+	return func(op, _ string, c int, res any, _ *error) {
+		if op == "LatestTag" && c == n {
+			*res.(*string) = "v0.0.0"
 		}
 	}
 }
@@ -166,14 +183,14 @@ func (f *flawed) FindRelease(tag string) (*forge.Release, error) {
 	return rel, err
 }
 
-func (f *flawed) StageRelease(tag, target, name, body string) (*forge.Release, error) {
-	rel, err := f.Fake.StageRelease(tag, target, name, body)
+func (f *flawed) StageRelease(tag, target, name, body string, marks forge.Marks) (*forge.Release, error) {
+	rel, err := f.Fake.StageRelease(tag, target, name, body, marks)
 	f.apply("StageRelease", tag, &rel, &err)
 	return rel, err
 }
 
-func (f *flawed) PublishRelease(tag, target, name, body string) (*forge.Release, error) {
-	rel, err := f.Fake.PublishRelease(tag, target, name, body)
+func (f *flawed) PublishRelease(tag, target, name, body string, marks forge.Marks) (*forge.Release, error) {
+	rel, err := f.Fake.PublishRelease(tag, target, name, body, marks)
 	f.apply("PublishRelease", tag, &rel, &err)
 	return rel, err
 }
@@ -184,8 +201,8 @@ func (f *flawed) AttachAsset(rel forge.Release, name string, body io.ReadSeeker,
 	return err
 }
 
-func (f *flawed) FinalizeRelease(rel forge.Release) (*forge.Release, error) {
-	out, err := f.Fake.FinalizeRelease(rel)
+func (f *flawed) FinalizeRelease(rel forge.Release, marks forge.Marks) (*forge.Release, error) {
+	out, err := f.Fake.FinalizeRelease(rel, marks)
 	f.apply("FinalizeRelease", rel.Tag, &out, &err)
 	return out, err
 }
@@ -294,6 +311,16 @@ func TestEachExpectationOfTheSuiteCatchesTheFlawItGuardsAgainst(t *testing.T) {
 		{name: "StageRelease over a final release succeeds", after: succeeds("StageRelease", "v4.0.0", 1), want: "StageRelease of a tag with a final release succeeded"},
 		{name: "AttachAsset to an unknown release succeeds", after: succeeds("AttachAsset", "v5.0.0", 1), want: "AttachAsset to a release that does not exist succeeded"},
 		{name: "FinalizeRelease of an unknown release fails otherwise", after: failsOp("FinalizeRelease", "v5.0.0", 1), want: "FinalizeRelease of a release that does not exist"},
+		{name: "the latest release is not the one published as such", after: wrongLatest(1), want: "after publishing with latest ="},
+		{name: "a pre-release becomes the latest", after: wrongLatest(2), want: "after publishing a pre-release"},
+		{name: "a release not marked latest becomes it", after: wrongLatest(3), want: "after publishing without latest"},
+		{name: "a staged release becomes the latest", after: wrongLatest(4), want: "after staging v5.9.2"},
+		{name: "finalizing marks the wrong release", after: wrongLatest(9), want: "after finalizing v7.0.0 ="},
+		{name: "PublishRelease of a latest release fails", after: failsOp("PublishRelease", "v6.0.0", 1), want: "PublishRelease: down"},
+		{name: "PublishRelease of a pre-release fails", after: failsOp("PublishRelease", "v6.1.0-beta.1", 1), want: "PublishRelease of a pre-release: down"},
+		{name: "PublishRelease of an older release fails", after: failsOp("PublishRelease", "v5.9.1", 1), want: "PublishRelease not marked latest: down"},
+		{name: "StageRelease with marks fails", after: failsOp("StageRelease", "v5.9.2", 1), want: "StageRelease of v5.9.2: down"},
+		{name: "FinalizeRelease with marks fails", after: failsOp("FinalizeRelease", "v5.9.2", 1), want: "FinalizeRelease of v5.9.2: down"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got := failures(func(testing.TB) forge.Forge {

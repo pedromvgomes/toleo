@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -265,5 +266,48 @@ func TestRequestsAreRecorded(t *testing.T) {
 	if len(reqs) != 1 || reqs[0].Method != "GET" || reqs[0].Path != repoPath+"/pulls" || reqs[0].Query != "state=open" ||
 		reqs[0].Header.Get("Authorization") == "" || reqs[0].Body != "" {
 		t.Fatalf("Requests = %+v", reqs)
+	}
+}
+
+func TestOnlyAPublishedStableReleaseBecomesTheLatest(t *testing.T) {
+	s := New(t)
+	for _, c := range []struct {
+		method, path, body string
+		status             int
+		latest             string
+	}{
+		{"POST", "/releases", `{"tag_name":"v1","draft":true}`, http.StatusCreated, ""},
+		{"POST", "/releases", `{"tag_name":"v2","draft":true,"make_latest":"true"}`, http.StatusUnprocessableEntity, ""},
+		{"POST", "/releases", `{"tag_name":"v2","prerelease":true,"make_latest":"true"}`, http.StatusUnprocessableEntity, ""},
+		{"PATCH", "/releases/1", `{"prerelease":true,"make_latest":"true"}`, http.StatusUnprocessableEntity, ""},
+		{"POST", "/releases", `{"tag_name":"v3"}`, http.StatusCreated, "v3"},
+		{"PATCH", "/releases/1", `{"make_latest":"false"}`, http.StatusOK, "v3"},
+		{"PATCH", "/releases/1", `{"make_latest":"true"}`, http.StatusOK, "v1"},
+	} {
+		if status, body := call(t, s, c.method, repoPath+c.path, c.body, nil); status != c.status {
+			t.Errorf("%s %s %s = %d %s, want %d", c.method, c.path, c.body, status, body, c.status)
+		}
+		if got := s.LatestTag(); got != c.latest {
+			t.Errorf("latest after %s %s %s = %q, want %q", c.method, c.path, c.body, got, c.latest)
+		}
+	}
+	var stored []struct {
+		TagName    string `json:"tag_name"`
+		Prerelease bool   `json:"prerelease"`
+	}
+	_, list := call(t, s, "GET", repoPath+"/releases", "", nil)
+	if err := json.Unmarshal([]byte(list), &stored); err != nil {
+		t.Fatal(err)
+	}
+	var tags []string
+	for _, r := range stored {
+		if r.Prerelease {
+			t.Errorf("%s is a pre-release, so a refused request changed it", r.TagName)
+		}
+		tags = append(tags, r.TagName)
+	}
+	slices.Sort(tags)
+	if want := []string{"v1", "v3"}; !slices.Equal(tags, want) {
+		t.Errorf("stored releases = %v, want %v: a refused request stores none", tags, want)
 	}
 }

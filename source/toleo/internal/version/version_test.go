@@ -184,3 +184,40 @@ func TestNeedsMigration(t *testing.T) {
 		})
 	}
 }
+
+func TestChannelIsBetaForAnyPreReleaseSuffix(t *testing.T) {
+	for v, want := range map[string]string{
+		"v1.2.0":         Stable,
+		"v1.2.0+build.1": Stable,
+		"v1.2.0-rc.1":    Beta,
+		"v2.0.0-alpha":   Beta,
+	} {
+		if got := Channel(v); got != want {
+			t.Errorf("Channel(%q) = %q, want %q", v, got, want)
+		}
+	}
+}
+
+func TestStableAbove(t *testing.T) {
+	cases := []struct {
+		tag, prefix, v string
+		want           bool
+	}{
+		{"v2.0.0", "", "v1.5.1", true},
+		{"m/v2.0.0", "m/", "v1.5.1", true},
+		{"m/v2.0.0", "m/", "v1.5.1-beta.1", true},
+		{"m/v1.5.1", "m/", "v1.5.1", false},
+		{"m/v1.5.0", "m/", "v1.5.1", false},
+		{"m/v2.0.0-beta.1", "m/", "v1.5.1", false},
+		{"m/v2", "m/", "v1.5.1", false},
+		{"m/n/v2.0.0", "m/", "v1.5.1", false},
+		{"m/v1.3.0+build.1", "m/", "v1.2.1", true},
+		{"m/v1.3.0+build.1", "m/", "v1.3.0", false},
+		{"m/v1.3.0-beta.1+build", "m/", "v1.2.1", false},
+	}
+	for _, c := range cases {
+		if got := StableAbove(c.tag, c.prefix, c.v); got != c.want {
+			t.Errorf("StableAbove(%q, %q, %q) = %v, want %v", c.tag, c.prefix, c.v, got, c.want)
+		}
+	}
+}
