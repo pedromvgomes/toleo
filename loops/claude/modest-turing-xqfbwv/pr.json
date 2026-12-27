@@ -6,9 +6,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Both conditions hold and neither follows from the other: a run failed after its plan job succeeded (toleo.yml.tmpl:234-235, docs/ci.md:301-302), and a higher stable version of the module was tagged before it was finished, which docs/ci.md:474-476 tells owners not to do. A full re-run or a dispatch recomputes latest. The harm is silent.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "docs/ci.md:474-476",
@@ -68,9 +69,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Covers both passes. The gap is real, but the version must be tagged and unfinished, and the tag must not have been refused by the gate, which every phase that tags passes first (command.go:532-536). An ordinary gated run reaches neither. The harm is silent.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/toleo/internal/publish/command.go:445-448",
@@ -178,9 +180,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Covers both passes. The gap is real, but the version must be tagged and unfinished, and the tag must not have been refused by the gate, which every phase that tags passes first (command.go:532-536). An ordinary gated run reaches neither. The harm is silent.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/toleo/internal/publish/command.go:532-536",
@@ -272,13 +275,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "4fd61ea9bd3c9c514308c76f20a51102bf9a4eca",
-    "pass": 2,
-    "review_base": null,
-    "started": "2026-12-27T13:57:30Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "bce23dd32caeab8e5b4b23507941e7899939e413",
   "phase": "pr",
   "steps": [
@@ -339,6 +336,20 @@
         "scope": "full change (no earlier review by this installation reached a verdict)"
       },
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "92b7688b055f",
+        "c89bc45e1ce5"
+      ],
+      "head_after": "4fd61ea9bd3c9c514308c76f20a51102bf9a4eca",
+      "head_before": "4fd61ea9bd3c9c514308c76f20a51102bf9a4eca",
+      "pass": 2,
+      "recorded": "2026-12-27T13:58:34Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
