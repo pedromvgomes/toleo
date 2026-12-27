@@ -33,6 +33,7 @@ import (
 	"github.com/pedromvgomes/toleo/internal/notes"
 	"github.com/pedromvgomes/toleo/internal/plan"
 	"github.com/pedromvgomes/toleo/internal/planfile"
+	"github.com/pedromvgomes/toleo/internal/platform/githubactions"
 	"github.com/pedromvgomes/toleo/internal/prompt"
 	"github.com/pedromvgomes/toleo/internal/version"
 	"github.com/pedromvgomes/toleo/internal/workspace"
@@ -59,6 +60,9 @@ const (
 	StepWrite = "write"
 	// StepForce is a module named to be forced that is not a workspace module.
 	StepForce = "force"
+	// StepShipContract is a pre-release that the ship workflow does not handle, or a ship
+	// workflow that cannot be read.
+	StepShipContract = githubactions.CodeShipContract
 )
 
 // DefaultSkipReason is the reason recorded for a deselected changed module that
@@ -228,6 +232,9 @@ func (r Result) File() planfile.File {
 // requiring it requires and imports that path. Those dependents release, at least as a patch
 // and whether or not they were selected, since their files change in the release.
 //
+// A pre-release is refused at [StepShipContract], before anything is written, while the ship
+// workflow does not handle channels.
+//
 // A working tree with uncommitted changes is refused with [ErrDirty]. Every error is an
 // [*Error].
 func Prepare(deps Deps, opts Options) (Result, error) {
@@ -313,6 +320,9 @@ func Prepare(deps Deps, opts Options) (Result, error) {
 	}
 	slices.SortFunc(res.Skipped, func(a, b planfile.Skip) int { return cmp.Compare(a.Path, b.Path) })
 	res.Unreleased = d.unreleased(force)
+	if err := checkShip(deps.FS, res.Releases); err != nil {
+		return Result{}, &Error{Step: StepShipContract, Err: err}
+	}
 
 	if len(res.Releases) == 0 || deps.Write == nil {
 		return res, nil
@@ -321,6 +331,22 @@ func Prepare(deps Deps, opts Options) (Result, error) {
 		return Result{}, &Error{Step: StepWrite, Err: err}
 	}
 	return res, nil
+}
+
+// checkShip refuses the pre-releases of releases when the ship workflow in fsys does not handle
+// channels, as [githubactions.ShipRefusal] decides.
+func checkShip(fsys fs.FS, releases []Release) error {
+	var betas []string
+	for _, r := range releases {
+		if version.Channel(r.Version) == version.Beta {
+			betas = append(betas, r.Dir+" "+r.Version)
+		}
+	}
+	msg, err := githubactions.ShipRefusal(fsys, betas)
+	if msg != "" {
+		err = errors.New(msg)
+	}
+	return err
 }
 
 // loadWorkspace loads the workspace cfg configures from fsys and checks it can be released: its

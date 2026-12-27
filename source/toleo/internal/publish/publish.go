@@ -23,6 +23,7 @@ import (
 	"github.com/pedromvgomes/toleo/internal/language"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/planfile"
+	"github.com/pedromvgomes/toleo/internal/platform/githubactions"
 	"github.com/pedromvgomes/toleo/internal/version"
 	"github.com/pedromvgomes/toleo/internal/workspace"
 )
@@ -51,6 +52,9 @@ const (
 	// CodeTagConflict is a planned tag that exists at a commit other than the
 	// release commit.
 	CodeTagConflict = "tag-conflict"
+	// CodeShipContract is a pending pre-release that the ship workflow at HEAD
+	// does not handle.
+	CodeShipContract = githubactions.CodeShipContract
 )
 
 // DefaultBranch is the branch the release commit must be on when
@@ -195,6 +199,27 @@ func Determine(d Deps, o Options) (Result, error) {
 		return Result{}, err
 	}
 	return res, nil
+}
+
+// checkShip refuses the pre-releases of pending when the ship workflow does
+// not handle channels, as [githubactions.ShipRefusal] decides. The workflow is
+// read at HEAD, not at the release commit, so a later commit that fixes it
+// lets the pipeline run again.
+func checkShip(g git.Git, pending []Release) error {
+	var betas []string
+	for _, r := range pending {
+		if r.Channel == version.Beta {
+			betas = append(betas, r.Path+" "+r.Version)
+		}
+	}
+	msg, err := githubactions.ShipRefusal(git.FS(g, "HEAD"), betas)
+	if err != nil {
+		return gitError(err)
+	}
+	if msg != "" {
+		return &output.Error{Code: CodeShipContract, Message: msg}
+	}
+	return nil
 }
 
 // gitError gives a failing git query its code.

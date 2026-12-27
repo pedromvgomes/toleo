@@ -103,9 +103,11 @@ toleo status --since v1.4.0 --json
 The CI gate. It runs every check of the workspace (`unlisted-module`, `bump-on-edge`,
 `go-directive-lower`, `go-directive-divergent` and `release-guardrails`), and on the release branch
 `release.branch` names, or with `--release`, the checks of a release branch (`plan-invalid`,
-`changed-not-planned`, `tree-drift`, `pipeline-drift`). `pipeline-drift` renders the release pipeline as
-`toleo repo check` does and reports each file that is drifted, missing or outdated as an error. It
-exits non-zero when a check reports an error.
+`changed-not-planned`, `tree-drift`, `pipeline-drift`, `ship-contract`). `pipeline-drift` renders the release pipeline as
+`toleo repo check` does and reports each file that is drifted, missing or outdated as an error.
+`ship-contract` is an error when the release plan holds a pre-release that has no tag yet and
+`toleo-ship.yml` names a scaffold contract below 3, or none; a repository without that file, or
+without a release plan, has no finding. It exits non-zero when a check reports an error.
 
 ```sh
 toleo check
@@ -201,6 +203,11 @@ releasing Go module distributed as `registry`, so the pull request builds agains
 touched. The owners remove the lines once the versions are tagged.
 Tidy keeps a private module cache, so the planned versions never enter yours; each release therefore downloads the third-party modules of the releasing modules once, into that fresh cache shared by all its units, and a tidy of a release that exceeds 20 minutes in all, not per module, stops the release with the code `tidy`.
 
+A pre-release is refused with the code `ship-contract`, before anything is written, in a
+`--dry-run` too, while `toleo-ship.yml` names a scaffold contract below 3, or none
+([moving to contract 3](ci.md#moving-a-ship-workflow-from-contract-2-to-3)). A repository without
+that file is not refused.
+
 ## toleo exec
 
 Runs the command after `--` in each selected module's directory, every module by default or those
@@ -235,6 +242,13 @@ for on the commit that merged the plan, which `--branch` must reach, in dependen
 the tags to `origin` in one atomic push. Then it makes the GitHub Release of every planned tag
 published: it creates the Release of a tag that has none, with the version's section of the
 module's `CHANGELOG.md` as its notes, and publishes a draft one, so a draft is never duplicated.
+
+A pre-release that has no tag yet is refused with the code `ship-contract` while `toleo-ship.yml`
+names a scaffold contract below 3, or none: by a bare run, `--plan` and `--assets`, with
+`--dry-run` too, before anything is tagged, and under `--module` only for that module. The file is
+read at HEAD, not at the release commit, so a later commit that brings it up to date lets the
+pipeline run again. `--finalize`, `--verify-only` and `--cleanup` are never refused this way, nor is
+a repository without that file.
 
 A module whose tree moved since it was planned, or whose `go.mod` breaks a guardrail, refuses the
 whole release and nothing is tagged. A tag that cannot be created or pushed deletes the tags the run
@@ -371,8 +385,8 @@ requirement between two modules is drift until `repo sync`. It renders five file
 | `.github/workflows/toleo-ship.yml` | scaffold | The repository, as `toleo-build.yml`. |
 | `.github/workflows/toleo-validate.yml` | scaffold | The repository, as `toleo-build.yml`. A stage that validates nothing until it is filled in. |
 
-Each scaffold carries a `# toleo-scaffold-contract: 2` line naming the version of the contract
-between `toleo.yml` and the scaffolds.
+Each scaffold carries a `# toleo-scaffold-contract: 3` line naming the version of the contract
+between `toleo.yml` and the scaffolds; 2 is accepted too.
 
 `toleo.yml` runs on a pull request or a push to `pipeline.default_branch` that changes
 `.toleo/release.yaml`, and on `workflow_dispatch`. Every job that installs toleo runs `toleo repo check` right after the install. Its `release-pr`
@@ -415,9 +429,8 @@ toleo repo sync --yes --json
 
 Compares the pipeline files with what `.toleo.yaml` and the workspace render and lists each file as `ok`,
 `drifted`, `missing` or `outdated`. A scaffold that exists is `ok` whatever it holds, bar its
-`toleo-scaffold-contract` line: when that is missing or names another version than the one
-`toleo.yml` calls it by, the scaffold is `outdated`, and the message names it and the expected
-version. `repo sync` never rewrites a scaffold, so its owner updates it by hand. It exits non-zero,
+`toleo-scaffold-contract` line: when that is missing or names any version other than 2 or 3, the
+scaffold is `outdated`, and the message names it and the accepted versions. `repo sync` never rewrites a scaffold, so its owner updates it by hand. It exits non-zero,
 with the code `drift`, when any file is not `ok`.
 
 ```sh

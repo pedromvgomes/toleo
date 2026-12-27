@@ -140,6 +140,7 @@ func newApp(d Deps, updateCfg update.Config) *cli.App {
 	pipeline := repocmd.Deps{SigningKey: SigningKey()}
 	a.Add(repocmd.Command(pipeline))
 	checkcmd.Register(pipelineDriftCheck(pipeline))
+	checkcmd.Register(shipContractCheck())
 	return a
 }
 

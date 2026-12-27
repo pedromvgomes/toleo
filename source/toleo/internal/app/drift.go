@@ -1,8 +1,14 @@
 package app
 
 import (
+	"slices"
+
 	"github.com/pedromvgomes/toleo/internal/checkcmd"
+	"github.com/pedromvgomes/toleo/internal/git"
+	"github.com/pedromvgomes/toleo/internal/planfile"
+	"github.com/pedromvgomes/toleo/internal/platform/githubactions"
 	"github.com/pedromvgomes/toleo/internal/repocmd"
+	"github.com/pedromvgomes/toleo/internal/version"
 )
 
 // IDPipelineDrift is the id of the check that reports a release pipeline that no longer matches
@@ -28,6 +34,45 @@ func pipelineDriftCheck(d repocmd.Deps) checkcmd.Check {
 				}
 			}
 			return out, nil
+		},
+	}
+}
+
+// IDShipContract is the id of the check that reports a planned pre-release that the ship workflow
+// does not handle.
+const IDShipContract = githubactions.CodeShipContract
+
+// shipContractCheck is the release-branch check that reports the pre-releases of the release plan
+// that have no tag yet while the ship workflow does not handle channels. A plan that is missing or
+// does not parse, and a release of a directory that is not a module, are plan-invalid's findings.
+func shipContractCheck() checkcmd.Check {
+	return checkcmd.Check{
+		ID:      IDShipContract,
+		Release: true,
+		Run: func(c *checkcmd.Context) ([]checkcmd.Finding, error) {
+			f, err := planfile.Read(c.FS)
+			if err != nil {
+				return nil, nil
+			}
+			var betas []string
+			for _, r := range f.Releases {
+				m := c.Workspace.Module(r.Path)
+				if m == nil || version.Channel(r.Version) != version.Beta {
+					continue
+				}
+				tags, err := c.Git.Tags(m.Config.TagPrefix)
+				if err != nil {
+					return nil, err
+				}
+				if !slices.ContainsFunc(tags, func(t git.Tag) bool { return t.Name == m.Config.TagPrefix+r.Version }) {
+					betas = append(betas, r.Path+" "+r.Version)
+				}
+			}
+			msg, err := githubactions.ShipRefusal(c.FS, betas)
+			if msg == "" {
+				return nil, err
+			}
+			return []checkcmd.Finding{{Severity: checkcmd.Error, Message: msg}}, nil
 		},
 	}
 }

@@ -155,6 +155,13 @@ Contract 2 remains valid for stable releases. Under contract 3 the ship scaffold
 
 `toleo-build.yml` and `toleo-validate.yml` have nothing further to handle.
 
+A pre-release is refused with the code `ship-contract` until `toleo-ship.yml` names contract 3:
+by `toleo release`, by the `ship-contract` check of the release pull request, and by
+`toleo publish` before it tags. `publish` reads the file at the commit the pipeline runs on, so when
+the release pull request is merged already, commit the updated file to the default branch and run
+the workflow again. A repository without `toleo-ship.yml` is not refused. The line is your statement
+that the file handles betas: toleo cannot detect a workflow that names 3 without handling them.
+
 ### The build scaffold
 
 `toleo-build.yml` keeps `on: workflow_call` and the inputs `module`, `pending`, `unfinished` and
@@ -441,6 +448,10 @@ delete it; release v0.1.1 through the pipeline.
   modules render. Run `toleo repo sync` and merge its result. For a scaffold reported `outdated`,
   `repo sync` changes nothing: update the scaffold to the newest contract named in the message and
   set its `toleo-scaffold-contract` line.
+- **A pre-release fails with `ship-contract`.** `toleo-ship.yml` names a contract below 3, or none.
+  Bring it up to date as in
+  [Moving a ship workflow from contract 2 to 3](#moving-a-ship-workflow-from-contract-2-to-3).
+  toleo reads only the line, so a file that names 3 without handling betas is not caught.
 - **`toleo repo sync` fails naming a toolchain.** A language reported a toolchain the GitHub
   renderer cannot set up. Nothing in `.toleo.yaml` changes that.
 - **The plan job fails naming a module.** The release plan lists a module the workflow has no chain

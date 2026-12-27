@@ -160,7 +160,10 @@ Each finding:
 | `message` | string | For a person to read. |
 
 Check ids: `unlisted-module`, `bump-on-edge`, `go-directive-lower`, `go-directive-divergent`,
-`release-guardrails`, `plan-invalid`, `changed-not-planned`, `tree-drift` and `pipeline-drift`. A
+`release-guardrails`, `plan-invalid`, `changed-not-planned`, `tree-drift`, `pipeline-drift` and
+`ship-contract`. A `ship-contract` finding is an error naming the planned pre-releases that have no
+tag and the ship workflow that does not handle them; it is reported only on the release branch or
+with `--release`. A
 `pipeline-drift` finding is an error naming a pipeline file that is drifted or missing, with
 `toleo repo sync` as the fix, or a scaffold that is outdated, with the contract version it must
 name; it is reported only on the release branch or with `--release`. A finding of
@@ -221,7 +224,7 @@ proxy's files for it, relative to the proxy directory).
 
 ## `release`
 
-Error codes: `usage`, `guard`, `force` (`--force` names a module that is not in the workspace), `tidy` (`go mod tidy` failed in a releasing module, or the module requires one distributed as assets).
+Error codes: `usage`, `guard`, `force` (`--force` names a module that is not in the workspace), `tidy` (`go mod tidy` failed in a releasing module, or the module requires one distributed as assets), `ship-contract` (a pre-release while the ship workflow names a scaffold contract below 3 or none, or the workflow cannot be read).
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -271,7 +274,7 @@ Each result: `path` (the module's directory), `level`, `exit_code` (the command'
 
 Error codes: `plan`, `config`, `workspace`, `git`, `branch`, `drift`, `guard`, `tag-conflict`,
 `notes`, `github`, `usage`, `assets` (an `--assets` directory that cannot be attached), `requirement-untagged` (a
-`--module` run whose module requires a planned release that has no tag), `cleanup` (a `--cleanup` pull request left open unmerged, or a working tree that cannot be cleaned up), and for
+`--module` run whose module requires a planned release that has no tag), `ship-contract` (a pending pre-release while the ship workflow at HEAD names a scaffold contract below 3 or none), `cleanup` (a `--cleanup` pull request left open unmerged, or a working tree that cannot be cleaned up), and for
 verification `verify`, `unresolved`, `mismatch`, `build`.
 
 | Field | Type | Meaning |
@@ -363,8 +366,8 @@ Error codes: `config`, `workspace` (a manifest that cannot be loaded, or two mod
 
 Each file has `path` (relative to the repository root), `status` (`ok`, `drifted`, `missing` or
 `outdated`) and `kind` (`managed` or `scaffold`). A scaffold is never `drifted`: it is `outdated`
-when the `toleo-scaffold-contract` line it carries is missing or names another version than the one
-`toleo.yml` calls it by, and `repo sync` never rewrites it.
+when the `toleo-scaffold-contract` line it carries is missing or names any version other than 2
+or 3, and `repo sync` never rewrites it.
 
 ## `repo sync`
 
