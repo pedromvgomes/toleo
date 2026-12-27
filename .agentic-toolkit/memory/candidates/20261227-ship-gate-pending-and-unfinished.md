@@ -7,6 +7,8 @@ saw:
   - source/toleo/internal/publish/ship_test.go
   - source/toleo/internal/platform/githubactions/ship.go
   - source/toleo/internal/platform/githubactions/templates/toleo.yml.tmpl
+  - source/toleo/internal/repocmd/diff.go
+  - docs/ci.md
 ---
 
 `checkShip` (publish.go:208) refuses only releases with `Latest` false (a pre-release, or a stable version of
