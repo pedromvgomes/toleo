@@ -211,6 +211,9 @@ func TestStableAbove(t *testing.T) {
 		{"m/v2.0.0-beta.1", "m/", "v1.5.1", false},
 		{"m/v2", "m/", "v1.5.1", false},
 		{"m/n/v2.0.0", "m/", "v1.5.1", false},
+		{"m/v1.3.0+build.1", "m/", "v1.2.1", true},
+		{"m/v1.3.0+build.1", "m/", "v1.3.0", false},
+		{"m/v1.3.0-beta.1+build", "m/", "v1.2.1", false},
 	}
 	for _, c := range cases {
 		if got := StableAbove(c.tag, c.prefix, c.v); got != c.want {

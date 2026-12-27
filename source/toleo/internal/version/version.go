@@ -32,12 +32,12 @@ func Channel(v string) string {
 }
 
 // StableAbove reports whether tag, a tag of the module with tag prefix prefix, names a stable
-// version higher than v. A tag names a version only when what follows the prefix is a canonical
-// semantic version, which floating tags such as "v1" and the tags of a module nested under the
-// prefix are not.
+// version higher than v. A tag names a version only when what follows the prefix is a full
+// vMAJOR.MINOR.PATCH semantic version, with or without pre-release and build suffixes, which
+// floating tags such as "v1" and the tags of a module nested under the prefix are not.
 func StableAbove(tag, prefix, v string) bool {
 	have := strings.TrimPrefix(tag, prefix)
-	return semver.IsValid(have) && semver.Canonical(have) == have &&
+	return semver.IsValid(have) && semver.Canonical(have) == strings.TrimSuffix(have, semver.Build(have)) &&
 		Channel(have) == Stable && semver.Compare(have, v) > 0
 }
 
