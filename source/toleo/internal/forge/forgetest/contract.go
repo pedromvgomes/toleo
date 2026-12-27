@@ -242,7 +242,6 @@ func latestRelease(t testing.TB, f forge.Forge) {
 		return
 	}
 	latest := func(want, after string) {
-		t.Helper()
 		got := h.LatestTag()
 		expect(t, got == want, "latest release after %s = %q, want %q", after, got, want)
 	}

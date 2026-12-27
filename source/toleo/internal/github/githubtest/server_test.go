@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -289,5 +290,24 @@ func TestOnlyAPublishedStableReleaseBecomesTheLatest(t *testing.T) {
 		if got := s.LatestTag(); got != c.latest {
 			t.Errorf("latest after %s %s %s = %q, want %q", c.method, c.path, c.body, got, c.latest)
 		}
+	}
+	var stored []struct {
+		TagName    string `json:"tag_name"`
+		Prerelease bool   `json:"prerelease"`
+	}
+	_, list := call(t, s, "GET", repoPath+"/releases", "", nil)
+	if err := json.Unmarshal([]byte(list), &stored); err != nil {
+		t.Fatal(err)
+	}
+	var tags []string
+	for _, r := range stored {
+		if r.Prerelease {
+			t.Errorf("%s is a pre-release, so a refused request changed it", r.TagName)
+		}
+		tags = append(tags, r.TagName)
+	}
+	slices.Sort(tags)
+	if want := []string{"v1", "v3"}; !slices.Equal(tags, want) {
+		t.Errorf("stored releases = %v, want %v: a refused request stores none", tags, want)
 	}
 }
