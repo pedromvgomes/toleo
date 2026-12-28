@@ -128,13 +128,10 @@ pnpm workspace, and for Go and generic modules, nothing joins.
   its latest version, or as its initial version when it has none. `--bump` still chooses another
   version.
 - A joined module counts as releasing, so its `bump_on` dependents cascade. `--skip` or a
-  deselection leaves such a dependent out, unless it joins too, and the modules that cascade from
-  it are recorded as skipped with it.
+  deselection leaves such a dependent out, unless it joins too.
 - When the sibling's version is a pre-release, the joined module is
   [suggested one](#suggested-pre-releases) too, whether or not it also changed.
-- A workspace package that is not a module gets its range updated and is not released. When it sits
-  inside a module that does not release, that module, and those that cascade from it, are recorded
-  as skipped.
+- A workspace package that is not a module gets its range updated and is not released.
 
 ### Suggested pre-releases
 

@@ -240,8 +240,7 @@ func TestASkippedDependentOfAJoinedModuleIsRecordedAndEndsTheCascade(t *testing.
 		if got, want := dirs(res.Releases), []string{"packages/a@v2.0.0/changed", "packages/b@v1.1.1/joined"}; !slices.Equal(got, want) {
 			t.Errorf("releases %v, want %v", got, want)
 		}
-		want := []planfile.Skip{{Path: "packages/c", Reason: reason}, {Path: "packages/d", Reason: WithdrawnSkipReason}}
-		if !slices.Equal(res.Skipped, want) {
+		if want := []planfile.Skip{{Path: "packages/c", Reason: reason}}; !slices.Equal(res.Skipped, want) {
 			t.Errorf("skipped %+v, want %+v", res.Skipped, want)
 		}
 	}
@@ -532,13 +531,6 @@ func nestedFiles() map[string]string {
 	}
 }
 
-// nestedSkips are the skips of a release of a alone at a version its ranges exclude.
-var nestedSkips = []planfile.Skip{
-	{Path: "packages/card", Reason: WithdrawnSkipReason},
-	{Path: "packages/page", Reason: WithdrawnSkipReason},
-	{Path: "packages/ui", Reason: "only the range of `packages/ui/demo`, `packages/ui/example` is updated"},
-}
-
 // cascadeFiles is the workspace of cascadeFS with the lockfile a release edits.
 func cascadeFiles() map[string]string {
 	files := map[string]string{}
@@ -561,26 +553,51 @@ func cascadeFiles() map[string]string {
 	return files
 }
 
+// rootedFiles is the workspace of nestedFiles with only the root and a as modules.
+func rootedFiles() map[string]string {
+	files := nestedFiles()
+	files[".toleo.yaml"] = `version: 1
+modules:
+  - path: .
+    language: typescript
+  - path: packages/a
+    language: typescript
+    tag_prefix: packages/a/
+`
+	return files
+}
+
 func TestTheReleaseCheckAcceptsAModuleThatChangesOrCascadesOnlyThroughTheReleaseCommit(t *testing.T) {
 	for name, tc := range map[string]struct {
-		files   map[string]string
-		modules []string
+		files map[string]string
+		// tags are the prefixes of the modules' v1.1.0 tags.
+		tags    []string
+		version string
 		args    []string
 		// file holds updated once the release is written.
 		file, updated string
 	}{
 		"range updated inside a module that does not release": {
 			files:   nestedFiles(),
-			modules: []string{"a", "card", "page", "ui"},
+			tags:    []string{"packages/a/", "packages/card/", "packages/page/", "packages/ui/"},
+			version: "v2.0.0",
 			file:    "packages/ui/example/package.json",
 			updated: "2.0.0",
 		},
 		"cascade from a skipped dependent of a joined module": {
 			files:   cascadeFiles(),
-			modules: []string{"a", "b", "c", "d"},
+			tags:    []string{"packages/a/", "packages/b/", "packages/c/", "packages/d/"},
+			version: "v2.0.0",
 			args:    []string{"--skip", "packages/c"},
 			file:    "packages/b/package.json",
 			updated: `"version": "1.1.1"`,
+		},
+		"root module whose lockfile the release edits": {
+			files:   rootedFiles(),
+			tags:    []string{"", "packages/a/"},
+			version: "v1.2.0",
+			file:    "package-lock.json",
+			updated: `"version": "1.2.0"`,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -589,20 +606,20 @@ func TestTheReleaseCheckAcceptsAModuleThatChangesOrCascadesOnlyThroughTheRelease
 				r.Write(name, content)
 			}
 			r.Commit("chore: start", ".")
-			for _, p := range tc.modules {
-				r.Tag("packages/" + p + "/v1.1.0")
+			for _, p := range tc.tags {
+				r.Tag(p + "v1.1.0")
 			}
 			r.Write("packages/a/a.ts", "export const x = 1\n")
 			r.Commit("feat: add x", "packages/a")
 
-			got := executeIn(t, r.Path(), append([]string{"--no-pr", "--yes", "--bump", "packages/a=v2.0.0"}, tc.args...)...)
+			got := executeIn(t, r.Path(), append([]string{"--no-pr", "--yes", "--bump", "packages/a=" + tc.version}, tc.args...)...)
 			if got.code != 0 {
 				t.Fatalf("exit %d: %s%s", got.code, got.stdout, got.stderr)
 			}
 			if content := readFile(t, r, tc.file); !strings.Contains(content, tc.updated) {
 				t.Fatalf("%s is not updated: %s", tc.file, content)
 			}
-			r.Commit("chore(release): packages/a@v2.0.0", ".")
+			r.Commit("chore(release): packages/a@"+tc.version, ".")
 
 			var out bytes.Buffer
 			app := cli.New(spec.Identity{Name: "toleo", Owner: "toleo", Repo: "toleo", EnvPrefix: "TOLEO", DirName: "toleo"})
@@ -610,73 +627,6 @@ func TestTheReleaseCheckAcceptsAModuleThatChangesOrCascadesOnlyThroughTheRelease
 			env := &spec.Env{WorkDir: r.Path(), Stdout: &out, Stderr: &out, Terminal: func(spec.Stream) bool { return false }}
 			if code := app.ExecuteArgs(env, []string{checkcmd.Name, "--release"}); code != 0 || strings.Contains(out.String(), checkcmd.IDChangedNotPlanned) {
 				t.Errorf("check exits %d:\n%s", code, out.String())
-			}
-		})
-	}
-}
-
-func TestAnUpdatedRangeSkipsTheModuleThatOwnsItUnlessThePlanCoversIt(t *testing.T) {
-	const release = "packages/a@v2.0.0/changed"
-	all := []string{release, "packages/ui@v1.1.1/changed", "packages/card@v1.1.1/cascade", "packages/page@v1.1.1/cascade"}
-	for name, tc := range map[string]struct {
-		config   string
-		uiChange bool
-		skip     []string
-		releases []string
-		skipped  []planfile.Skip
-	}{
-		"unchanged": {config: nestedConfig, releases: []string{release}, skipped: nestedSkips},
-		"released":  {config: nestedConfig, uiChange: true, releases: all},
-		"skipped": {config: nestedConfig, uiChange: true, skip: []string{"packages/ui"}, releases: []string{release}, skipped: []planfile.Skip{
-			{Path: "packages/card", Reason: WithdrawnSkipReason},
-			{Path: "packages/page", Reason: WithdrawnSkipReason},
-			{Path: "packages/ui", Reason: DefaultSkipReason},
-		}},
-		"excluded": {config: nestedConfig + "exclude: [packages/ui/demo, packages/ui/example]\n", releases: []string{release}},
-		"root module": {
-			config: `version: 1
-modules:
-  - path: .
-    language: typescript
-  - path: packages/a
-    language: typescript
-    tag_prefix: packages/a/
-`,
-			releases: []string{release},
-			skipped:  []planfile.Skip{{Path: ".", Reason: "only the range of `packages/ui/demo`, `packages/ui/example` is updated"}},
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			files := nestedFiles()
-			files[".toleo.yaml"] = tc.config
-			fsys := fstest.MapFS{}
-			g := gittest.NewFake()
-			start := g.AddCommit("chore: start", "", "package.json", "packages/a/package.json", "packages/card/package.json", "packages/page/package.json", "packages/ui/package.json")
-			for file, content := range files {
-				fsys[file] = &fstest.MapFile{Data: []byte(content)}
-				g.SetFile(start, file, []byte(content))
-			}
-			for _, prefix := range []string{"", "packages/a/", "packages/card/", "packages/page/", "packages/ui/"} {
-				g.AddTag(prefix+"v1.1.0", "HEAD")
-			}
-			g.AddCommit("feat: add x", "", "packages/a/a.ts")
-			if tc.uiChange {
-				g.AddCommit("fix: repair y", "", "packages/ui/ui.ts")
-			}
-
-			w := &writes{}
-			res, err := Prepare(deps(fsys, g, scripted(prompt.ScriptedAnswers{Yes: true, Skip: tc.skip, Bump: map[string]string{"packages/a": "v2.0.0"}}), w), Options{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := dirs(res.Releases); !slices.Equal(got, tc.releases) {
-				t.Errorf("releases %v, want %v", got, tc.releases)
-			}
-			if !slices.Equal(res.Skipped, tc.skipped) {
-				t.Errorf("skipped %+v, want %+v", res.Skipped, tc.skipped)
-			}
-			if err := planfile.Validate(withTrees(res.File()), w.calls[0].Workspace); err != nil {
-				t.Errorf("plan: %v", err)
 			}
 		})
 	}

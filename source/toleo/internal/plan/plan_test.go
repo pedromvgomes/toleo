@@ -500,29 +500,3 @@ func TestComputeForcesNothingByDefault(t *testing.T) {
 		t.Errorf("module = %+v, want unforced and not releasing", m)
 	}
 }
-
-func TestOwnerIsTheInnermostModuleUnlessTheDirectoryIsExcluded(t *testing.T) {
-	nested, cfg, _ := build(t, fixture{mods: []mod{{dir: "a"}, {dir: "a/b"}}, exclude: []string{"a/x"}})
-	rooted, rootCfg, _ := build(t, fixture{mods: []mod{{dir: "."}, {dir: "a"}}})
-	for _, tc := range []struct {
-		ws   workspace.Workspace
-		cfg  config.Config
-		file string
-		want string
-	}{
-		{nested, cfg, "a/example/package.json", "a"},
-		{nested, cfg, "a/b/example/package.json", "a/b"},
-		{nested, cfg, "a/x/package.json", ""},
-		{nested, cfg, "ab/package.json", ""},
-		{rooted, rootCfg, "b/package.json", "."},
-		{rooted, rootCfg, "a/package.json", "a"},
-	} {
-		got := ""
-		if m := Owner(tc.ws, tc.cfg, tc.file); m != nil {
-			got = m.Dir
-		}
-		if got != tc.want {
-			t.Errorf("Owner(%s) = %q, want %q", tc.file, got, tc.want)
-		}
-	}
-}

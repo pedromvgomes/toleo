@@ -71,8 +71,7 @@ type Release struct {
 	Reason string `yaml:"reason"`
 }
 
-// Skip is a module left out of the release although it changed or cascades, be it before the
-// release or because the release commit edits a file of its.
+// Skip is a module left out of the release although it changed or cascades.
 type Skip struct {
 	// Path is the module directory, relative to the repository root.
 	Path string `yaml:"path"`

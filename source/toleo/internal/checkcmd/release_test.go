@@ -89,6 +89,34 @@ func TestChangedModuleMissingFromThePlanIsNamedAsChanged(t *testing.T) {
 	}
 }
 
+func TestAChangeToAnUnplannedModuleCountsUnlessTheCommitThatWritesThePlanMakesIt(t *testing.T) {
+	r := gittest.NewRepo(t)
+	for name, content := range clean {
+		r.Write(name, content)
+	}
+	r.Commit("chore: start", ".")
+	r.Tag("a/v0.1.0")
+	r.Tag("b/v0.1.0")
+	r.Write("b/b.go", "package b\n")
+	r.Commit("feat: add b", "b")
+	r.Write("a/package-lock.json", "{}\n")
+	r.Run("add", "a")
+	commitPlan(t, r, []string{"b"}, nil)
+	if files := r.Run("show", "--name-only", "--format=", "HEAD"); !strings.Contains(files, "a/package-lock.json") {
+		t.Fatalf("the commit of the plan holds %q", files)
+	}
+	if got := checkRepo(t, r, "--strict"); got.code != 0 || got.stdout != "ok\n" {
+		t.Errorf("written with the plan: exit %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
+	}
+	r.Write("a/late.go", "package a\n")
+	r.Commit("fix: late change", "a")
+	got := checkRepo(t, r, "--strict")
+	want := "error:\n  [changed-not-planned] a: changed since its latest release but is neither released nor skipped by .toleo/release.yaml\n"
+	if got.code != 1 || got.stdout != want {
+		t.Errorf("after the plan: exit %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
+	}
+}
+
 func TestSkippedModuleCountsAsPlanned(t *testing.T) {
 	r := pending(t)
 	commitPlan(t, r, []string{"a"}, []string{"b"})

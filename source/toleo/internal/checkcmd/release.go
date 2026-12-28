@@ -2,7 +2,9 @@ package checkcmd
 
 import (
 	"fmt"
+	"slices"
 
+	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/history"
 	"github.com/pedromvgomes/toleo/internal/plan"
 	"github.com/pedromvgomes/toleo/internal/planfile"
@@ -56,6 +58,12 @@ func planInvalid(c *Context) ([]Finding, error) {
 // expected to cover every change, so it is information. Without a plan file
 // there is nothing to compare: off the release branch that is the usual state,
 // and on it [planInvalid] reports the missing file.
+//
+// The commits that touch the plan file do not count, since the commit that writes a plan also
+// writes what the release needs outside the modules it releases: the plan itself, lockfiles and
+// the ranges of packages that are no modules, all of which can lie in a module the plan rightly
+// leaves out. The content of the released modules is held by [treeDrift]. The limit is that a
+// change to an unplanned module amended into the commit that writes the plan is not reported.
 func changedNotPlanned(c *Context) ([]Finding, error) {
 	f, ok := readPlan(c)
 	if !ok {
@@ -68,6 +76,11 @@ func changedNotPlanned(c *Context) ([]Finding, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	for i := range hist.Modules {
+		hist.Modules[i].Commits = slices.DeleteFunc(hist.Modules[i].Commits, func(commit git.Commit) bool {
+			return slices.Contains(commit.Files, planfile.FileName)
+		})
 	}
 	covered := map[string]bool{}
 	for _, r := range f.Releases {

@@ -68,8 +68,8 @@ type Report struct {
 	// Releases are ordered by level, then directory. It is empty, never null, when nothing
 	// releases.
 	Releases []ReportRelease `json:"releases"`
-	// Skipped are the modules that do not release although they changed or cascade, as
-	// [Result.Skipped]. It is empty, never null, when there are none.
+	// Skipped are the modules that do not release although they changed or cascade, ordered by
+	// directory. It is empty, never null, when there are none.
 	Skipped []ReportSkip `json:"skipped"`
 	// UnreleasedDependents are the direct dependents of a forced module that do not release
 	// with it, so they still require the version it replaces. It is empty, never null, when

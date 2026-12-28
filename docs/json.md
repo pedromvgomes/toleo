@@ -234,7 +234,7 @@ Error codes: `usage`, `guard`, `force` (`--force` names a module that is not in 
 | `head` | string | The SHA the release is prepared at. |
 | `dry_run` | boolean | True when nothing was written. |
 | `releases` | list of release | Ordered by level, then directory. Empty when nothing releases. |
-| `skipped` | list of skip | The modules that changed or that a `bump_on` dependency's release cascades to, and that do not release, ordered by directory. A module holding a package of `updated_ranges` counts as changed, and its `bump_on` dependents as cascading. |
+| `skipped` | list of skip | The modules that changed or that a `bump_on` dependency's release cascades to, and that do not release, ordered by directory. |
 | `unreleased_dependents` | list of dependent | The direct dependents of a forced module that do not release with it, so they still require the version it replaces. Empty when there are none. |
 | `updated_ranges` | list of dependent | The requirements, of workspace packages that are not modules and whose `package.json` git tracks, that exclude a released version: their ranges are updated and the packages are not released. Empty when there are none. |
 | `changes` | list of change | The files written, or that would be written in a dry run. |
