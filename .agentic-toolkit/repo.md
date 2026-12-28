@@ -38,7 +38,7 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   interfaces of a loader, found by a type assertion, say what a new version leaves behind: `Admitter`
   (whether a requirement admits a version, asked with `Admits`), `PrereleaseRequirer`
   (whether a requirement needs a pre-release once pinned to one, asked with `RequiresPrerelease`) and
-  `Excluder` (the excluding requirements of workspace packages that are no modules,
+  `Excluder` (the excluding requirements of workspace packages that are no TypeScript modules,
   `ExcludedRequires`). A loader with none, as Go and generic are, admits every version and needs the
   pre-release it is pinned to. It also holds the violation ids that more than one `Check` stage
   reports, with `Stable` and `PrereleaseDetail` (`prerelease.go`). `internal/language/gomod` is the Go
@@ -54,7 +54,7 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   `Files` (the files the release commit holds under a directory, so an untracked or ignored file is
   not part of the release) and `Tracked` (whether git tracks a path at the release base; nil means
   none; the Go `Pin` stage adds versioned `replace` lines to a tracked `go.work`, and the TypeScript one
-  leaves alone a package that is no module when its `package.json` is untracked). `Pin(staged)` rewrites the manifests and sibling requirements, plus
+  leaves alone a package that is no TypeScript module when its `package.json` is untracked). `Pin(staged)` rewrites the manifests and sibling requirements, plus
   whatever the language's tool then rewrites to keep them consistent, before the
   workspace is reloaded, and `Seal(level, tree)` writes one level's integrity and lock data from a
   `Tree` snapshot (for Go it rewrites the hashes of the go.sum lines of sealed versions that are
@@ -81,7 +81,7 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   and `*` as ranges, which exclude pre-releases, and everything admits in a pnpm workspace.
   Its `Pin` edits the `version` and the sibling specifiers textually (`edit.go` finds the byte spans
   of the JSON values), moving a range that excludes the sibling's version, in packages that are no
-  modules too, and its
+  TypeScript modules too, and its
   `Seal` runs once, at the first level with a package, editing the workspace's lockfile in place
   (`lock_npm.go`, `lock_pnpm.go`, `lock_yarn.go`) with no package manager: ADR 0024. In an npm or
   berry lockfile it also drops the registry copy of a sibling that a moved requirement leaves, and in
@@ -268,7 +268,7 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   versions and notes, from flags or prompts; a module whose requirement does not admit a sibling's
   new version joins, in level order, and cascades its `bump_on` dependents; the suggested version is a
   pre-release where the module will require one; `Result.UpdatedRanges` lists the ranges moved in
-  packages that are no modules) and hands it to a `Writer`, which applies it to the
+  packages that are no TypeScript modules) and hands it to a `Writer`, which applies it to the
   working tree atomically (the manifests and lock data each language's `Prepare` session pins and
   seals, changelogs and `.toleo/release.yaml`). Its `compute` runs changelogs, migrations, each
   session's `Pin` (for Go this runs `go mod tidy`, restaging files whose staged content changes in the

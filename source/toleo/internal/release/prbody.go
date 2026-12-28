@@ -70,7 +70,7 @@ func joinSentence(dir, requires, spec, version string) string {
 	return "joins because " + excludes("`"+dir+"`", requires, spec, version)
 }
 
-// rangeSentence says that the package in dir, which is no module, only has its requirement
+// rangeSentence says that the package in dir, which is no module of the language of requires, only has its requirement
 // spec of the module in requires updated.
 func rangeSentence(dir, requires, spec, version string) string {
 	return fmt.Sprintf("`%s` isn't released and only its range is updated, because %s", dir, excludes("it", requires, spec, version))

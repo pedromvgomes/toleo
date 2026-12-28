@@ -200,7 +200,7 @@ func (w releasedWorkspace) moves(pkg manifest, releasing bool) []move {
 	return out
 }
 
-// outsider is a package of a workspace that is no module, with the
+// outsider is a package of a workspace that is no TypeScript module, with the
 // requirements a release moves.
 type outsider struct {
 	root, dir string
@@ -209,14 +209,17 @@ type outsider struct {
 }
 
 // outsiders finds, in the workspaces of the released packages, the packages
-// that are neither among modules nor released and whose requirements exclude a
-// released version. The workspace root's package.json is one of them. A package
+// that are neither TypeScript modules nor released and whose requirements
+// exclude a released version. The workspace root's package.json is one of them,
+// as is one in the directory of a module of another language. A package
 // whose package.json tracked does not report, and every package when tracked is
 // nil, is left out: the release commit cannot hold a change to an ignored file.
 func outsiders(fsys fs.FS, modules []config.Module, versions map[string]string, workspaces map[string]releasedWorkspace, tracked func(string) bool) ([]outsider, error) {
 	listed := map[string]bool{}
 	for _, m := range modules {
-		listed[path.Clean(m.Path)] = true
+		if m.Language == config.LanguageTypeScript {
+			listed[path.Clean(m.Path)] = true
+		}
 	}
 	var out []outsider
 	for _, root := range slices.Sorted(maps.Keys(workspaces)) {
@@ -245,8 +248,8 @@ func outsiders(fsys fs.FS, modules []config.Module, versions map[string]string, 
 }
 
 // ExcludedRequires lists the requirements that [session.Pin] moves in the
-// packages that are no modules: those of npm and yarn workspaces that exclude
-// the version a TypeScript module of the same workspace releases as.
+// packages that are no TypeScript modules: those of npm and yarn workspaces that
+// exclude the version a TypeScript module of the same workspace releases as.
 func (Loader) ExcludedRequires(fsys fs.FS, modules []config.Module, released map[string]string, tracked func(string) bool) ([]language.ExcludedRequire, error) {
 	versions := map[string]string{}
 	for _, m := range modules {
@@ -288,8 +291,8 @@ func (s *session) edits(root, dir string, moves []move) []edit {
 // Pin sets the version of every releasing package to its planned version and
 // moves every requirement of a releasing package on a releasing package of its
 // workspace to hold that package's planned version. A package of the workspace
-// that is no module has only its requirements that exclude such a version
-// moved. Only those values are edited, so every other byte of the manifests
+// that is no TypeScript module has only its requirements that exclude such a
+// version moved. Only those values are edited, so every other byte of the manifests
 // stays.
 func (s *session) Pin(staged fs.FS) ([]language.Change, error) {
 	versions := map[string]string{}

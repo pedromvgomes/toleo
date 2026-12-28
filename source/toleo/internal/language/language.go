@@ -56,7 +56,8 @@ type PrereleaseRequirer interface {
 }
 
 // Excluder is implemented by a loader of a language whose workspaces hold
-// packages that are no modules and require modules. [ExcludedRequires] asks it.
+// packages that are no modules of that language and require modules.
+// [ExcludedRequires] asks it.
 type Excluder interface {
 	// ExcludedRequires lists the requirements, of packages that are none of
 	// modules, which exclude a released version. released maps the directory of
@@ -68,8 +69,8 @@ type Excluder interface {
 	ExcludedRequires(fsys fs.FS, modules []config.Module, released map[string]string, tracked func(path string) bool) ([]ExcludedRequire, error)
 }
 
-// ExcludedRequire is a requirement of a package that is no module which
-// excludes the version a module releases as.
+// ExcludedRequire is a requirement, of a package that is no module of its
+// language, which excludes the version a module releases as.
 type ExcludedRequire struct {
 	// Dir is the directory of the package that requires.
 	Dir string

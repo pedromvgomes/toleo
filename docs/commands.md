@@ -162,7 +162,7 @@ version joins the release, whether or not it changed and even when `--skip` name
 deselected ([versioning](versioning.md#joining-a-release)). Its version and notes are confirmed
 like any other module's, so a scripted run answers them with `--bump` and `--notes`, or `--yes`.
 The output and the pull request say which sibling and range made it join, and which packages that
-are not modules only have their range updated.
+are not TypeScript modules only have their range updated.
 
 On a terminal it asks each question; with `--yes`, or when standard input is not a terminal, it
 answers from the flags and fails naming the flag that would have answered a question it cannot.

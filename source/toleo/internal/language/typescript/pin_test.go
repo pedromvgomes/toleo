@@ -443,3 +443,27 @@ func TestAPackageThatGitDoesNotTrackIsNeitherChangedNorListed(t *testing.T) {
 		}
 	}
 }
+
+func TestAPackageInTheDirectoryOfAModuleOfAnotherLanguageHasItsRangeMovedAndListed(t *testing.T) {
+	for _, lang := range []string{config.LanguageGo, config.LanguageGeneric} {
+		fsys := fstest.MapFS{
+			"package.json":      {Data: []byte(`{"workspaces":["a"],"devDependencies":{"a":"^1.0.0"}}`)},
+			"package-lock.json": {Data: []byte(`{}`)},
+			"a/package.json":    {Data: []byte(`{"name":"a","version":"1.0.0"}`)},
+		}
+		modules := []config.Module{{Path: ".", Language: lang}, {Path: "a", Language: config.LanguageTypeScript}}
+		got, err := Loader{}.ExcludedRequires(fsys, modules, map[string]string{".": "v2.0.0", "a": "v2.0.0"}, allTracked)
+		if want := []language.ExcludedRequire{{Dir: ".", Requires: "a", Version: "^1.0.0"}}; err != nil || !slices.Equal(got, want) {
+			t.Errorf("%s: ExcludedRequires = %+v, %v, want %+v", lang, got, err, want)
+		}
+		s, _ := Stages{}.Prepare(language.PrepareRequest{
+			FS: fsys, Config: config.Config{Modules: modules}, Tracked: allTracked,
+			Units: []language.Unit{{Dir: "a", Name: "a", Version: "v2.0.0"}},
+		})
+		changes, err := s.Pin(fsys)
+		if err != nil || len(changes) != 2 || changes[1].File != "package.json" ||
+			string(changes[1].After) != `{"workspaces":["a"],"devDependencies":{"a":"^2.0.0"}}` {
+			t.Errorf("%s: Pin = %+v, %v", lang, changes, err)
+		}
+	}
+}

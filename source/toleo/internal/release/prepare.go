@@ -157,7 +157,7 @@ type Result struct {
 	// module.
 	Unreleased []Dependent
 	// UpdatedRanges are the requirements that exclude a released version and belong to
-	// packages that are no modules: the release updates their ranges and does not release
+	// packages that are no modules of their language: the release updates their ranges and does not release
 	// them. They are ordered by package, then by required module.
 	UpdatedRanges []Dependent
 }
@@ -242,7 +242,7 @@ func (r Result) File() planfile.File {
 // that module's version, as its language judges it through [language.Admits]. It releases
 // whether or not it changed, was selected or names the sibling in bump_on, and is never
 // recorded as skipped. Level order makes joining transitive. Its suggested version is the
-// plan's, else the next patch or its initial version. Packages that are no modules do not release:
+// plan's, else the next patch or its initial version. Packages that are no modules of their language do not release:
 // the requirements of theirs that exclude a released version are listed in
 // [Result.UpdatedRanges].
 //
@@ -574,7 +574,7 @@ func (d *decider) requiresPrerelease(m *workspace.Module) (bool, error) {
 	return false, nil
 }
 
-// updatedRanges returns the requirements of packages that are no modules which exclude a
+// updatedRanges returns the requirements of packages that are no modules of their language which exclude a
 // version of releases. Only the packages whose manifest head tracks are listed.
 func (d *decider) updatedRanges(head string, releases []Release) ([]Dependent, error) {
 	var languages []string

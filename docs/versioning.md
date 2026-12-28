@@ -131,7 +131,8 @@ pnpm workspace, and for Go and generic modules, nothing joins.
   deselection leaves such a dependent out, unless it joins too.
 - When the sibling's version is a pre-release, the joined module is
   [suggested one](#suggested-pre-releases) too, whether or not it also changed.
-- A workspace package that is not a module gets its range updated and is not released.
+- A workspace package that is not a TypeScript module, including one in the directory of a module of
+  another language, gets its range updated and is not released.
 
 ### A registry copy another package needs
 
@@ -210,7 +211,7 @@ by adding `|| ^1.2.0`. A module planned at a pre-release may require pre-release
   workspace counts when every alternative of its range has a lower or exact bound on a
   pre-release, so `>=1.0.0 || ^1.2.0-beta.1` does not. A bare `workspace:*`, `workspace:^` or
   `workspace:~` counts when the `version` in the sibling's `package.json` is a pre-release. A
-  requirement on a workspace package that is not a module is not judged.
+  requirement on a workspace package that is not a TypeScript module is not judged.
 
 ## First releases
 

@@ -99,7 +99,7 @@ type Session interface {
 	// Pin returns the changes that rewrite the manifests and the requirements
 	// between the language's modules to the planned versions, together with
 	// whatever the language's tool then rewrites to leave the manifests and
-	// lock data consistent with them. A package of the language that is no module
+	// lock data consistent with them. A package of the language that is no module of it
 	// may have its requirements that exclude a planned version moved too. It runs
 	// before the workspace is reloaded from the staged tree, and calling it
 	// again on a tree that holds its changes returns none.

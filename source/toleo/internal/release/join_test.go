@@ -631,3 +631,49 @@ func TestTheReleaseCheckAcceptsAModuleThatChangesOrCascadesOnlyThroughTheRelease
 		})
 	}
 }
+
+func TestTheTreeOfAReleasingGoModuleHoldsTheRangeUpdatedInItsPackageJSON(t *testing.T) {
+	r := gittest.NewRepo(t)
+	for name, content := range map[string]string{
+		".toleo.yaml": `version: 1
+modules:
+  - path: web
+    language: go
+  - path: web/packages/a
+    language: typescript
+    tag_prefix: packages/a/
+`,
+		"web/go.mod":                  "module example.com/root\n\ngo 1.22\n",
+		"web/package.json":            `{"name": "root", "private": true, "workspaces": ["packages/*"], "devDependencies": {"@acme/a": "^1.1.0"}}`,
+		"web/package-lock.json":       `{"name": "root", "lockfileVersion": 3, "packages": {"": {"name": "root", "devDependencies": {"@acme/a": "^1.1.0"}}, "packages/a": {"name": "@acme/a", "version": "1.1.0"}}}`,
+		"web/packages/a/package.json": `{"name": "@acme/a", "version": "1.1.0"}`,
+	} {
+		r.Write(name, content)
+	}
+	r.Commit("chore: start", ".")
+	r.Tag("web/v1.1.0")
+	r.Tag("packages/a/v1.1.0")
+	r.Write("web/packages/a/a.ts", "export const x = 1\n")
+	r.Write("web/main.go", "package main\n")
+	r.Commit("feat: add x", "web")
+
+	got := executeIn(t, r.Path(), "--no-pr", "--yes", "--bump", "web/packages/a=v2.0.0")
+	if got.code != 0 {
+		t.Fatalf("exit %d: %s%s", got.code, got.stdout, got.stderr)
+	}
+	if content := readFile(t, r, "web/package.json"); !strings.Contains(content, `"@acme/a": "^2.0.0"`) {
+		t.Fatalf("package.json is not updated: %s", content)
+	}
+	if plan := readFile(t, r, planfile.FileName); !strings.Contains(plan, "path: web\n") {
+		t.Fatalf("web does not release:\n%s", plan)
+	}
+	r.Commit("chore(release): web/packages/a@v2.0.0", ".")
+
+	var out bytes.Buffer
+	app := cli.New(spec.Identity{Name: "toleo", Owner: "toleo", Repo: "toleo", EnvPrefix: "TOLEO", DirName: "toleo"})
+	app.Add(checkcmd.Command(checkcmd.Deps{}))
+	env := &spec.Env{WorkDir: r.Path(), Stdout: &out, Stderr: &out, Terminal: func(spec.Stream) bool { return false }}
+	if code := app.ExecuteArgs(env, []string{checkcmd.Name, "--release"}); code != 0 {
+		t.Errorf("check exits %d:\n%s", code, out.String())
+	}
+}

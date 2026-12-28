@@ -26,7 +26,7 @@ type modulePackage struct {
 
 // Check reports, for every unit planned at a stable version, each requirement
 // that only a pre-release of a sibling satisfies. A sibling is a TypeScript
-// module of the unit's workspace: a package that is no module is never
+// module of the unit's workspace: a package that is no TypeScript module is never
 // released, so a requirement on it has no fix. When the sibling is itself one
 // of the units judged, at a stable version no lower than the pre-release, the
 // fix is to edit the range. A unit without a version, or

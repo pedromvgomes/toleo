@@ -61,7 +61,7 @@ func planInvalid(c *Context) ([]Finding, error) {
 //
 // The commits that touch the plan file do not count, since the commit that writes a plan also
 // writes what the release needs outside the modules it releases: the plan itself, lockfiles and
-// the ranges of packages that are no modules, all of which can lie in a module the plan rightly
+// the ranges of packages that are no modules of their language, all of which can lie in a module the plan rightly
 // leaves out. The content of the released modules is held by [treeDrift]. The limit is that a
 // change to an unplanned module amended into the commit that writes the plan is not reported.
 func changedNotPlanned(c *Context) ([]Finding, error) {

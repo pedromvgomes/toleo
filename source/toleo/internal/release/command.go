@@ -75,7 +75,7 @@ type Report struct {
 	// with it, so they still require the version it replaces. It is empty, never null, when
 	// there are none.
 	UnreleasedDependents []ReportDependent `json:"unreleased_dependents"`
-	// UpdatedRanges are the requirements, of packages that are no modules, that exclude a
+	// UpdatedRanges are the requirements, of packages that are no modules of their language, that exclude a
 	// released version: their ranges are updated and the packages are not released. It is
 	// empty, never null, when there are none.
 	UpdatedRanges []ReportDependent `json:"updated_ranges"`

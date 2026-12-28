@@ -54,7 +54,7 @@ func RequiresPrerelease(name string, fsys fs.FS, dir string, r Require, version 
 }
 
 // ExcludedRequires asks the loader of a language which requirements of
-// packages that are no modules exclude a released version, as
+// packages that are no modules of it exclude a released version, as
 // [Excluder.ExcludedRequires] lists them. A language whose loader is no
 // [Excluder], or that has no loader, has none.
 func ExcludedRequires(name string, fsys fs.FS, modules []config.Module, released map[string]string, tracked func(path string) bool) ([]ExcludedRequire, error) {
