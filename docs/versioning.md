@@ -127,6 +127,8 @@ pnpm workspace, and for Go and generic modules, nothing joins.
 - A joined module with no reason of its own releases with the reason `joined`, as the next patch of
   its latest version, or as its initial version when it has none. `--bump` still chooses another
   version.
+- A joined module counts as releasing, so its `bump_on` dependents cascade. `--skip` or a
+  deselection leaves such a dependent out, unless it joins too.
 - When the sibling's version is a pre-release, the joined module's suggestion is one too, whether or
   not it also changed: the version it would otherwise take with `-beta.1`, such as `v1.0.1-beta.1`,
   or, when that is not above its latest release, the latest with its last number incremented

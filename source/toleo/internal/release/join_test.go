@@ -175,6 +175,122 @@ func TestANeverReleasedModuleJoinsAtItsInitialVersion(t *testing.T) {
 	}
 }
 
+// cascadeFS is the npm workspace with c requiring b in a range that admits its next patch and
+// naming it in bump_on, and d doing the same with c. b joins when a releases as v2.0.0.
+func cascadeFS() fstest.MapFS {
+	fsys := npmFS()
+	fsys[".toleo.yaml"] = &fstest.MapFile{Data: []byte(npmConfig + `    bump_on: [packages/b]
+  - path: packages/d
+    language: typescript
+    tag_prefix: packages/d/
+    bump_on: [packages/c]
+`)}
+	fsys["packages/c/package.json"] = &fstest.MapFile{Data: []byte(`{"name": "@acme/c", "version": "1.1.0", "dependencies": {"@acme/b": "^1.1.0"}}`)}
+	fsys["packages/d/package.json"] = &fstest.MapFile{Data: []byte(`{"name": "@acme/d", "version": "1.1.0", "dependencies": {"@acme/c": "^1.1.0"}}`)}
+	return fsys
+}
+
+// cascadeTagged is npmTagged with d tagged too and a feature in a.
+func cascadeTagged() *gittest.Fake {
+	g := npmTagged()
+	g.AddCommit("feat: add d", "", "packages/d/package.json")
+	g.AddTag("packages/d/v1.1.0", "HEAD")
+	g.AddCommit("feat: add x", "", "packages/a/a.ts")
+	return g
+}
+
+func TestAJoinedModuleCascadesAlongBumpOn(t *testing.T) {
+	p := versions(map[string]string{"packages/a": "v2.0.0"})
+	w := &writes{}
+
+	res, err := Prepare(deps(cascadeFS(), cascadeTagged(), p, w), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"packages/a@v2.0.0/changed", "packages/b@v1.1.1/joined", "packages/c@v1.1.1/cascade", "packages/d@v1.1.1/cascade"}
+	if got := dirs(res.Releases); !slices.Equal(got, want) {
+		t.Errorf("releases %v, want %v", got, want)
+	}
+	if res.Skipped != nil {
+		t.Errorf("skipped %+v", res.Skipped)
+	}
+	if got, want := p.reasons["packages/c"], []string{"bump_on packages/b, releasing as v1.1.1"}; !slices.Equal(got, want) {
+		t.Errorf("reasons %q, want %q", got, want)
+	}
+	if err := planfile.Validate(withTrees(res.File()), w.calls[0].Workspace); err != nil {
+		t.Errorf("plan: %v", err)
+	}
+}
+
+func TestASkippedDependentOfAJoinedModuleIsRecordedAndEndsTheCascade(t *testing.T) {
+	for reason, opts := range map[string]Options{
+		DefaultSkipReason: {},
+		"not yet":         {SkipReasons: map[string]string{"packages/c": "not yet"}},
+	} {
+		p := scripted(prompt.ScriptedAnswers{Yes: true, Skip: []string{"packages/c"}, Bump: map[string]string{"packages/a": "v2.0.0"}})
+		res, err := Prepare(deps(cascadeFS(), cascadeTagged(), p, &writes{}), opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := dirs(res.Releases), []string{"packages/a@v2.0.0/changed", "packages/b@v1.1.1/joined"}; !slices.Equal(got, want) {
+			t.Errorf("releases %v, want %v", got, want)
+		}
+		if want := []planfile.Skip{{Path: "packages/c", Reason: reason}}; !slices.Equal(res.Skipped, want) {
+			t.Errorf("skipped %+v, want %+v", res.Skipped, want)
+		}
+	}
+}
+
+func TestANeverReleasedDependentOfAJoinedModuleCascadesAtItsInitialVersion(t *testing.T) {
+	g := cascadeTagged()
+	// c's history starts at a commit that does not touch it, so it has no change.
+	start := g.AddCommit("feat: add y", "", "packages/a/b.ts")
+	fsys := cascadeFS()
+	fsys[".toleo.yaml"].Data = []byte(strings.Replace(string(fsys[".toleo.yaml"].Data), "tag_prefix: packages/c/\n",
+		"tag_prefix: packages/new/\n    initial_version: v0.3.0\n    bootstrap_sha: "+start+"\n", 1))
+
+	res, err := Prepare(deps(fsys, g, versions(map[string]string{"packages/a": "v2.0.0"}), &writes{}), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := res.Releases[2]; got.Previous != "" || got.Version != "v0.3.0" || got.Reason != planfile.ReasonCascade {
+		t.Errorf("release %+v", got)
+	}
+}
+
+func TestADependentOfAMigratedModuleCascadesAlongBumpOn(t *testing.T) {
+	fsys := workspaceFiles()
+	fsys[".toleo.yaml"].Data = []byte(strings.Replace(toleoYAML, "    bump_on: [libs/a]\n", "", 1))
+	fsys["libs/c/go.mod"].Data = []byte("module example.com/c\n\ngo 1.22\n\nrequire example.com/b v0.1.0\n")
+	g := tagged()
+	g.AddCommit("feat: add x", "", "libs/a/a.go")
+
+	res, err := Prepare(deps(fsys, g, versions(map[string]string{"libs/a": "v2.0.0"}), &writes{}), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"libs/a@v2.0.0/changed", "libs/b@v0.1.1/cascade", "libs/d@v0.1.1/cascade", "libs/c@v0.1.1/cascade"}
+	if got := dirs(res.Releases); !slices.Equal(got, want) {
+		t.Errorf("releases %v, want %v", got, want)
+	}
+}
+
+func TestPrepareFailsAtThePromptStepWhenADependentOfAJoinedModuleCannotBeSelected(t *testing.T) {
+	boom := errors.New("boom")
+	p := versions(map[string]string{"packages/a": "v2.0.0"})
+	p.selectFn = func(options []string) ([]string, error) {
+		if slices.Contains(options, "packages/c") {
+			return nil, boom
+		}
+		return options, nil
+	}
+	w := &writes{}
+	_, err := Prepare(deps(cascadeFS(), cascadeTagged(), p, w), Options{})
+	if stepOf(err) != StepPrompt || !errors.Is(err, boom) || len(w.calls) != 0 {
+		t.Errorf("error %v, writes %d", err, len(w.calls))
+	}
+}
+
 func TestNothingJoinsInAPnpmWorkspace(t *testing.T) {
 	g := npmTagged()
 	g.AddCommit("feat!: drop x", "", "packages/a/a.ts")

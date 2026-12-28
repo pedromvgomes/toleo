@@ -232,6 +232,10 @@ func (r Result) File() planfile.File {
 // does not reach are recorded as skipped, since the plan must cover every module that
 // changed or cascades at HEAD.
 //
+// A module the plan does not release, whose bump_on names one that releases only because it
+// joins or requires a migrated module, cascades too. The prompter is asked to select it alone,
+// when its level is reached, and it is recorded as skipped when it is deselected.
+//
 // A module joins the release when a requirement of its on a releasing module does not admit
 // that module's version, as its language judges it through [language.Admits]. It releases
 // whether or not it changed, was selected or names the sibling in bump_on, and is never
@@ -324,10 +328,21 @@ func Prepare(deps Deps, opts Options) (Result, error) {
 		if err != nil {
 			return Result{}, err
 		}
+		if c.Bump == version.None && len(joined) == 0 && !forced {
+			// The plan is computed before any module joins or migrates, so it lacks the cascades
+			// of the modules that release only because of that.
+			if len(d.cascadeFrom(d.ws.Module(c.Dir))) == 0 {
+				continue
+			}
+			c.Cascade = true
+			late, err := deps.Prompter.SelectModules(SelectTitle, []string{c.Dir}, []string{c.Dir})
+			if err != nil {
+				return Result{}, &Error{Step: StepPrompt, Err: err}
+			}
+			chosen = append(chosen, late...)
+		}
 		switch {
 		case len(joined) > 0, forced, c.Forced:
-		case c.Bump == version.None:
-			continue
 		case !slices.Contains(chosen, c.Dir):
 			if c.Changed || c.Cascade {
 				res.Skipped = append(res.Skipped, planfile.Skip{Path: c.Dir, Reason: cmp.Or(opts.SkipReasons[c.Dir], DefaultSkipReason)})
@@ -558,7 +573,7 @@ func (d *decider) decide(pm plan.Module, joined []Dependent) (Release, bool, err
 	suggested := pm.Next
 	switch {
 	case suggested != "":
-	case pm.Current == "" && len(joined) > 0:
+	case pm.Current == "" && len(joined)+len(cascadeFrom) > 0:
 		suggested = version.Initial(cmp.Or(m.Config.InitialVersion, d.cfg.Defaults.InitialVersion))
 	default:
 		// A module released only because of a dependency has no suggestion of its own. Its
