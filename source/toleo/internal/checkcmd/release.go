@@ -59,11 +59,10 @@ func planInvalid(c *Context) ([]Finding, error) {
 // there is nothing to compare: off the release branch that is the usual state,
 // and on it [planInvalid] reports the missing file.
 //
-// The commits that touch the plan file do not count, since the commit that writes a plan also
-// writes what the release needs outside the modules it releases: the plan itself, lockfiles and
-// the ranges of packages that are no modules of their language, all of which can lie in a module the plan rightly
-// leaves out. The content of the released modules is held by [treeDrift]. The limit is that a
-// change to an unplanned module amended into the commit that writes the plan is not reported.
+// For a module the plan releases, the commits that touch the plan file do not count: they hold
+// what the release itself wrote in the module, which would cascade from a module that only
+// joined, and [treeDrift] holds its content. For every other module [plan.Compute] decides
+// what counts.
 func changedNotPlanned(c *Context) ([]Finding, error) {
 	f, ok := readPlan(c)
 	if !ok {
@@ -77,14 +76,16 @@ func changedNotPlanned(c *Context) ([]Finding, error) {
 	if err != nil {
 		return nil, err
 	}
-	for i := range hist.Modules {
-		hist.Modules[i].Commits = slices.DeleteFunc(hist.Modules[i].Commits, func(commit git.Commit) bool {
-			return slices.Contains(commit.Files, planfile.FileName)
-		})
-	}
 	covered := map[string]bool{}
 	for _, r := range f.Releases {
 		covered[r.Path] = true
+	}
+	for i, hm := range hist.Modules {
+		if covered[hm.Dir] {
+			hist.Modules[i].Commits = slices.DeleteFunc(hm.Commits, func(commit git.Commit) bool {
+				return slices.Contains(commit.Files, planfile.FileName)
+			})
+		}
 	}
 	for _, s := range f.Skipped {
 		covered[s.Path] = true

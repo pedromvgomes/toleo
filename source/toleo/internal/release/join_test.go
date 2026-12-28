@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io/fs"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"github.com/pedromvgomes/toleo/internal/language/typescript"
 	"github.com/pedromvgomes/toleo/internal/planfile"
 	"github.com/pedromvgomes/toleo/internal/prompt"
+	"github.com/pedromvgomes/toleo/internal/statuscmd"
 )
 
 // The npm workspace: b requires a, c requires b exactly and in two sections, and the root
@@ -567,7 +569,28 @@ modules:
 	return files
 }
 
-func TestTheReleaseCheckAcceptsAModuleThatChangesOrCascadesOnlyThroughTheReleaseCommit(t *testing.T) {
+// polyglotFiles is the workspace of rootedFiles whose root is a Go module and whose root
+// package.json requires a.
+func polyglotFiles() map[string]string {
+	files := rootedFiles()
+	files[".toleo.yaml"] = strings.Replace(files[".toleo.yaml"], "path: .\n    language: typescript", "path: .\n    language: go", 1)
+	files["go.mod"] = "module example.com/root\n\ngo 1.22\n"
+	files["package.json"] = strings.Replace(files["package.json"], `"private": true`, `"private": true, "devDependencies": {"@acme/a": "^1.1.0"}`, 1)
+	files["package-lock.json"] = strings.Replace(files["package-lock.json"], `"": {"name": "root"}`, `"": {"name": "root", "devDependencies": {"@acme/a": "^1.1.0"}}`, 1)
+	return files
+}
+
+// runCommand runs cmd in the repository r and returns its exit code and output.
+func runCommand(r *gittest.Repo, cmd *spec.Command, args ...string) (int, string) {
+	var out bytes.Buffer
+	app := cli.New(spec.Identity{Name: "toleo", Owner: "toleo", Repo: "toleo", EnvPrefix: "TOLEO", DirName: "toleo"})
+	app.Add(cmd)
+	env := &spec.Env{WorkDir: r.Path(), Stdout: &out, Stderr: &out, Terminal: func(spec.Stream) bool { return false }}
+	code := app.ExecuteArgs(env, append([]string{cmd.Name}, args...))
+	return code, out.String()
+}
+
+func TestAReleaseCommitChangesAnUnplannedModuleOnlyThroughAnEditTheReleaseDidNotMake(t *testing.T) {
 	for name, tc := range map[string]struct {
 		files map[string]string
 		// tags are the prefixes of the modules' v1.1.0 tags.
@@ -576,6 +599,8 @@ func TestTheReleaseCheckAcceptsAModuleThatChangesOrCascadesOnlyThroughTheRelease
 		args    []string
 		// file holds updated once the release is written.
 		file, updated string
+		// unplanned is a module the plan neither releases nor skips.
+		unplanned string
 	}{
 		"range updated inside a module that does not release": {
 			files:   nestedFiles(),
@@ -583,6 +608,8 @@ func TestTheReleaseCheckAcceptsAModuleThatChangesOrCascadesOnlyThroughTheRelease
 			version: "v2.0.0",
 			file:    "packages/ui/example/package.json",
 			updated: "2.0.0",
+
+			unplanned: "packages/ui",
 		},
 		"cascade from a skipped dependent of a joined module": {
 			files:   cascadeFiles(),
@@ -591,6 +618,8 @@ func TestTheReleaseCheckAcceptsAModuleThatChangesOrCascadesOnlyThroughTheRelease
 			args:    []string{"--skip", "packages/c"},
 			file:    "packages/b/package.json",
 			updated: `"version": "1.1.1"`,
+
+			unplanned: "packages/d",
 		},
 		"root module whose lockfile the release edits": {
 			files:   rootedFiles(),
@@ -598,6 +627,17 @@ func TestTheReleaseCheckAcceptsAModuleThatChangesOrCascadesOnlyThroughTheRelease
 			version: "v1.2.0",
 			file:    "package-lock.json",
 			updated: `"version": "1.2.0"`,
+
+			unplanned: ".",
+		},
+		"Go module whose package.json the release edits": {
+			files:   polyglotFiles(),
+			tags:    []string{"", "packages/a/"},
+			version: "v2.0.0",
+			file:    "package.json",
+			updated: `"@acme/a": "^2.0.0"`,
+
+			unplanned: ".",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -620,13 +660,32 @@ func TestTheReleaseCheckAcceptsAModuleThatChangesOrCascadesOnlyThroughTheRelease
 				t.Fatalf("%s is not updated: %s", tc.file, content)
 			}
 			r.Commit("chore(release): packages/a@"+tc.version, ".")
+			released := r.Run("rev-parse", "HEAD")
 
-			var out bytes.Buffer
-			app := cli.New(spec.Identity{Name: "toleo", Owner: "toleo", Repo: "toleo", EnvPrefix: "TOLEO", DirName: "toleo"})
-			app.Add(checkcmd.Command(checkcmd.Deps{}))
-			env := &spec.Env{WorkDir: r.Path(), Stdout: &out, Stderr: &out, Terminal: func(spec.Stream) bool { return false }}
-			if code := app.ExecuteArgs(env, []string{checkcmd.Name, "--release"}); code != 0 || strings.Contains(out.String(), checkcmd.IDChangedNotPlanned) {
-				t.Errorf("check exits %d:\n%s", code, out.String())
+			if code, out := runCommand(r, checkcmd.Command(checkcmd.Deps{}), "--release"); code != 0 || strings.Contains(out, checkcmd.IDChangedNotPlanned) {
+				t.Errorf("check exits %d:\n%s", code, out)
+			}
+
+			r.Write(tc.unplanned+"/late.ts", "export const late = 1\n")
+			r.Run("add", ".")
+			r.Run("commit", "-q", "--amend", "--no-edit")
+			if code, out := runCommand(r, checkcmd.Command(checkcmd.Deps{}), "--release"); code == 0 || !strings.Contains(out, "["+checkcmd.IDChangedNotPlanned+"] "+tc.unplanned+": changed") {
+				t.Errorf("check with a source of %s in the release commit exits %d:\n%s", tc.unplanned, code, out)
+			}
+			r.Run("reset", "-q", "--hard", released)
+
+			f, err := planfile.Read(os.DirFS(r.Path()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, rel := range f.Releases {
+				r.Tag(rel.Path + "/" + rel.Version)
+			}
+			if code, out := runCommand(r, statuscmd.Command(), "--json"); code != 0 || strings.Contains(out, `"changed": true`) || strings.Contains(out, `"cascade": true`) {
+				t.Errorf("status after the release exits %d:\n%s", code, out)
+			}
+			if got := executeIn(t, r.Path(), "--no-pr", "--yes"); got.code != 0 || !strings.Contains(got.stdout, "nothing to release") {
+				t.Errorf("second release exits %d:\n%s%s", got.code, got.stdout, got.stderr)
 			}
 		})
 	}
@@ -669,11 +728,7 @@ modules:
 	}
 	r.Commit("chore(release): web/packages/a@v2.0.0", ".")
 
-	var out bytes.Buffer
-	app := cli.New(spec.Identity{Name: "toleo", Owner: "toleo", Repo: "toleo", EnvPrefix: "TOLEO", DirName: "toleo"})
-	app.Add(checkcmd.Command(checkcmd.Deps{}))
-	env := &spec.Env{WorkDir: r.Path(), Stdout: &out, Stderr: &out, Terminal: func(spec.Stream) bool { return false }}
-	if code := app.ExecuteArgs(env, []string{checkcmd.Name, "--release"}); code != 0 {
-		t.Errorf("check exits %d:\n%s", code, out.String())
+	if code, out := runCommand(r, checkcmd.Command(checkcmd.Deps{}), "--release"); code != 0 {
+		t.Errorf("check exits %d:\n%s", code, out)
 	}
 }

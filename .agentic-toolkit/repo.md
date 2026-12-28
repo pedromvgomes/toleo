@@ -132,7 +132,10 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
 - `internal/plan` is the pure change detection: `Compute` takes the workspace, the configuration and
   a `history.History` and returns, per module, whether it changed, which changed modules affect it
   through requires, whether it cascades, and its suggested next version. `MajorMigration` is set when that version enters a major of 2 or
-  higher that the module name does not pin yet, and never for a module that pins none. It does no I/O.
+  higher that the module name does not pin yet, and never for a module that pins none. In a commit that
+  touches `.toleo/release.yaml`, the files a release writes outside its modules count for none
+  (`releaseWrites`: the plan, the root `go.work`, lockfiles, and the `package.json` of a directory that is
+  no TypeScript module), and every other file does. It does no I/O.
 - `internal/planfile` is the release plan a release pull request carries at `.toleo/release.yaml`
   (`FileName`, `SchemaVersion`): `Read` parses it from an `fs.FS` (`IsNoPlan` tells a missing file
   from a bad one), `Write` renders it in a stable order so equal plans give equal bytes, `Validate`
@@ -158,9 +161,9 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   `Dir` and `LookupEnv`, and `internal/app` registers `pipeline-drift` and `ship-contract` (both
   `Release` checks; `ship-contract` reports the planned, untagged pre-releases and stable versions of
   an older line that
-  `githubactions.ShipRefusal` refuses). The `changed-not-planned` check leaves out the commits that
-  touch `.toleo/release.yaml`, since the commit that writes a plan also writes lockfiles and ranges
-  that can lie in a module the plan leaves out. Each finding has
+  `githubactions.ShipRefusal` refuses). The `changed-not-planned` check also leaves out the
+  commits that touch `.toleo/release.yaml`, for the modules the plan releases only: they hold what the
+  release wrote in a module, which would cascade from one that only joined. Each finding has
   a stable id, so ids are part of the `--json` interface. The built-in `release-guardrails` check
   runs each language's `Check` stage and keeps `go-directive-lower` out when the workspace check
   already reports it.

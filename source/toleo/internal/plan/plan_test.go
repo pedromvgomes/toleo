@@ -11,6 +11,7 @@ import (
 	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/history"
 	"github.com/pedromvgomes/toleo/internal/language/languagetest"
+	"github.com/pedromvgomes/toleo/internal/planfile"
 	"github.com/pedromvgomes/toleo/internal/version"
 	"github.com/pedromvgomes/toleo/internal/workspace"
 )
@@ -498,5 +499,54 @@ func TestComputeForcesNothingByDefault(t *testing.T) {
 	ws, cfg, hist := build(t, fixture{mods: []mod{{dir: "libs/a", version: "v1.0.0"}}})
 	if m := Compute(ws, cfg, hist).Modules[0]; m.Forced || m.Bump != version.None {
 		t.Errorf("module = %+v, want unforced and not releasing", m)
+	}
+}
+
+// The root is a Go module, pkg a TypeScript module and pkg/example a package that is no module.
+func TestComputeLeavesOutWhatAReleaseWritesOutsideItsModulesInTheCommitOfThePlan(t *testing.T) {
+	ws := workspace.Workspace{Modules: []*workspace.Module{
+		{Dir: ".", Config: config.Module{Path: ".", Language: config.LanguageGo}},
+		{Dir: "pkg", Config: config.Module{Path: "pkg", Language: config.LanguageTypeScript}},
+	}}
+	changed := func(files ...string) []string {
+		commits := []git.Commit{{SHA: "c1", Subject: "chore: change", Files: files}}
+		hist := history.History{Modules: []history.Module{{Dir: ".", Commits: commits}, {Dir: "pkg", Commits: commits}}}
+		var dirs []string
+		for _, m := range Compute(ws, config.Config{}, hist).Modules {
+			if m.Changed {
+				dirs = append(dirs, m.Dir)
+			}
+		}
+		return dirs
+	}
+	for _, tt := range []struct {
+		file, owner string
+		// written says a release writes the file outside its modules.
+		written bool
+	}{
+		{"go.work", ".", true},
+		{"package.json", ".", true},
+		{"package-lock.json", ".", true},
+		{"pnpm-lock.yaml", ".", true},
+		{"web/yarn.lock", ".", true},
+		{"pkg/example/package.json", "pkg", true},
+		{"pkg/package.json", "pkg", false},
+		{"pkg/index.ts", "pkg", false},
+		{"main.go", ".", false},
+		{"go.mod", ".", false},
+		{"web/go.work", ".", false},
+	} {
+		t.Run(tt.file, func(t *testing.T) {
+			if got := changed(tt.file); !slices.Equal(got, []string{tt.owner}) {
+				t.Errorf("in an ordinary commit it changes %v, want %s", got, tt.owner)
+			}
+			var want []string
+			if !tt.written {
+				want = []string{tt.owner}
+			}
+			if got := changed(planfile.FileName, tt.file); !slices.Equal(got, want) {
+				t.Errorf("in the commit of the plan it changes %v, want %v", got, want)
+			}
+		})
 	}
 }

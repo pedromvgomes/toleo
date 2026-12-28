@@ -65,6 +65,12 @@ lands as one commit, which may touch several modules.
 
 - A commit counts for every module whose files it touches. A file belongs to the innermost module
   directory containing it, so files in a nested module do not count for the enclosing one.
+- In a commit that touches `.toleo/release.yaml`, the files a release writes outside the modules it
+  releases count for no module: the plan itself, the root `go.work`, a `package-lock.json`,
+  `pnpm-lock.yaml` or `yarn.lock`, and the `package.json` of a directory that is not a TypeScript
+  module. Every other file in that commit counts, so a source change squashed or amended into it
+  still counts. An edit made by hand to one of those files in that commit is not seen; in any other
+  commit it counts.
 - The commit's type, its `!` and its `BREAKING CHANGE` footer apply to every module it touches. The
   footer is seen when the squash message includes the pull request body.
 - During `toleo release` the person releasing can change the bump a commit implies for any one
