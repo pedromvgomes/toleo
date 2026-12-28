@@ -55,30 +55,26 @@ func sealYarn1(lock []byte, in sealInput) ([]byte, error) {
 	return bytes.Join(lines, nil), nil
 }
 
-// berryNoVersion is the version a workspace entry records when its manifest has
-// none.
-const berryNoVersion = "0.0.0-use.local"
-
 // berrySections are the sections of a workspace entry of yarn berry that list
 // requirements.
 var berrySections = []string{"dependencies", "peerDependencies"}
 
 // sealBerry edits a yarn.lock of berry. The entry of a workspace package is
-// keyed by the descriptor "<name>@workspace:<dir>", and holds the package's
-// version and the specifiers of its requirements. A descriptor
-// "<name>@<specifier>" or "<name>@npm:<specifier>" in any key, which names
-// the workspace package among the descriptors that resolve to it, follows the
-// specifier a release replaced.
+// keyed by the descriptor "<name>@workspace:<dir>", and holds the specifiers of
+// its requirements: berry writes a semver range there as "npm:<range>" among
+// the dependencies, and as it is among the peer dependencies. The entry records
+// "0.0.0-use.local" whatever version the manifest names, so it does not move
+// with a release. A descriptor "<name>@<specifier>" or "<name>@npm:<specifier>"
+// in any key, which names the workspace package among the descriptors that
+// resolve to it, follows the specifier a release replaced.
 func sealBerry(lock []byte, in sealInput) ([]byte, error) {
 	d, err := parseYAML(lock)
 	if err != nil {
 		return nil, err
 	}
 	moved := descriptorMoves(in.renames)
-	versions := map[string]string{}
 	dirs := map[string]string{}
 	for _, u := range in.units {
-		versions[u.name+"@workspace:"+u.dir] = u.version
 		dirs[u.name+"@workspace:"+u.dir] = u.dir
 	}
 	keys, vals := entries(d.top)
@@ -94,11 +90,8 @@ func sealBerry(lock []byte, in sealInput) ([]byte, error) {
 					tokens[j] = r.name + "@npm:" + r.new
 				}
 			}
-			if v, ok := versions[t]; ok {
-				dir = dirs[t]
-				if cur := get(vals[i], "version"); cur != nil && cur.Value != berryNoVersion && cur.Value != v {
-					edits = append(edits, d.replace(cur, v))
-				}
+			if v, ok := dirs[t]; ok {
+				dir = v
 			}
 		}
 		if changed {
@@ -109,8 +102,8 @@ func sealBerry(lock []byte, in sealInput) ([]byte, error) {
 				continue
 			}
 			for _, section := range berrySections {
-				if spec := get(get(vals[i], section), r.name); spec != nil && spec.Value == r.old {
-					edits = append(edits, d.replace(spec, r.new))
+				if spec := get(get(vals[i], section), r.name); spec != nil && strings.TrimPrefix(spec.Value, "npm:") == r.old {
+					edits = append(edits, d.replace(spec, strings.TrimSuffix(spec.Value, r.old)+r.new))
 				}
 			}
 		}
