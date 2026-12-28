@@ -329,7 +329,7 @@ func TestNothingJoinsInAGoRepository(t *testing.T) {
 // failingRanges is the TypeScript loader whose range questions fail.
 type failingRanges struct {
 	typescript.Loader
-	admits, excluded error
+	admits, requires, excluded error
 }
 
 func (f failingRanges) Admits(fsys fs.FS, dir string, r language.Require, version string) (bool, error) {
@@ -337,6 +337,10 @@ func (f failingRanges) Admits(fsys fs.FS, dir string, r language.Require, versio
 		return false, f.admits
 	}
 	return f.Loader.Admits(fsys, dir, r, version)
+}
+
+func (f failingRanges) RequiresPrerelease(fs.FS, string, language.Require, string) (bool, error) {
+	return false, f.requires
 }
 
 func (f failingRanges) ExcludedRequires(fs.FS, []config.Module, map[string]string, func(string) bool) ([]language.ExcludedRequire, error) {

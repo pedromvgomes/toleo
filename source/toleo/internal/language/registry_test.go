@@ -70,6 +70,39 @@ func TestAdmitsAsksOnlyALoaderThatAnswers(t *testing.T) {
 	}
 }
 
+type prereleaseRequirer struct {
+	fake
+	err error
+}
+
+func (p prereleaseRequirer) RequiresPrerelease(_ fs.FS, dir string, r language.Require, version string) (bool, error) {
+	return dir == "b" && r.Name == "a" && version == "v2.0.0-beta.1", p.err
+}
+
+func TestRequiresPrereleaseAsksOnlyALoaderThatAnswers(t *testing.T) {
+	t.Cleanup(func() { language.UnregisterLoader("fake") })
+	ask := func(version string) (bool, error) {
+		return language.RequiresPrerelease("fake", nil, "b", language.Require{Name: "a"}, version)
+	}
+	for name, register := range map[string]func(){
+		"no loader":             func() {},
+		"no PrereleaseRequirer": func() { language.RegisterLoader(fake{}) },
+	} {
+		register()
+		if ok, err := ask("v3.0.0-beta.1"); !ok || err != nil {
+			t.Errorf("%s: RequiresPrerelease = %v, %v, want every requirement to need it", name, ok, err)
+		}
+	}
+	broken := errors.New("broken")
+	language.RegisterLoader(prereleaseRequirer{err: broken})
+	if ok, err := ask("v2.0.0-beta.1"); !ok || !errors.Is(err, broken) {
+		t.Errorf("RequiresPrerelease = %v, %v, want the loader's answer and error", ok, err)
+	}
+	if ok, _ := ask("v3.0.0-beta.1"); ok {
+		t.Error("RequiresPrerelease = true, want the loader's answer")
+	}
+}
+
 type excluder struct {
 	fake
 }

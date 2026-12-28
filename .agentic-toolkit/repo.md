@@ -34,11 +34,13 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   major, the default distribution, the Go-only `GoVersion` and `Replaces` and the `Toolchain{Name,
   Version}` its stages need (Go reports `go` at the go directive's version; TypeScript and generic
   report none, and `languagetest.Run` checks a loader's `Fixture.Toolchain`). `RegisterLoader`
-  replaces any loader of the same name. It imports only `config`, `git` and `output`. Two optional
+  replaces any loader of the same name. It imports only `config`, `git` and `output`. Three optional
   interfaces of a loader, found by a type assertion, say what a new version leaves behind: `Admitter`
-  (whether a requirement admits a version, asked with `Admits`) and `Excluder` (the excluding
-  requirements of workspace packages that are no modules, `ExcludedRequires`). A loader with neither,
-  as Go and generic are, admits every version. `internal/language/gomod` is the Go
+  (whether a requirement admits a version, asked with `Admits`), `PrereleaseRequirer`
+  (whether a requirement needs a pre-release once pinned to one, asked with `RequiresPrerelease`) and
+  `Excluder` (the excluding requirements of workspace packages that are no modules,
+  `ExcludedRequires`). A loader with none, as Go and generic are, admits every version and needs the
+  pre-release it is pinned to. `internal/language/gomod` is the Go
   loader (a leaf: it imports `language` and `x/mod`, so in-package tests of the stage packages can
   register it), and `internal/language/languagetest` has the loader contract suite (`Run`), `Use`,
   which registers loaders (and the stages of a loader that is also `Stages`) for one test, and a stub
@@ -72,8 +74,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   workspaces: `Load` reads a package's `package.json` (name required, `private` choosing the `tag`
   default over `registry`, requirements only on sibling packages, exact only for a bare version,
   major 0), finds the workspace root and identifies the manager by its single lockfile, and
-  `Discover` expands the root's workspace globs for `toleo init`. It is an `Admitter` and an
-  `Excluder` with npm's range rules (`semver_range.go`), except that yarn reads an empty specifier
+  `Discover` expands the root's workspace globs for `toleo init`. It is an `Admitter`, a
+  `PrereleaseRequirer` and an `Excluder` with npm's range rules (`semver_range.go`), except that yarn reads an empty specifier
   and `*` as ranges, which exclude pre-releases, and everything admits in a pnpm workspace.
   Its `Pin` edits the `version` and the sibling specifiers textually (`edit.go` finds the byte spans
   of the JSON values), moving a range that excludes the sibling's version, in packages that are no

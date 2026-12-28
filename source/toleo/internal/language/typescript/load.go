@@ -206,15 +206,49 @@ func load(fsys fs.FS, m config.Module, packageNames func(fs.FS, string) ([]strin
 // version. A dir without a workspace root or one lockfile of a manager toleo
 // edits is an error.
 func (Loader) Admits(fsys fs.FS, dir string, r language.Require, version string) (bool, error) {
+	manager, err := managerFor(fsys, dir)
+	if err != nil {
+		return false, err
+	}
+	return manager == managerPNPM || specifierAdmits(r.Version, version, manager), nil
+}
+
+// RequiresPrerelease reports whether the requirement r of the package in dir,
+// moved to version of its sibling as [session.Pin] moves it, needs a
+// pre-release by [prereleaseRequired], which Check asks too. It fails as
+// [Loader.Admits] does.
+func (Loader) RequiresPrerelease(fsys fs.FS, dir string, r language.Require, version string) (bool, error) {
+	manager, err := managerFor(fsys, dir)
+	if err != nil {
+		return false, err
+	}
+	spec := r.Version
+	if r.Exact {
+		// Load reports a bare version in tag form.
+		spec = strings.TrimPrefix(spec, "v")
+	}
+	version = strings.TrimPrefix(version, "v")
+	if manager == managerPNPM {
+		spec = pinSpecifier(spec, version)
+	} else {
+		spec = moveSpecifier(spec, version, manager)
+	}
+	_, needs := prereleaseRequired(spec, "v"+version)
+	return needs, nil
+}
+
+// managerFor returns the package manager of the workspace the package in dir
+// sits in.
+func managerFor(fsys fs.FS, dir string) (string, error) {
 	root, err := workspaceRoot(fsys, dir)
 	if err != nil {
-		return false, fmt.Errorf("module %s: %w", dir, err)
+		return "", fmt.Errorf("module %s: %w", dir, err)
 	}
 	manager, err := managerOf(fsys, root)
 	if err != nil {
-		return false, fmt.Errorf("module %s: %w", dir, err)
+		return "", fmt.Errorf("module %s: %w", dir, err)
 	}
-	return manager == managerPNPM || specifierAdmits(r.Version, version, manager), nil
+	return manager, nil
 }
 
 // specifierAdmits reports whether a dependency specifier holds version of the

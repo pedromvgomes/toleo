@@ -29,6 +29,7 @@ import (
 	"github.com/pedromvgomes/toleo/internal/commits"
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/git"
+	"github.com/pedromvgomes/toleo/internal/guard"
 	"github.com/pedromvgomes/toleo/internal/history"
 	"github.com/pedromvgomes/toleo/internal/language"
 	"github.com/pedromvgomes/toleo/internal/major"
@@ -240,10 +241,14 @@ func (r Result) File() planfile.File {
 // that module's version, as its language judges it through [language.Admits]. It releases
 // whether or not it changed, was selected or names the sibling in bump_on, and is never
 // recorded as skipped. Level order makes joining transitive. Its suggested version is the
-// plan's, else the next patch or its initial version, and a pre-release of that when a
-// sibling it joins releases as a pre-release. Packages that are no modules do not release:
+// plan's, else the next patch or its initial version. Packages that are no modules do not release:
 // the requirements of theirs that exclude a released version are listed in
 // [Result.UpdatedRanges].
+//
+// The suggested version of a releasing module becomes a pre-release when a sibling it joins
+// releases as one, or when a requirement of its, once pinned to a sibling's pre-release, needs
+// one, as its language judges it through [language.RequiresPrerelease]: the guardrails refuse a
+// stable version there.
 //
 // Each releasing module's version is confirmed,
 // starting from the plan's suggestion, and must exceed its previous version without
@@ -529,6 +534,33 @@ func (d *decider) joins(dir string) ([]Dependent, error) {
 	return sortDependents(out), nil
 }
 
+// requiresPrerelease reports whether a requirement of m on a module decided to release as a
+// pre-release needs a pre-release once it is pinned. A release leaves a requirement on a
+// [guard.Unpinned] module at its version, so none of those counts.
+func (d *decider) requiresPrerelease(m *workspace.Module) (bool, error) {
+	unpinned := guard.Unpinned(*d.ws)
+	for _, dep := range d.ws.Dependencies(m) {
+		v := d.releasing[dep.Dir]
+		if version.Channel(v) != version.Beta || unpinned[dep.Name] {
+			continue
+		}
+		for _, r := range m.Requires {
+			if r.Path != dep.Name {
+				continue
+			}
+			needs, err := language.RequiresPrerelease(m.Language(), d.fsys, m.Dir,
+				language.Require{Name: r.Path, Version: r.Version, Indirect: r.Indirect, Exact: r.Exact}, v)
+			if err != nil {
+				return false, &Error{Step: StepWorkspace, Err: err}
+			}
+			if needs {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
 // updatedRanges returns the requirements of packages that are no modules which exclude a
 // version of releases. Only the packages whose manifest head tracks are listed.
 func (d *decider) updatedRanges(head string, releases []Release) ([]Dependent, error) {
@@ -581,7 +613,14 @@ func (d *decider) decide(pm plan.Module, joined []Dependent) (Release, bool, err
 		// cannot fail.
 		suggested, _ = version.Next(current, version.Patch)
 	}
-	if slices.ContainsFunc(joined, func(j Dependent) bool { return version.Channel(d.releasing[j.Requires]) == version.Beta }) {
+	beta := slices.ContainsFunc(joined, func(j Dependent) bool { return version.Channel(d.releasing[j.Requires]) == version.Beta })
+	if !beta {
+		var err error
+		if beta, err = d.requiresPrerelease(m); err != nil {
+			return Release{}, false, err
+		}
+	}
+	if beta {
 		suggested = version.NextBeta(pm.Current, suggested)
 	}
 	rel := Release{Dir: pm.Dir, Module: m.Name, Previous: pm.Current, Suggested: suggested, Level: pm.Level, Joined: joined}

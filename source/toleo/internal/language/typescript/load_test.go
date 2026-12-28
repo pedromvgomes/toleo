@@ -283,6 +283,35 @@ func TestAdmitsEverythingOnlyInAPnpmWorkspace(t *testing.T) {
 	}
 }
 
+func TestRequiresPrereleaseJudgesTheSpecifierPinLeaves(t *testing.T) {
+	for _, m := range managers {
+		fsys := fixture(t, m.dir+"/before")
+		for _, c := range []struct {
+			r    language.Require
+			want bool
+		}{
+			{language.Require{Version: "v1.1.0", Exact: true}, true},
+			{language.Require{Version: "^1.1.0"}, true},
+			{language.Require{Version: "^1.2.0-beta.1"}, true},
+			{language.Require{Version: "workspace:^"}, true},
+			{language.Require{Version: "workspace:^1.1.0"}, true},
+			{language.Require{Version: "^1.1.0 || ^1.2.0-beta.1"}, false},
+			{language.Require{Version: ">=1.0.0"}, false},
+			{language.Require{Version: "file:../a"}, false},
+			// Only yarn reads * as a range, which Pin moves to the pre-release.
+			{language.Require{Version: "*"}, isYarn(m.manager)},
+			{language.Require{Version: ">=0.0.0"}, isYarn(m.manager)},
+		} {
+			for _, version := range []string{"v1.2.0-beta.2", "1.2.0-beta.2"} {
+				got, err := Loader{}.RequiresPrerelease(fsys, "packages/b", c.r, version)
+				if err != nil || got != c.want {
+					t.Errorf("%s: RequiresPrerelease(%q, %q) = %v, %v, want %v", m.dir, c.r.Version, version, got, err, c.want)
+				}
+			}
+		}
+	}
+}
+
 func TestAdmitsNeedsAWorkspaceAndItsManager(t *testing.T) {
 	for want, fsys := range map[string]fstest.MapFS{
 		"no workspace root": {},
@@ -291,6 +320,10 @@ func TestAdmitsNeedsAWorkspaceAndItsManager(t *testing.T) {
 		_, err := Loader{}.Admits(fsys, "packages/b", language.Require{}, "v1.0.0")
 		if err == nil || !strings.Contains(err.Error(), "module packages/b: "+want) {
 			t.Errorf("Admits error = %v, want %q for the module", err, want)
+		}
+		_, err = Loader{}.RequiresPrerelease(fsys, "packages/b", language.Require{}, "v1.0.0-beta.1")
+		if err == nil || !strings.Contains(err.Error(), "module packages/b: "+want) {
+			t.Errorf("RequiresPrerelease error = %v, want %q for the module", err, want)
 		}
 	}
 }

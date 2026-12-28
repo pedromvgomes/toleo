@@ -44,6 +44,17 @@ type Admitter interface {
 	Admits(fsys fs.FS, dir string, r Require, version string) (bool, error)
 }
 
+// PrereleaseRequirer is implemented by a loader of a language whose
+// requirements can keep a stable alternative when a sibling releases as a
+// pre-release. [RequiresPrerelease] asks it.
+type PrereleaseRequirer interface {
+	// RequiresPrerelease reports whether r, a requirement of the module in
+	// dir, needs a pre-release of the module r names once [Session.Pin] moved it
+	// for that module's release at version, with or without a leading v. It
+	// answers as the language's Check stage judges the moved requirement.
+	RequiresPrerelease(fsys fs.FS, dir string, r Require, version string) (bool, error)
+}
+
 // Excluder is implemented by a loader of a language whose workspaces hold
 // packages that are no modules and require modules. [ExcludedRequires] asks it.
 type Excluder interface {

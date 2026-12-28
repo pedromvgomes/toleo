@@ -41,9 +41,9 @@ Below 1.0, a consumer can read a minor bump as "may break" and a patch bump as "
 
 A patch bump of a pre-release drops the suffix and yields the release core: `v1.2.0-rc.1` becomes
 `v1.2.0`. A minor or major bump is computed from the core, so `v1.2.0-rc.1` becomes `v1.3.0` or
-`v2.0.0`. A version suggested from commits never carries a suffix; a module
-[joining a release](#joining-a-release) can be suggested one. A pre-release is never given a
-floating major tag.
+`v2.0.0`. A bump alone never adds a suffix. A module that releases together with a
+sibling's pre-release is [suggested one](#suggested-pre-releases) when it joins that release or its
+requirement will need the pre-release. A pre-release is never given a floating major tag.
 
 A version with a pre-release suffix of any kind is on the `beta` channel, any other on the `stable`
 channel, and `toleo publish` marks the GitHub Release of a beta as a pre-release.
@@ -129,12 +129,23 @@ pnpm workspace, and for Go and generic modules, nothing joins.
   version.
 - A joined module counts as releasing, so its `bump_on` dependents cascade. `--skip` or a
   deselection leaves such a dependent out, unless it joins too.
-- When the sibling's version is a pre-release, the joined module's suggestion is one too, whether or
-  not it also changed: the version it would otherwise take with `-beta.1`, such as `v1.0.1-beta.1`,
-  or, when that is not above its latest release, the latest with its last number incremented
-  (`v1.0.1-beta.1` to `v1.0.1-beta.2`, `v1.2.0-rc.1` to `v1.2.0-rc.2`; a suffix that does not end
-  in a number gets `.1`).
+- When the sibling's version is a pre-release, the joined module is
+  [suggested one](#suggested-pre-releases) too, whether or not it also changed.
 - A workspace package that is not a module gets its range updated and is not released.
+
+### Suggested pre-releases
+
+A module is suggested a pre-release when it joins a sibling releasing as one, and also when it
+releases for a reason of its own and its requirement on such a sibling, once updated, needs a
+pre-release: a stable version would be [refused](#stable-versions-and-pre-releases). In Go that is
+every requirement the release updates, since it takes the exact version. In an npm, pnpm or yarn
+workspace it depends on the range: `^1.2.0-beta.1` needs one, and `^1.1.0 || ^1.2.0-beta.1` keeps a
+stable alternative, so its module is still suggested a stable version.
+
+The suggestion is the version the module would otherwise take with `-beta.1`, such as
+`v1.0.1-beta.1`, or, when that is not above its latest release, the latest with its last number
+incremented (`v1.0.1-beta.1` to `v1.0.1-beta.2`, `v1.2.0-rc.1` to `v1.2.0-rc.2`; a suffix that does
+not end in a number gets `.1`).
 
 ### How the range changes
 

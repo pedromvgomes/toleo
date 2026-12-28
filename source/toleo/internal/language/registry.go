@@ -40,6 +40,19 @@ func Admits(name string, fsys fs.FS, dir string, r Require, version string) (boo
 	return a.Admits(fsys, dir, r, version)
 }
 
+// RequiresPrerelease asks the loader of a language whether r, a requirement of
+// the module in dir, needs a pre-release once it is pinned to version, a
+// pre-release. A language whose loader is no [PrereleaseRequirer], or that has
+// no loader, pins the exact version, so there every requirement does.
+func RequiresPrerelease(name string, fsys fs.FS, dir string, r Require, version string) (bool, error) {
+	l, _ := LoaderFor(name)
+	p, ok := l.(PrereleaseRequirer)
+	if !ok {
+		return true, nil
+	}
+	return p.RequiresPrerelease(fsys, dir, r, version)
+}
+
 // ExcludedRequires asks the loader of a language which requirements of
 // packages that are no modules exclude a released version, as
 // [Excluder.ExcludedRequires] lists them. A language whose loader is no
