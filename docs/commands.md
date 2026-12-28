@@ -247,11 +247,13 @@ module's `CHANGELOG.md` as its notes, and publishes a draft one, so a draft is n
 
 A pre-release, or a stable version of an older line (one below a tagged stable version of its
 module), that has no tag yet is refused with the code `ship-contract` while `toleo-ship.yml`
-names a scaffold contract below 3, or none: by a bare run, `--plan` and `--assets`, with
-`--dry-run` too, before anything is tagged, and under `--module` only for that module. The file is
-read at HEAD, not at the release commit, so a later commit that brings it up to date lets the
-pipeline run again. `--finalize`, `--verify-only` and `--cleanup` are never refused this way, nor is
-a repository without that file.
+names a scaffold contract below 3, or none: by a bare run, `--plan` and `--assets`. `--plan` and
+`--assets` also refuse such a version whose tag exists and whose Release is a draft or missing,
+since they hand it to the ship stage. The refusal holds with `--dry-run` too, comes before anything
+is tagged, staged or uploaded, and under `--module` counts only that module. The file is read at
+HEAD, not at the release commit, so a later commit that brings it up to date lets the pipeline run
+again. `--finalize`, `--verify-only` and `--cleanup` are never refused this way, nor is a repository
+without that file.
 
 A module whose tree moved since it was planned, or whose `go.mod` breaks a guardrail, refuses the
 whole release and nothing is tagged. A tag that cannot be created or pushed deletes the tags the run
