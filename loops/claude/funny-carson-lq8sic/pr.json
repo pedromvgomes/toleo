@@ -2226,16 +2226,255 @@
       "severity": "AMBER",
       "test": "TestAnEditSquashedIntoTheReleaseCommitCountsForTheModuleThatOwnsIt",
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        ".github/workflows/toleo.yml:57",
+        ".github/workflows/toleo.yml:66",
+        ".github/workflows/toleo.yml:70",
+        "docs/adr/0028-the-release-pipeline-is-a-job-chain-per-module-over-two-seams.md:39-41",
+        "source/toleo/internal/publish/publish.go:327-341",
+        "source/toleo/internal/publish/tag.go:266-276"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "A commit on the release pull request edits `.toleo/release.yaml` (read from the commit at history.go:150) to add `written: - path: libs/x/x.go` with no blob, and also changes `libs/x/x.go`. libs/x is neither released nor skipped by the plan. Collect calls LeaveOutReleaseWrites, then releaseWrites: w.Blob is empty, the path exists in the tree, so it is appended and deleted from the commit's Files. plan.touches then finds nothing for libs/x. changedNotPlanned reports nothing, planInvalid accepts the entry, treeDrift only looks at released modules, and later runs of `toleo release` never propose libs/x for that change.",
+        "fingerprint": "d112071d5f51",
+        "issue": "An entry under `written` without a `blob` is trusted for any path, not only for a lockfile. The documentation and planfile.Written say the hash is empty only for a lockfile, but releaseWrites never checks the file name, and planfile.Validate only rejects duplicate paths. A source file listed without a hash is therefore removed from that commit's files. The module that owns it silently stops counting as changed in `status`, `check --strict` / `check --release` (changed-not-planned) and the next `toleo release`, and the change gets no release-note entry. The writer already needs to be able to push a commit to the release branch, so the gain is concealment from the check, not new access. The question is whether the gap should be closed where the plan is validated.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/history/history.go",
+        "reviewed_head": "af867cc03b3f0234d93ef13fa89e87f00f24c7df",
+        "roots": [
+          5072834155
+        ],
+        "severity": "AMBER",
+        "start_line": 158
+      },
+      "fingerprint": "d112071d5f51",
+      "fix_files": [],
+      "gap_because": "No small change removes the gap. The proposed file-name rule in planfile.Validate and releaseWrites is a guard around it: the author can add the file's own blob hash and get the same result. Only re-running the release to reproduce the list would prove it, which is a new mechanism. Lockfiles must stay hash-less because a package manager may rewrite them on the release branch.",
+      "harm": "security",
+      "issue": null,
+      "lands_on": {
+        "commit": "716fd128f2717fde3470c7307dace14c7ea1dffe",
+        "fingerprints": [
+          "5746227e3d7e",
+          "7c0373bb74a4"
+        ]
+      },
+      "line": 158,
+      "loses": null,
+      "needs": null,
+      "no_gain": true,
+      "no_gain_because": "The plan is written by the author of a pull request from a branch of the same repository (.github/workflows/toleo.yml:57), so the input needs push access to this repository, and a merge for the effect to last. The failure gives a green `check --release` and a change that ships without a changelog line, in the same repository. The same access already gives both. The check runs through the install action in the pull request's own tree (.github/workflows/toleo.yml:66), and ADR 0028 names review of that tree as the trust boundary, so the author can make the check pass anyway. The author also writes the plan's tree hash that drift compares against (publish.go:330-338) and the CHANGELOG.md section used as release notes (tag.go:267-272), so they can already plan the module with notes that omit the change. No other tenant, user, host or credential scope is reached, and the reviewer sees the source change and the `written` entry in the same diff.",
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 4,
+      "path": "source/toleo/internal/history/history.go",
+      "reachable_by": null,
+      "reason": "The behaviour is as described: releaseWrites (source/toleo/internal/history/history.go:158-171) accepts any existing path listed without a blob. No ordinary run gets there. writtenOutside omits the hash only for files first staged by a Seal stage, and those stages return only go.sum files and TypeScript lockfiles. A hash-less source file therefore has to be typed into the plan by hand, on a branch of this repository, in the same commit that changes the file. Whoever can do that and get it merged already holds what it yields. No route without a deliberate writer was found: reverting or re-committing a plan toleo wrote only leaves out lockfiles, which docs/versioning.md documents.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:trust-boundary",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        ".github/workflows/toleo.yml:57",
+        ".github/workflows/toleo.yml:66",
+        ".github/workflows/toleo.yml:70",
+        "docs/adr/0028-the-release-pipeline-is-a-job-chain-per-module-over-two-seams.md:39-41",
+        "source/toleo/internal/publish/publish.go:327-341",
+        "source/toleo/internal/publish/tag.go:266-276"
+      ],
+      "finding": {
+        "category": "security:trust-boundary",
+        "failure_scenario": "Entry point: `toleo check --release` in .github/workflows/toleo.yml:70, run on a release pull request. The author pushes to the release branch, or amends its commit, changing `libs/x/x.go` in module `libs/x`, which the plan neither releases nor skips. In the same commit they add `written: [{path: libs/x/x.go}]` to `.toleo/release.yaml`. `releaseWrites` sees the path in the tree, skips the blob comparison because `Blob` is empty, and returns it. `LeaveOutReleaseWrites` deletes it from the commit's Files, so `plan.touches` is false and `libs/x` is not Changed. `Validate` accepts the entry, and `treeDrift` looks only at released modules, so the check prints ok. At the origin base the same commit was reported as `changed-not-planned`, and even a `skipped` entry left the change to be proposed by the next release. Here it stays hidden after the merge until an unrelated change releases `libs/x`, whose tag then contains `x.go` with no mention in the notes.",
+        "fingerprint": "b130a1c1a9dc",
+        "issue": "The `written` list of `.toleo/release.yaml` is trusted to say which files of a commit do not count as changes, but its content comes from whoever wrote the pull request. Nothing checks that the release really wrote those files. An entry without `blob` hides any path that exists, not only a lockfile as docs/versioning.md says. An entry with `blob` is satisfied by the author hashing their own file. `planfile.Validate` rejects only duplicate paths. So the content under review can switch off `changed-not-planned` for a module with a green `toleo check --release`. After the merge, `status` and `release` never report that change either, and the module's next tag ships it with no changelog line. This weakens THREAT_MODEL.md asset 4 (a tag holds what its merged release pull request showed) and its rule that a change under review is untrusted. The writer needs push access to a branch of the repository and still needs the pull request merged, and a reviewer can see the raw diff, hence AMBER. The owner should decide whether to close the gap where the list is read.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/history/history.go",
+        "reviewed_head": "af867cc03b3f0234d93ef13fa89e87f00f24c7df",
+        "roots": [
+          5072834163
+        ],
+        "severity": "AMBER",
+        "start_line": 158
+      },
+      "fingerprint": "b130a1c1a9dc",
+      "fix_files": [],
+      "gap_because": "The list is a record inside the content under review, so any rule on its names or hashes is a guard its author can satisfy, such as by hashing their own file. Limiting paths to known manifests and lockfiles still leaves those files open and adds a per-language list to maintain. Proving the list needs the release recomputed inside `check`, a new mechanism out of proportion to a change the reviewer already sees in the diff.",
+      "harm": "security",
+      "issue": null,
+      "lands_on": {
+        "commit": "716fd128f2717fde3470c7307dace14c7ea1dffe",
+        "fingerprints": [
+          "5746227e3d7e",
+          "7c0373bb74a4"
+        ]
+      },
+      "line": 158,
+      "loses": null,
+      "needs": null,
+      "no_gain": true,
+      "no_gain_because": "The writer is the author of a same-repository release pull request (.github/workflows/toleo.yml:57; forks are excluded there). The input needs push access to this repository, plus a reviewed merge for anything after the check. The failure gives a silent changed-not-planned check, and later a tag whose notes omit a change that the merged diff showed. The same capability on the same repository already gives that. The check is installed by the action in the pull request's own tree (.github/workflows/toleo.yml:66), and ADR 0028 makes review of that tree, not the check, the boundary. The plan's tree hash (publish.go:330-338) and the notes in CHANGELOG.md (tag.go:267-272) are the author's text too, so the module can be released directly with notes that leave the change out. No secret, token or write permission is gained.",
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 4,
+      "path": "source/toleo/internal/history/history.go",
+      "reachable_by": null,
+      "reason": "The behaviour is as described, with or without a blob: the `written` list is taken from the commit under review, and nothing proves the release wrote those files. It takes a plan edited by hand on a branch of this repository, since toleo itself lists only files it wrote, with a hash for everything but lockfiles. The writer gains nothing beyond what pushing that branch and having it merged already gives. docs/THREAT_MODEL.md is changed by this branch, so this decision does not rest on it.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:secret-exposure",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/release/command.go:319-326",
+        "source/toleo/internal/output/redact.go:9-12",
+        "source/toleo/internal/output/redact_test.go:7-16",
+        "source/toleo/internal/language/golang/tidy.go:282"
+      ],
+      "finding": {
+        "category": "security:secret-exposure",
+        "failure_scenario": "A maintainer's `packages/b/package.json` holds `\"x\": \"git+https:\\/\\/user:s3cret@example.com\\/x.git\"`, as serializers that escape slashes write it, within three lines of the `version` or sibling range the release edits. `toleo release --dry-run` builds the diff in `reportOf` (source/toleo/internal/release/command.go:320), whose context lines include that dependency, and calls `RedactURLs` at line 325. `urlWithHost` needs `://`, the text has `:\\/\\/`, and `encodedURL` needs `%3A%2F%2F`, so neither matches and `user:s3cret` is printed. I found no manifest written this way in the tree; the input is a repository's own package.json. The origin base printed these diffs with no redaction, so the same input already leaked there.",
+        "fingerprint": "b1f74e1b3a0c",
+        "issue": "`RedactURLs` is now applied to raw JSON and YAML diffs, but it matches only a literal `://` or its percent-encoded form. JSON may also write a URL as `https:\\/\\/...`, which npm and yarn read as the same URL. Such a URL passes through unredacted, so its credential is printed by `toleo release --dry-run` and its `--json` output. THREAT_MODEL.md says credentials are never output, docs/json.md promises that every URL in the diff is cut to its scheme and host, and the changed threat model names this function as the mechanism. The credential is written by a maintainer who can already read the manifest. What it adds is a copy in terminal output or CI logs, which can have a wider audience than the repository, so the owner should decide whether to close it.",
+        "origin": "preexisting",
+        "path": "source/toleo/internal/output/redact.go",
+        "reviewed_head": "af867cc03b3f0234d93ef13fa89e87f00f24c7df",
+        "roots": [
+          5072834172
+        ],
+        "severity": "AMBER",
+        "start_line": 9
+      },
+      "fingerprint": "b1f74e1b3a0c",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "lands_on": {
+        "commit": "af867cc03b3f0234d93ef13fa89e87f00f24c7df",
+        "fingerprints": [
+          "e433fef2389f"
+        ]
+      },
+      "line": 9,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "A search of the whole repository for `:\\/\\/` and `\\u002f` (code, fixtures, lockfiles, docs) found nothing, and the finding itself reports no such manifest. RedactURLs has two callers. One is the go command's message in tidy.go, which is not JSON-escaped text. The other is the dry-run diff in release/command.go, whose non-changelog input is the repository's own manifests, lockfiles, go.work, go.sum and plan. An escaped-slash URL holding a credential is a spelling the parser would accept, but nobody ships or documents it. The only person who could write it is the maintainer whose own credential it is; an untrusted party who writes such a URL exposes only a value they already know.",
+      "not_worth_fixing": true,
+      "origin": "preexisting",
+      "outcome": "dismissed",
+      "pass": 4,
+      "path": "source/toleo/internal/output/redact.go",
+      "reachable_by": null,
+      "reason": "RedactURLs does not match `:\\/\\/`, so the mechanics are right, but nothing supplies such a value. The input has to be a package.json, in the repository being released, that holds a credentialed URL with JSON-escaped slashes. The tree has no such file, and no documentation shows one. The forms the managers' manifests and lockfiles hold (npm, yarn v1, berry including percent-encoded archive URLs, pnpm) are all matched and tested.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/language/typescript/pin.go:226-245",
+        "docs/config.md:257-261",
+        "docs/adr/0024-typescript-lockfiles-are-edited-not-regenerated.md:17",
+        "source/toleo/internal/language/typescript/pin_test.go:305-311",
+        "source/toleo/internal/language/typescript/seal_test.go:155"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "The repository root has `workspaces: [\"packages/*\", \"apps/**\"]` and its own package-lock.json. apps/web is itself a workspace root with `workspaces: [\"p/*\"]` and its own package-lock.json. packages/x and apps/web/p/y are TypeScript modules, and both release as 2.0.0 in one run. apps/web/package.json is tracked, is no module, and requires `x: ^1.0.0` and `y: ^1.0.0`. outsiders() returns apps/web once for root `.` (moving x) and once as the root `apps/web` (moving y). Pin (called at release/write.go:204) returns two changes for apps/web/package.json, and staging.add at write.go:540 replaces the first After with the second. The committed manifest keeps `x: ^1.0.0`, while the root package-lock.json entry for apps/web says `^2.0.0`, so the frozen install sees a mismatch, and the output claims x's range was updated.",
+        "fingerprint": "5f4c70222e65",
+        "issue": "outsiders() lists packages per released workspace root and does not drop a directory it already listed under another root. When a package belongs to the globs of two released roots, Pin emits two changes for the same package.json, each computed from the same original bytes. staging.add keeps only the last After, so the first root's range edits are lost. Its rename is still remembered, so Seal edits that root's lockfile. The release commit then holds a lockfile that disagrees with the manifest.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/language/typescript/pin.go",
+        "reviewed_head": "af867cc03b3f0234d93ef13fa89e87f00f24c7df",
+        "roots": [
+          5072834380
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "5f4c70222e65",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 1,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "outsiders() has one caller, session.Pin, which is reached from the release writer and from Loader.ExcludedRequires. I searched the `workspaces` declarations in the TypeScript package's tests, and docs/config.md, docs/versioning.md, ADR 0024 and the published toleo skill, for a workspace root that is also a member of another workspace. I found none: the multi-root fixtures (web and api, and the roots in seal_test.go) are disjoint. The scenario is a configuration the code would accept but nobody ships or documents.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 4,
+      "path": "source/toleo/internal/language/typescript/pin.go",
+      "reachable_by": null,
+      "reason": "outsiders() would list a directory twice when it is both a member of one released workspace and the root of another, and staging.add keeps the last change. That needs one package.json to belong to two workspaces, each with its own lockfile: the outer root's globs cover a directory that itself declares `workspaces` and carries a second lockfile. Nothing in the tree has that layout and no documentation shows it. The documented model gives each package one workspace root, with the lockfile at that root. Repositories with several separate workspaces are supported, and there each directory is listed once.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "category": "performance",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "2df0028452bd",
+      "fix_files": [],
+      "line": 144,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 4,
+      "path": "source/toleo/internal/history/history.go",
+      "reason": "",
+      "severity": "GREEN"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "af867cc03b3f0234d93ef13fa89e87f00f24c7df",
-    "pass": 4,
-    "review_base": "92dd60449bdfdc5597d2eb0f16db43f8edd95dfb",
-    "started": "2026-12-28T10:28:41Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "5b9156237ada75bb4fb695c519b72c43f8aef2e2",
   "phase": "pr",
   "steps": [
@@ -2319,6 +2558,30 @@
       ],
       "pass": 3,
       "recorded": "2026-12-28T10:23:25Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "ed2207345aa1574aec8d7946682998355d230699"
+      ],
+      "fingerprints": [
+        "5f4c70222e65",
+        "b130a1c1a9dc",
+        "b1f74e1b3a0c",
+        "d112071d5f51"
+      ],
+      "head_after": "ed2207345aa1574aec8d7946682998355d230699",
+      "head_before": "af867cc03b3f0234d93ef13fa89e87f00f24c7df",
+      "other_commits": [
+        {
+          "commit": "ed2207345aa1574aec8d7946682998355d230699",
+          "reason": "The security scan in CI refused SHA-1 in the in-memory git fake; test code only"
+        }
+      ],
+      "pass": 4,
+      "recorded": "2026-12-28T10:31:06Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
