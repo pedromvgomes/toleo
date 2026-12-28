@@ -1,0 +1,1013 @@
+{
+  "branch": "claude/funny-carson-lq8sic",
+  "carried_in": [
+    {
+      "finding": {
+        "category": "correctness",
+        "confidence": "medium",
+        "corroboration": 1,
+        "end_line": 148,
+        "evidence": "2. Run `npm dedupe`. It gives a package that lists `x` in its `dependencies` a copy of its own.",
+        "failure_scenario": "libs/x is at 1.9.0, packages/web requires x ~1.5.0 (copy 1.5.x in packages/web/node_modules/x), and packages/web/node_modules/a requires x ^1.0.0. Releasing x as 2.0.0 stops and names a. The user follows the steps: web requires ^1.9.0, then npm install and npm dedupe. Because ^1.0.0 admits 1.9.0, a resolves to the workspace link and gets no copy, and `npm ls --all` is clean. The user reruns the release of x 2.0.0. sealNPM finds no copy at or above packages/web, strandedNPM reports nothing because copies is empty (lock_npm.go:117), and the lockfile leaves a on x 2.0.0, which ^1.0.0 excludes.",
+        "fingerprint": "38f5f5db3a3b",
+        "id": "f2",
+        "issue": "The documented fix does not give the other package a copy of its own when that package's range admits the workspace's current x. npm then resolves the package to the workspace link, and `npm ls` reports nothing invalid. The next `toleo release` no longer sees a copy, so the refusal disappears while the conflict remains, and the package silently gets the excluded version. Following the instructions turns a detected error into the undetected one the section warns about. The error text in lock_npm.go gives the same steps.",
+        "origin": "introduced",
+        "path": "docs/versioning.md",
+        "reviewer": "unified",
+        "severity": "AMBER",
+        "start_line": 146,
+        "suggestion": "Say that a package gets its own copy only when its range excludes the workspace's current version. When the range admits the current version but excludes the planned one, tell the user to update that package first. Make the release check requirements that resolve to the workspace link too, so that following the steps cannot hide the conflict.",
+        "unverified": false
+      },
+      "fingerprint": "38f5f5db3a3b",
+      "outcome": "carried",
+      "reason": "Step 2 says npm dedupe gives any package that lists x in its dependencies a copy of its own. npm nests a copy only when the package's range excludes the version it would otherwise resolve to. After step 1 the packages/web copy is gone, so a package whose ^1.0.0 admits the workspace's current 1.9.0 resolves to the link, and step 3 (npm ls) has nothing invalid to report. On the rerun, sealNPM finds no copy for the moved requirement (lock_npm.go:54-61), so copies is empty and the condition at lock_npm.go:117 can never report. The release of 2.0.0 then succeeds with the conflict still there. The error text at lock_npm.go:71-73 gives the same steps. npm's resolution behaviour is known, not run here.",
+      "redesigned_chain": "f5ea383ca1c7",
+      "tried": [
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness",
+          "commit": "f5ea383ca1c78b596462c44e5fee788b0d950e64",
+          "decision": "fix",
+          "dismissal_check": null,
+          "escalation": null,
+          "evidence": [
+            "source/toleo/internal/language/typescript/lock_npm.go:26-35",
+            "source/toleo/internal/language/typescript/pin.go:234-236",
+            "source/toleo/internal/language/typescript/seal.go:32-36",
+            "source/toleo/internal/language/typescript/lock_yarn.go:160-162"
+          ],
+          "finding": {
+            "category": "correctness",
+            "confidence": "medium",
+            "corroboration": 1,
+            "end_line": 35,
+            "evidence": "\tfor _, r := range in.renames {\n\t\tfields := entry(r.dir)",
+            "failure_scenario": "npm workspace with `x` at 2.0.0, published before as 1.5.0. `packages/app` (a non-module, or a module that did not change) requires `x: ^1.0.0`, so package-lock.json holds `packages/app/node_modules/x` at 1.5.0. A maintainer runs `toleo release` for x 2.1.0. `^1.0.0` excludes 2.1.0, so app is an outsider (pin.go:234) or joins (prepare.go:323), and its specifier becomes `^2.1.0` in package.json and in the lock's `packages/app` entry. The `packages/app/node_modules/x` entry stays at 1.5.0, which `^2.1.0` excludes. `npm ci` on the release branch finds the lockfile out of sync with the manifests, although seal.go:32-33 promises that the frozen install accepts them.",
+            "fingerprint": "2ab00d559d6e",
+            "id": "f1",
+            "issue": "sealNPM only rewrites the specifier strings of the workspace entries. When a requirement that npm had resolved to a registry copy of the sibling is moved onto the workspace version, the nested `<dir>/node_modules/<sibling>` entry stays in package-lock.json. The lockfile then pairs a new range with an old resolved copy that does not satisfy it, so the release pull request carries a lockfile `npm ci` should reject. sealBerry in the same change drops entries nothing resolves to any more; the npm editor has no counterpart. The new join and non-module range updates move exactly the requirements that exclude the workspace version, which are the ones npm resolves from the registry. The npm rejection was not run here, hence medium confidence.",
+            "origin": "introduced",
+            "path": "source/toleo/internal/language/typescript/lock_npm.go",
+            "reviewer": "unified",
+            "severity": "RED",
+            "start_line": 26,
+            "suggestion": "When a rename makes the requirement hold the sibling's workspace version, also delete the `<dir>/node_modules/<name>` entry and the entries nested under it. Handle a hoisted registry copy too, or fail the release with a clear error. Add an npm fixture that starts from a nested registry copy and compare it with npm's own output.",
+            "unverified": false
+          },
+          "fingerprint": "2ab00d559d6e",
+          "fix_files": [
+            "source/toleo/internal/language/typescript/lock_npm.go",
+            "source/toleo/internal/language/typescript/seal.go",
+            "source/toleo/internal/language/typescript/lock_test.go"
+          ],
+          "gap_because": null,
+          "harm": "none",
+          "issue": null,
+          "line": 26,
+          "loses": "The maintainer of an npm workspace: the release pull request carries a package-lock.json that contradicts the manifests, so its frozen install fails or uses the old registry copy of the sibling.",
+          "needs": [],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": false,
+          "origin": "introduced",
+          "outcome": "fixed",
+          "pass": 1,
+          "path": "source/toleo/internal/language/typescript/lock_npm.go",
+          "reachable_by": "docs/versioning.md:122",
+          "reason": "sealNPM (lock_npm.go:26-35) only replaces specifier strings and removes no entry. moveSpecifier moves exactly the requirements that exclude the workspace version, and those are the ones npm resolves to a nested registry copy. The packages/app/node_modules/x entry at 1.5.0 therefore survives next to the new ^2.1.0 specifier, against the promise at seal.go:32-33. sealBerry drops entries left without a descriptor (lock_yarn.go:160-162); the npm editor has no equivalent. No npm fixture under testdata starts from a nested registry copy. That npm ci rejects the result was not run here; if npm accepted it, it would install the old copy the manifest excludes, which is wrong too.",
+          "risk": null,
+          "severity": "RED",
+          "test": "TestSealNPMDropsTheRegistryCopyOfASiblingItsMovedRequirementResolvedTo",
+          "tracked": null
+        },
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness",
+          "check_reason": "Neither needs condition is required: the package left without its x can be a registry copy of another sibling y that depends on x, with web behind on both. Then web's x moves, the copy is dropped, and packages/web/node_modules/y reaches only the workspace link its range excludes (lock_npm.go:47-50 and 56-62, pin.go:185-188). The harm is a silently inconsistent committed package-lock.json.",
+          "commit": "a3e7cce89fe0fe9e6ded63a889b455270ed3f313",
+          "decision": "dismiss",
+          "dismissal_check": "overturn",
+          "escalation": null,
+          "evidence": [
+            "source/toleo/internal/language/typescript/lock_npm.go:41-50",
+            "source/toleo/internal/language/typescript/lock_npm.go:56-62",
+            "source/toleo/internal/language/typescript/testdata/npm-registry/before/package-lock.json:45-64"
+          ],
+          "finding": {
+            "category": "correctness",
+            "confidence": "medium",
+            "corroboration": 1,
+            "end_line": 50,
+            "evidence": "\t\t\t\t\tat := path.Join(r.dir, \"node_modules\", r.name)\n\t\t\t\t\tif _, link := lookup(child(lock, entries, at), \"link\"); !link {\n\t\t\t\t\t\tcopies = append(copies, at)",
+            "failure_scenario": "npm workspace. Sibling module x is at 2.0.0. The root depends on third-party foo@1, so node_modules/foo is foo@1. packages/web requires x \"^1.0.0\" (which excludes the sibling) and foo \"^2.0.0\", and foo@2 itself depends on x \"^1.0.0\". npm places packages/web/node_modules/foo (2.x) next to packages/web/node_modules/x (1.x), and foo resolves its x to that shared copy. `toleo release` releases x 2.1.0 and web joins, so web's requirement moves to ^2.1.0. Session.Seal (seal.go:84) passes that rename to sealNPM, which removes packages/web/node_modules/x. packages/web/node_modules/foo stays in the lockfile with dependencies {x: ^1.0.0}, but walking up from it the only x left is the node_modules/x link at 2.1.0. foo then either loads an incompatible major at run time after install, or npm rejects the lockfile as missing x@1.x. Not run against npm. The placement of the shared copy rests on npm's usual hoisting.",
+            "fingerprint": "e02c70050289",
+            "id": "f1",
+            "issue": "sealNPM deletes the registry copy at <dir>/node_modules/<name> as soon as the workspace package's own requirement moves. It never checks whether another package nested under <dir>/node_modules also resolves to that copy. Such a package is left with no version in the lockfile that satisfies its range, and it resolves to the workspace link at a version outside that range. The release commits a broken package-lock.json. The release leaves the copy in place without this code, so the nested package keeps working.",
+            "origin": "introduced",
+            "path": "source/toleo/internal/language/typescript/lock_npm.go",
+            "reviewer": "unified",
+            "severity": "RED",
+            "start_line": 47,
+            "suggestion": "Before dropping a copy, look for remaining entries under <dir>/node_modules/ (outside the copy) that list the name in dependencies, peerDependencies or optionalDependencies and resolve to it. When there is one, relocate the copy beneath each such dependent (<dependent>/node_modules/<name>, with its nested entries), as npm does, or fail the release with a message. Add a fixture generated by npm for this layout.",
+            "unverified": false
+          },
+          "fingerprint": "e02c70050289",
+          "fix_files": [],
+          "gap_because": null,
+          "harm": "silent",
+          "issue": null,
+          "lands_on": {
+            "commit": "f5ea383ca1c78b596462c44e5fee788b0d950e64",
+            "fingerprints": [
+              "2ab00d559d6e"
+            ]
+          },
+          "line": 47,
+          "loses": null,
+          "needs": [
+            {
+              "condition": "A third-party registry package depends on this repository's own workspace package, at an old range that excludes the sibling's version. Only the workspace package's own requirement is considered when the copy is dropped, so some other package has to require the sibling too.",
+              "line": "source/toleo/internal/language/typescript/lock_npm.go:44"
+            },
+            {
+              "condition": "That third-party package is itself nested under the same workspace package's node_modules, because a conflicting version of it occupies the root. Only a copy at <dir>/node_modules/<name> is dropped, so a hoisted dependent never resolves to it.",
+              "line": "source/toleo/internal/language/typescript/lock_npm.go:47"
+            }
+          ],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": true,
+          "origin": "introduced",
+          "outcome": "fixed",
+          "pass": 2,
+          "path": "source/toleo/internal/language/typescript/lock_npm.go",
+          "reachable_by": null,
+          "reason": "The gap is real in the code: sealNPM drops <dir>/node_modules/<name> looking only at the workspace package's own requirement, and never at another entry that resolves to the copy. The scenario needs two independent unlikely conditions on top of the stale-range layout the function is written for. First, a third-party registry package must itself require this repository's own workspace package, at the range the sibling has already left. Second, that same third-party package must be nested under the very workspace package whose requirement moves, which npm does only when another version of it already occupies the root node_modules. A single hoisted version sits at node_modules/foo, where the root link shadows x, so npm nests foo's x under node_modules/foo and the dropped copy never serves it. The ordinary layout is the npm-registry fixture: the copy is the only entry under packages/web/node_modules and nothing else requires it, so dropping it breaks nothing. The harm is a package-lock.json that npm rejects, or a nested package loading the wrong major: no access is gained and no data is lost. The outcome was not run against npm, by the review or by this triage.",
+          "risk": null,
+          "severity": "RED",
+          "test": "TestSealNPMNestsADroppedCopyBelowThePackagesThatStillNeedIt",
+          "tracked": null
+        },
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness:non-termination",
+          "check_reason": "The nesting worklist is gone at HEAD; strandedNPM only enqueues existing keys and visits each once (lock_npm.go:103-109), and the finding's cyclic lockfile is a test case (lock_test.go:354-364).",
+          "commit": null,
+          "decision": "dismiss",
+          "dismissal_check": "agree",
+          "escalation": null,
+          "evidence": [
+            "source/toleo/internal/language/typescript/lock_npm.go:116-138",
+            "source/toleo/internal/language/typescript/lock_npm.go:67",
+            "source/toleo/internal/language/typescript/seal.go:85-88"
+          ],
+          "finding": {
+            "category": "correctness:non-termination",
+            "confidence": "high",
+            "corroboration": 1,
+            "end_line": 138,
+            "evidence": "\tfor n := 0; n < len(all); n++ {",
+            "failure_scenario": "Trigger: Seal (seal.go:85) runs sealNPM on the workspace's package-lock.json. The lockfile below is finite and valid. Write nm for p/web/node_modules. Every requirement is an exact version, and p/web's requirement on x moves to workspace x 2.1.0.\n- nm/q requires x 1.0.0 and z 3.0.0, with nm/q/node_modules/z = 3.0.0.\n- nm/x = 1.0.0 requires y 2.0.0, w 2.0.0, with nm/x/node_modules/y = 2.0.0 (requires z 1.0.0) and nm/x/node_modules/w = 2.0.0.\n- nm/z = 1.0.0 requires y 1.0.0.\n- nm/y = 1.0.0 requires x 2.0.0, z 2.0.0, with nm/y/node_modules/x = 2.0.0 (requires w 1.0.0) and nm/y/node_modules/z = 2.0.0.\n- nm/w = 1.0.0 requires x 1.0.0.\nDropping nm/x nests x1 (with y2 and w2) under q. y2 needs z1 but sees q's z3, so z1 is nested under y2. z1 needs y1 but sees y2, so y1 (with x2 and z2) is nested under z1. x2 needs w1 but sees x1's w2, so w1 is nested under x2. w1 needs x1 but sees x2, so x1 (with y2 and w2) is nested under w1. y2 needs z1 but now sees y1's z2, so z1 is nested again, and the cycle repeats forever.",
+            "fingerprint": "90ed30dfc55d",
+            "id": "f1",
+            "issue": "The worklist in nested() has no termination guard. Each added placement is appended to `all` and processed again, and a dependency cycle whose members keep shadowing each other nests the same entries ever deeper. The release then hangs while `all`, `after` and the key strings grow until the process runs out of memory. No npm lockfile is written.",
+            "origin": "introduced",
+            "path": "source/toleo/internal/language/typescript/lock_npm.go",
+            "reviewer": "unified",
+            "severity": "RED",
+            "start_line": 116,
+            "suggestion": "Detect recurrence: when the entry about to be nested already occurs among the placement's ancestors for the same requirement chain, stop and return an error that names the packages. sealNPM already returns an error, so nested can too. Add a test with this lockfile.",
+            "unverified": false
+          },
+          "fingerprint": "90ed30dfc55d",
+          "fix_files": [],
+          "gap_because": null,
+          "harm": "none",
+          "issue": null,
+          "lands_on": {
+            "commit": "a3e7cce89fe0fe9e6ded63a889b455270ed3f313",
+            "fingerprints": [
+              "e02c70050289"
+            ]
+          },
+          "line": 116,
+          "loses": null,
+          "needs": [
+            {
+              "condition": "The installed registry packages form a dependency cycle that runs back through the dropped registry copy of the workspace's own package; without a cycle the worklist runs out",
+              "line": "source/toleo/internal/language/typescript/lock_npm.go:123"
+            },
+            {
+              "condition": "Two mutually incompatible versions of each of several cycle members are installed and alternate along the cycle, so each nested entry shadows the version the next one needs; a cycle with one version of each resolves to what is already there and stops",
+              "line": "source/toleo/internal/language/typescript/lock_npm.go:126"
+            },
+            {
+              "condition": "The package that receives the copy already has, in its own node_modules, a different incompatible version of a package the copy needs further down; without that shadow the copy's requirements still resolve to the hoisted entries and nothing more is nested",
+              "line": "source/toleo/internal/language/typescript/lock_npm.go:124"
+            }
+          ],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": true,
+          "origin": "introduced",
+          "outcome": "dismissed",
+          "pass": 4,
+          "path": "source/toleo/internal/language/typescript/lock_npm.go",
+          "reachable_by": null,
+          "reason": "I traced the finding's lockfile by hand and the worklist does not terminate on it, so the defect is real. It needs three independent unlikely conditions at once, though, and its harm is none: the release visibly hangs or dies while computing the lockfile edit, so sealNPM returns nothing and no wrong lockfile is produced. Any one condition alone terminates. A cycle with one version of each package resolves to entries already placed. Alternating versions without a cycle run out. A cycle with alternating versions still finds the hoisted old entries unless something on the new path shadows them.",
+          "risk": null,
+          "severity": "RED",
+          "test": null,
+          "tracked": null
+        },
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness",
+          "check_reason": "Local file: directories are starting points of the walk (lock_npm.go:98-102) and a stranded requirement of one is refused (lock_npm.go:113-119, lock_test.go:344-350).",
+          "commit": null,
+          "decision": "dismiss",
+          "dismissal_check": "agree",
+          "escalation": null,
+          "evidence": [
+            "source/toleo/internal/language/typescript/lock_npm.go:118-120",
+            "source/toleo/internal/language/typescript/lock_npm.go:124-128",
+            "source/toleo/internal/language/typescript/pin.go:227-242"
+          ],
+          "finding": {
+            "category": "correctness",
+            "confidence": "medium",
+            "corroboration": 1,
+            "end_line": 120,
+            "evidence": "\t\tif !strings.Contains(p.key, \"node_modules/\") {\n\t\t\tcontinue\n\t\t}",
+            "failure_scenario": "p/web depends on `file:./vendor/foo`, and vendor/foo is not matched by the `workspaces` globs. The lockfile then has a link to foo plus an entry `p/web/vendor/foo` with `dependencies: {x: ^1.0.0}`, which resolves by the directory walk to p/web/node_modules/x (1.5.0). The release moves p/web's x to ^2.1.0. sealNPM drops p/web/node_modules/x, and nested() skips `p/web/vendor/foo` because its key has no `node_modules/`. foo now resolves to the workspace link node_modules/x at 2.1.0, which ^1.0.0 excludes. Pin does not move foo's specifier either, because outsiders() only lists workspacePackages. Unconfirmed step: that npm hoists foo's x to p/web/node_modules rather than nesting it under vendor/foo.",
+            "fingerprint": "de1e8b8e4590",
+            "id": "f2",
+            "issue": "Entries whose key has no `node_modules/` are all treated as workspace packages. A local `file:` dependency directory that is not a workspace member also has such a key. Its requirements are neither moved by the release nor protected by nesting, so dropping the copy silently leaves it on a sibling version it excludes. `npm ci` then installs an incompatible version for it.",
+            "origin": "introduced",
+            "path": "source/toleo/internal/language/typescript/lock_npm.go",
+            "reviewer": "unified",
+            "severity": "AMBER",
+            "start_line": 118,
+            "suggestion": "Skip only the entries that are workspace packages (the root and those the release or the workspace globs name), and hold every other entry, local directories included, to the nesting rule.",
+            "unverified": false
+          },
+          "fingerprint": "de1e8b8e4590",
+          "fix_files": [],
+          "gap_because": null,
+          "harm": "silent",
+          "issue": null,
+          "lands_on": {
+            "commit": "a3e7cce89fe0fe9e6ded63a889b455270ed3f313",
+            "fingerprints": [
+              "e02c70050289"
+            ]
+          },
+          "line": 118,
+          "loses": null,
+          "needs": [
+            {
+              "condition": "In an npm workspaces repository, a package depends through file: on a local directory that the workspaces globs do not match, so the lockfile has an entry that is neither a workspace package nor under node_modules",
+              "line": "source/toleo/internal/language/typescript/lock_npm.go:118"
+            },
+            {
+              "condition": "That local directory itself requires a sibling workspace package at an old registry range that excludes the released version, and resolves it to the very copy the release drops, not to one of its own",
+              "line": "source/toleo/internal/language/typescript/lock_npm.go:126"
+            }
+          ],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": true,
+          "origin": "introduced",
+          "outcome": "dismissed",
+          "pass": 4,
+          "path": "source/toleo/internal/language/typescript/lock_npm.go",
+          "reachable_by": null,
+          "reason": "The skip at lock_npm.go:118 does treat a non-workspace file: directory as a workspace package, so its requirement on the dropped copy is not protected. Reaching that takes two independent unlikely conditions, and the harm is silent: a wrong sibling version with no message. Ordinary installed packages have node_modules/ in their key and are held to the rule. Workspace packages have their requirements moved by the release.",
+          "risk": null,
+          "severity": "AMBER",
+          "test": null,
+          "tracked": null
+        },
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness",
+          "commit": "e290456a274e98cf965462bec2461770a19e496f",
+          "decision": "fix",
+          "dismissal_check": null,
+          "escalation": null,
+          "evidence": [
+            "source/toleo/internal/language/typescript/lock_npm.go:122-135",
+            "source/toleo/internal/language/typescript/edit.go:160",
+            "source/toleo/internal/language/typescript/lock_test.go:321-324"
+          ],
+          "finding": {
+            "category": "correctness",
+            "confidence": "medium",
+            "corroboration": 1,
+            "end_line": 135,
+            "evidence": "\t\tfor _, section := range dependencySections {\n\t\t\tfor _, d := range child(lock, fields, section) {",
+            "failure_scenario": "p/web/node_modules/a is a plugin with `peerDependencies: {x: ^1.0.0}` that resolved to p/web/node_modules/x 1.5.0, and p/web's own x moves to ^2.1.0. nested() writes p/web/node_modules/a/node_modules/x = 1.5.0, as the test case \"once for a dependent and those below it\" expects. After `npm ci`, `npm ls` reports the peer edge as invalid, and a uses x 1.5.0 while its host p/web uses x 2.1.0. A real peer conflict is hidden instead of surfacing. The npm behaviour is from knowledge of arborist's Edge, not from running npm here.",
+            "fingerprint": "e1d4a091d8d4",
+            "id": "f3",
+            "issue": "peerDependencies are handled like ordinary dependencies, so the copy is placed in the node_modules of the package that declares the peer. npm never satisfies a peer from the declaring package's own node_modules: its Edge check reports such an edge as an invalid `PEER LOCAL`. The lockfile therefore records a tree npm considers invalid, and the plugin gets a private instance instead of its host's, with no error from the release.",
+            "origin": "introduced",
+            "path": "source/toleo/internal/language/typescript/lock_npm.go",
+            "reviewer": "unified",
+            "severity": "AMBER",
+            "start_line": 122,
+            "suggestion": "Do not nest for a requirement declared only in peerDependencies. Place the copy beside the declaring package where the tree allows it, or report the conflict. Check the chosen result against `npm ci` and `npm ls`.",
+            "unverified": false
+          },
+          "fingerprint": "e1d4a091d8d4",
+          "fix_files": [
+            "source/toleo/internal/language/typescript/lock_npm.go",
+            "source/toleo/internal/language/typescript/lock_test.go",
+            "docs/config.md"
+          ],
+          "gap_because": null,
+          "harm": "silent",
+          "issue": null,
+          "lands_on": {
+            "commit": "a3e7cce89fe0fe9e6ded63a889b455270ed3f313",
+            "fingerprints": [
+              "e02c70050289"
+            ]
+          },
+          "line": 122,
+          "loses": "Maintainers of an npm workspace whose package uses a third-party plugin with a peer dependency on a sibling. After the release npm ci gives the plugin its own old instance, separate from its host's, so shared state and type identity break, and the lockfile records a tree npm considers invalid. The release says nothing.",
+          "needs": [
+            {
+              "condition": "An installed third-party package declares the released sibling as a peer dependency, at a range that excludes the released version",
+              "line": "source/toleo/internal/language/typescript/lock_npm.go:122"
+            }
+          ],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": false,
+          "origin": "introduced",
+          "outcome": "fixed",
+          "pass": 4,
+          "path": "source/toleo/internal/language/typescript/lock_npm.go",
+          "reachable_by": "source/toleo/internal/language/typescript/seal.go:85",
+          "reason": "nested() walks every section of dependencySections, peerDependencies included (edit.go:160), and places the copy in the node_modules of the package that declares the requirement. For a peer that is the one place npm does not accept: a peer must come from the host, and npm marks one found in the declaring package's own node_modules as invalid (PEER LOCAL). The code certainly writes this tree, and the test case at lock_test.go:321-324 expects it. That npm rejects it is npm's documented peer semantics and arborist's edge check, which I know but did not run here. The plugin silently gets a private second instance while its host uses the released version.",
+          "redesign": true,
+          "risk": null,
+          "severity": "AMBER",
+          "test": "TestSealNPMRefusesToDropACopyAnotherPackageNeeds",
+          "tracked": null
+        },
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness",
+          "check_reason": "It needs a source directory whose name ends in node_modules (lock_npm.go:99); none exists in code, fixtures or docs, and only the released repository's maintainers choose the name.",
+          "commit": null,
+          "decision": "dismiss",
+          "dismissal_check": "agree",
+          "escalation": null,
+          "evidence": [
+            "source/toleo/internal/language/typescript/lock_npm.go:99",
+            "docs/config.md:174",
+            "source/toleo/internal/language/typescript/lock_test.go:303"
+          ],
+          "finding": {
+            "category": "correctness",
+            "confidence": "medium",
+            "corroboration": 1,
+            "end_line": 101,
+            "evidence": "\t\tif !strings.Contains(e.key, \"node_modules/\") {",
+            "failure_scenario": "An npm workspace has the package patched_node_modules/web, which requires x ^1.0.0 and a. Its lockfile holds patched_node_modules/web/node_modules/x at 1.5.0 and patched_node_modules/web/node_modules/a, which requires x ^1.0.0. Releasing libs/x as 2.1.0 moves web's requirement and marks the copy for removal. The key \"patched_node_modules/web\" contains \"node_modules/\", so it is not put in `needed`, and a is never reached. strandedNPM returns nothing, the copy is deleted, and a resolves to x 2.1.0 instead of the release stopping.",
+            "fingerprint": "a6340a1cf449",
+            "id": "f3",
+            "issue": "Workspace packages and local directories are recognised by the absence of the substring \"node_modules/\", not of a path component named node_modules. A workspace directory whose name merely ends in node_modules is skipped as a starting point. Its installed packages are then never visited unless something else requires them, and a stranded requirement below it goes unreported: the copy is dropped silently. The trigger is an unusual directory name; I found no such directory in the tree's fixtures.",
+            "origin": "introduced",
+            "path": "source/toleo/internal/language/typescript/lock_npm.go",
+            "reviewer": "unified",
+            "severity": "AMBER",
+            "start_line": 99,
+            "suggestion": "Match a whole path component: `!strings.Contains(\"/\"+e.key, \"/node_modules/\")`.",
+            "unverified": false
+          },
+          "fingerprint": "a6340a1cf449",
+          "fix_files": [],
+          "gap_because": null,
+          "harm": "silent",
+          "issue": null,
+          "lands_on": {
+            "commit": "e290456a274e98cf965462bec2461770a19e496f",
+            "fingerprints": [
+              "e1d4a091d8d4"
+            ]
+          },
+          "line": 99,
+          "loses": null,
+          "needs": null,
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": "Searched the repository's non-ignored, non-hidden files (code, fixtures, documentation) for any path component that ends in node_modules with something before it, and found none. The documented module directories are of the form libs/foo, and the fixtures use packages/, libs/, p/ and examples/. No untrusted party supplies the directory name: it is the layout of the maintainer's own workspace.",
+          "not_worth_fixing": true,
+          "origin": "introduced",
+          "outcome": "dismissed",
+          "pass": 5,
+          "path": "source/toleo/internal/language/typescript/lock_npm.go",
+          "reachable_by": null,
+          "reason": "The substring test does misread a directory whose name ends in node_modules, but only a workspace package or local directory below a directory with such a name triggers it. That is not a name an ordinary user gives a source directory, and nothing in the tree or the documentation uses or suggests one. Whoever chose the name would affect only their own repository's release.",
+          "risk": null,
+          "severity": "AMBER",
+          "test": null,
+          "tracked": null
+        },
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness",
+          "commit": null,
+          "decision": "fix",
+          "dismissal_check": null,
+          "escalation": null,
+          "evidence": [
+            "source/toleo/internal/language/typescript/lock_npm.go:34-39",
+            "source/toleo/internal/language/typescript/lock_npm.go:56-58",
+            "source/toleo/internal/language/typescript/lock_npm.go:113-119",
+            "source/toleo/internal/language/typescript/pin.go:309-326"
+          ],
+          "finding": {
+            "category": "correctness",
+            "confidence": "medium",
+            "corroboration": 1,
+            "end_line": 119,
+            "evidence": "\t\t\t\tif spec, _ := stringValue(lock, d.val); copies[at] && !moved[d.val] && !holdsNPM(spec, versions[d.key]) {",
+            "failure_scenario": "In an npm workspace, libs/x is at 1.9.0 and linked at node_modules/x. The registry package node_modules/a has dependencies {\"x\":\"^1.0.0\"}, so npm resolves it to that link and there is no copy. `toleo release` releases libs/x as 2.0.0 and calls session.Seal (internal/release/write.go:254), then sealNPM. libs/x's version is set to 2.0.0 and `copies` is empty. In strandedNPM, resolveNPM returns \"node_modules/x\" for a, so copies[at] is false and nothing is reported. The release succeeds with a, which requires ^1.0.0, resolving to x 2.0.0.",
+            "fingerprint": "bc80a98e2d13",
+            "id": "f1",
+            "issue": "The stranded check only looks at requirements that resolve to a dropped registry copy. A third-party package whose requirement resolves to the workspace link itself (node_modules/x) is followed but never judged, although the release changes the version behind that link as well. The release then writes a package-lock.json in which an installed package gets a version its range excludes. That is the silent outcome this check exists to stop, and the only difference is that the package was linked rather than using a copy. The people who install the workspace get an incompatible dependency with no error from toleo. The step not confirmed by running it is that npm ci accepts the lockfile silently; the change's own comments and docs say it can.",
+            "origin": "preexisting",
+            "path": "source/toleo/internal/language/typescript/lock_npm.go",
+            "reviewer": "unified",
+            "severity": "AMBER",
+            "start_line": 117,
+            "suggestion": "Also judge requirements of entries in a node_modules that resolve to the link of a releasing unit, when they held the unit's old version and exclude the planned one. Report them with a message that fits a linked package.",
+            "unverified": false
+          },
+          "fingerprint": "bc80a98e2d13",
+          "fix_files": [
+            "source/toleo/internal/language/typescript/lock_npm.go",
+            "source/toleo/internal/language/typescript/lock_test.go",
+            "docs/versioning.md",
+            "docs/config.md"
+          ],
+          "gap_because": null,
+          "harm": "silent",
+          "issue": null,
+          "lands_on": {
+            "commit": "e290456a274e98cf965462bec2461770a19e496f",
+            "fingerprints": [
+              "e1d4a091d8d4"
+            ]
+          },
+          "line": 117,
+          "loses": "The people who install the released npm workspace: an installed package runs against a version of the workspace's x that its range excludes, and toleo reports nothing to the maintainer.",
+          "needs": [
+            {
+              "condition": "an installed package that is not part of the workspace itself requires a package of the workspace",
+              "line": "source/toleo/internal/language/typescript/lock_npm.go:117"
+            }
+          ],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": false,
+          "origin": "preexisting",
+          "outcome": "carried",
+          "pass": 5,
+          "path": "source/toleo/internal/language/typescript/lock_npm.go",
+          "reachable_by": "source/toleo/internal/language/typescript/seal.go:80",
+          "reason": "The scenario follows from the code. sealNPM sets the linked unit's version to the planned one (lock_npm.go:34-39). strandedNPM resolves the third-party requirement to node_modules/x, which is the link and never in copies (lock_npm.go:56-58), so the condition at lock_npm.go:117 is false and nothing is reported. The Pin stage does not cover it either: it moves only requirements of workspace packages (pin.go:309-326). The lockfile is therefore written with an installed package resolving to a version its range excludes. Whether npm ci accepts that lockfile silently was not run. If it refused, the release would still have written a lockfile that cannot be installed, so the defect stands either way.",
+          "risk": null,
+          "severity": "AMBER",
+          "test": null,
+          "tracked": null
+        }
+      ]
+    },
+    {
+      "finding": {
+        "category": "correctness",
+        "confidence": "medium",
+        "corroboration": 1,
+        "end_line": 119,
+        "evidence": "\t\t\t\tif spec, _ := stringValue(lock, d.val); copies[at] && !moved[d.val] && !holdsNPM(spec, versions[d.key]) {",
+        "failure_scenario": "In an npm workspace, libs/x is at 1.9.0 and linked at node_modules/x. The registry package node_modules/a has dependencies {\"x\":\"^1.0.0\"}, so npm resolves it to that link and there is no copy. `toleo release` releases libs/x as 2.0.0 and calls session.Seal (internal/release/write.go:254), then sealNPM. libs/x's version is set to 2.0.0 and `copies` is empty. In strandedNPM, resolveNPM returns \"node_modules/x\" for a, so copies[at] is false and nothing is reported. The release succeeds with a, which requires ^1.0.0, resolving to x 2.0.0.",
+        "fingerprint": "bc80a98e2d13",
+        "id": "f1",
+        "issue": "The stranded check only looks at requirements that resolve to a dropped registry copy. A third-party package whose requirement resolves to the workspace link itself (node_modules/x) is followed but never judged, although the release changes the version behind that link as well. The release then writes a package-lock.json in which an installed package gets a version its range excludes. That is the silent outcome this check exists to stop, and the only difference is that the package was linked rather than using a copy. The people who install the workspace get an incompatible dependency with no error from toleo. The step not confirmed by running it is that npm ci accepts the lockfile silently; the change's own comments and docs say it can.",
+        "origin": "preexisting",
+        "path": "source/toleo/internal/language/typescript/lock_npm.go",
+        "reviewer": "unified",
+        "severity": "AMBER",
+        "start_line": 117,
+        "suggestion": "Also judge requirements of entries in a node_modules that resolve to the link of a releasing unit, when they held the unit's old version and exclude the planned one. Report them with a message that fits a linked package.",
+        "unverified": false
+      },
+      "fingerprint": "bc80a98e2d13",
+      "outcome": "carried",
+      "reason": "The scenario follows from the code. sealNPM sets the linked unit's version to the planned one (lock_npm.go:34-39). strandedNPM resolves the third-party requirement to node_modules/x, which is the link and never in copies (lock_npm.go:56-58), so the condition at lock_npm.go:117 is false and nothing is reported. The Pin stage does not cover it either: it moves only requirements of workspace packages (pin.go:309-326). The lockfile is therefore written with an installed package resolving to a version its range excludes. Whether npm ci accepts that lockfile silently was not run. If it refused, the release would still have written a lockfile that cannot be installed, so the defect stands either way.",
+      "redesigned_chain": "f5ea383ca1c7",
+      "tried": [
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness",
+          "commit": "f5ea383ca1c78b596462c44e5fee788b0d950e64",
+          "decision": "fix",
+          "dismissal_check": null,
+          "escalation": null,
+          "evidence": [
+            "source/toleo/internal/language/typescript/lock_npm.go:26-35",
+            "source/toleo/internal/language/typescript/pin.go:234-236",
+            "source/toleo/internal/language/typescript/seal.go:32-36",
+            "source/toleo/internal/language/typescript/lock_yarn.go:160-162"
+          ],
+          "finding": {
+            "category": "correctness",
+            "confidence": "medium",
+            "corroboration": 1,
+            "end_line": 35,
+            "evidence": "\tfor _, r := range in.renames {\n\t\tfields := entry(r.dir)",
+            "failure_scenario": "npm workspace with `x` at 2.0.0, published before as 1.5.0. `packages/app` (a non-module, or a module that did not change) requires `x: ^1.0.0`, so package-lock.json holds `packages/app/node_modules/x` at 1.5.0. A maintainer runs `toleo release` for x 2.1.0. `^1.0.0` excludes 2.1.0, so app is an outsider (pin.go:234) or joins (prepare.go:323), and its specifier becomes `^2.1.0` in package.json and in the lock's `packages/app` entry. The `packages/app/node_modules/x` entry stays at 1.5.0, which `^2.1.0` excludes. `npm ci` on the release branch finds the lockfile out of sync with the manifests, although seal.go:32-33 promises that the frozen install accepts them.",
+            "fingerprint": "2ab00d559d6e",
+            "id": "f1",
+            "issue": "sealNPM only rewrites the specifier strings of the workspace entries. When a requirement that npm had resolved to a registry copy of the sibling is moved onto the workspace version, the nested `<dir>/node_modules/<sibling>` entry stays in package-lock.json. The lockfile then pairs a new range with an old resolved copy that does not satisfy it, so the release pull request carries a lockfile `npm ci` should reject. sealBerry in the same change drops entries nothing resolves to any more; the npm editor has no counterpart. The new join and non-module range updates move exactly the requirements that exclude the workspace version, which are the ones npm resolves from the registry. The npm rejection was not run here, hence medium confidence.",
+            "origin": "introduced",
+            "path": "source/toleo/internal/language/typescript/lock_npm.go",
+            "reviewer": "unified",
+            "severity": "RED",
+            "start_line": 26,
+            "suggestion": "When a rename makes the requirement hold the sibling's workspace version, also delete the `<dir>/node_modules/<name>` entry and the entries nested under it. Handle a hoisted registry copy too, or fail the release with a clear error. Add an npm fixture that starts from a nested registry copy and compare it with npm's own output.",
+            "unverified": false
+          },
+          "fingerprint": "2ab00d559d6e",
+          "fix_files": [
+            "source/toleo/internal/language/typescript/lock_npm.go",
+            "source/toleo/internal/language/typescript/seal.go",
+            "source/toleo/internal/language/typescript/lock_test.go"
+          ],
+          "gap_because": null,
+          "harm": "none",
+          "issue": null,
+          "line": 26,
+          "loses": "The maintainer of an npm workspace: the release pull request carries a package-lock.json that contradicts the manifests, so its frozen install fails or uses the old registry copy of the sibling.",
+          "needs": [],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": false,
+          "origin": "introduced",
+          "outcome": "fixed",
+          "pass": 1,
+          "path": "source/toleo/internal/language/typescript/lock_npm.go",
+          "reachable_by": "docs/versioning.md:122",
+          "reason": "sealNPM (lock_npm.go:26-35) only replaces specifier strings and removes no entry. moveSpecifier moves exactly the requirements that exclude the workspace version, and those are the ones npm resolves to a nested registry copy. The packages/app/node_modules/x entry at 1.5.0 therefore survives next to the new ^2.1.0 specifier, against the promise at seal.go:32-33. sealBerry drops entries left without a descriptor (lock_yarn.go:160-162); the npm editor has no equivalent. No npm fixture under testdata starts from a nested registry copy. That npm ci rejects the result was not run here; if npm accepted it, it would install the old copy the manifest excludes, which is wrong too.",
+          "risk": null,
+          "severity": "RED",
+          "test": "TestSealNPMDropsTheRegistryCopyOfASiblingItsMovedRequirementResolvedTo",
+          "tracked": null
+        },
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness",
+          "check_reason": "Neither needs condition is required: the package left without its x can be a registry copy of another sibling y that depends on x, with web behind on both. Then web's x moves, the copy is dropped, and packages/web/node_modules/y reaches only the workspace link its range excludes (lock_npm.go:47-50 and 56-62, pin.go:185-188). The harm is a silently inconsistent committed package-lock.json.",
+          "commit": "a3e7cce89fe0fe9e6ded63a889b455270ed3f313",
+          "decision": "dismiss",
+          "dismissal_check": "overturn",
+          "escalation": null,
+          "evidence": [
+            "source/toleo/internal/language/typescript/lock_npm.go:41-50",
+            "source/toleo/internal/language/typescript/lock_npm.go:56-62",
+            "source/toleo/internal/language/typescript/testdata/npm-registry/before/package-lock.json:45-64"
+          ],
+          "finding": {
+            "category": "correctness",
+            "confidence": "medium",
+            "corroboration": 1,
+            "end_line": 50,
+            "evidence": "\t\t\t\t\tat := path.Join(r.dir, \"node_modules\", r.name)\n\t\t\t\t\tif _, link := lookup(child(lock, entries, at), \"link\"); !link {\n\t\t\t\t\t\tcopies = append(copies, at)",
+            "failure_scenario": "npm workspace. Sibling module x is at 2.0.0. The root depends on third-party foo@1, so node_modules/foo is foo@1. packages/web requires x \"^1.0.0\" (which excludes the sibling) and foo \"^2.0.0\", and foo@2 itself depends on x \"^1.0.0\". npm places packages/web/node_modules/foo (2.x) next to packages/web/node_modules/x (1.x), and foo resolves its x to that shared copy. `toleo release` releases x 2.1.0 and web joins, so web's requirement moves to ^2.1.0. Session.Seal (seal.go:84) passes that rename to sealNPM, which removes packages/web/node_modules/x. packages/web/node_modules/foo stays in the lockfile with dependencies {x: ^1.0.0}, but walking up from it the only x left is the node_modules/x link at 2.1.0. foo then either loads an incompatible major at run time after install, or npm rejects the lockfile as missing x@1.x. Not run against npm. The placement of the shared copy rests on npm's usual hoisting.",
+            "fingerprint": "e02c70050289",
+            "id": "f1",
+            "issue": "sealNPM deletes the registry copy at <dir>/node_modules/<name> as soon as the workspace package's own requirement moves. It never checks whether another package nested under <dir>/node_modules also resolves to that copy. Such a package is left with no version in the lockfile that satisfies its range, and it resolves to the workspace link at a version outside that range. The release commits a broken package-lock.json. The release leaves the copy in place without this code, so the nested package keeps working.",
+            "origin": "introduced",
+            "path": "source/toleo/internal/language/typescript/lock_npm.go",
+            "reviewer": "unified",
+            "severity": "RED",
+            "start_line": 47,
+            "suggestion": "Before dropping a copy, look for remaining entries under <dir>/node_modules/ (outside the copy) that list the name in dependencies, peerDependencies or optionalDependencies and resolve to it. When there is one, relocate the copy beneath each such dependent (<dependent>/node_modules/<name>, with its nested entries), as npm does, or fail the release with a message. Add a fixture generated by npm for this layout.",
+            "unverified": false
+          },
+          "fingerprint": "e02c70050289",
+          "fix_files": [],
+          "gap_because": null,
+          "harm": "silent",
+          "issue": null,
+          "lands_on": {
+            "commit": "f5ea383ca1c78b596462c44e5fee788b0d950e64",
+            "fingerprints": [
+              "2ab00d559d6e"
+            ]
+          },
+          "line": 47,
+          "loses": null,
+          "needs": [
+            {
+              "condition": "A third-party registry package depends on this repository's own workspace package, at an old range that excludes the sibling's version. Only the workspace package's own requirement is considered when the copy is dropped, so some other package has to require the sibling too.",
+              "line": "source/toleo/internal/language/typescript/lock_npm.go:44"
+            },
+            {
+              "condition": "That third-party package is itself nested under the same workspace package's node_modules, because a conflicting version of it occupies the root. Only a copy at <dir>/node_modules/<name> is dropped, so a hoisted dependent never resolves to it.",
+              "line": "source/toleo/internal/language/typescript/lock_npm.go:47"
+            }
+          ],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": true,
+          "origin": "introduced",
+          "outcome": "fixed",
+          "pass": 2,
+          "path": "source/toleo/internal/language/typescript/lock_npm.go",
+          "reachable_by": null,
+          "reason": "The gap is real in the code: sealNPM drops <dir>/node_modules/<name> looking only at the workspace package's own requirement, and never at another entry that resolves to the copy. The scenario needs two independent unlikely conditions on top of the stale-range layout the function is written for. First, a third-party registry package must itself require this repository's own workspace package, at the range the sibling has already left. Second, that same third-party package must be nested under the very workspace package whose requirement moves, which npm does only when another version of it already occupies the root node_modules. A single hoisted version sits at node_modules/foo, where the root link shadows x, so npm nests foo's x under node_modules/foo and the dropped copy never serves it. The ordinary layout is the npm-registry fixture: the copy is the only entry under packages/web/node_modules and nothing else requires it, so dropping it breaks nothing. The harm is a package-lock.json that npm rejects, or a nested package loading the wrong major: no access is gained and no data is lost. The outcome was not run against npm, by the review or by this triage.",
+          "risk": null,
+          "severity": "RED",
+          "test": "TestSealNPMNestsADroppedCopyBelowThePackagesThatStillNeedIt",
+          "tracked": null
+        },
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness:non-termination",
+          "check_reason": "The nesting worklist is gone at HEAD; strandedNPM only enqueues existing keys and visits each once (lock_npm.go:103-109), and the finding's cyclic lockfile is a test case (lock_test.go:354-364).",
+          "commit": null,
+          "decision": "dismiss",
+          "dismissal_check": "agree",
+          "escalation": null,
+          "evidence": [
+            "source/toleo/internal/language/typescript/lock_npm.go:116-138",
+            "source/toleo/internal/language/typescript/lock_npm.go:67",
+            "source/toleo/internal/language/typescript/seal.go:85-88"
+          ],
+          "finding": {
+            "category": "correctness:non-termination",
+            "confidence": "high",
+            "corroboration": 1,
+            "end_line": 138,
+            "evidence": "\tfor n := 0; n < len(all); n++ {",
+            "failure_scenario": "Trigger: Seal (seal.go:85) runs sealNPM on the workspace's package-lock.json. The lockfile below is finite and valid. Write nm for p/web/node_modules. Every requirement is an exact version, and p/web's requirement on x moves to workspace x 2.1.0.\n- nm/q requires x 1.0.0 and z 3.0.0, with nm/q/node_modules/z = 3.0.0.\n- nm/x = 1.0.0 requires y 2.0.0, w 2.0.0, with nm/x/node_modules/y = 2.0.0 (requires z 1.0.0) and nm/x/node_modules/w = 2.0.0.\n- nm/z = 1.0.0 requires y 1.0.0.\n- nm/y = 1.0.0 requires x 2.0.0, z 2.0.0, with nm/y/node_modules/x = 2.0.0 (requires w 1.0.0) and nm/y/node_modules/z = 2.0.0.\n- nm/w = 1.0.0 requires x 1.0.0.\nDropping nm/x nests x1 (with y2 and w2) under q. y2 needs z1 but sees q's z3, so z1 is nested under y2. z1 needs y1 but sees y2, so y1 (with x2 and z2) is nested under z1. x2 needs w1 but sees x1's w2, so w1 is nested under x2. w1 needs x1 but sees x2, so x1 (with y2 and w2) is nested under w1. y2 needs z1 but now sees y1's z2, so z1 is nested again, and the cycle repeats forever.",
+            "fingerprint": "90ed30dfc55d",
+            "id": "f1",
+            "issue": "The worklist in nested() has no termination guard. Each added placement is appended to `all` and processed again, and a dependency cycle whose members keep shadowing each other nests the same entries ever deeper. The release then hangs while `all`, `after` and the key strings grow until the process runs out of memory. No npm lockfile is written.",
+            "origin": "introduced",
+            "path": "source/toleo/internal/language/typescript/lock_npm.go",
+            "reviewer": "unified",
+            "severity": "RED",
+            "start_line": 116,
+            "suggestion": "Detect recurrence: when the entry about to be nested already occurs among the placement's ancestors for the same requirement chain, stop and return an error that names the packages. sealNPM already returns an error, so nested can too. Add a test with this lockfile.",
+            "unverified": false
+          },
+          "fingerprint": "90ed30dfc55d",
+          "fix_files": [],
+          "gap_because": null,
+          "harm": "none",
+          "issue": null,
+          "lands_on": {
+            "commit": "a3e7cce89fe0fe9e6ded63a889b455270ed3f313",
+            "fingerprints": [
+              "e02c70050289"
+            ]
+          },
+          "line": 116,
+          "loses": null,
+          "needs": [
+            {
+              "condition": "The installed registry packages form a dependency cycle that runs back through the dropped registry copy of the workspace's own package; without a cycle the worklist runs out",
+              "line": "source/toleo/internal/language/typescript/lock_npm.go:123"
+            },
+            {
+              "condition": "Two mutually incompatible versions of each of several cycle members are installed and alternate along the cycle, so each nested entry shadows the version the next one needs; a cycle with one version of each resolves to what is already there and stops",
+              "line": "source/toleo/internal/language/typescript/lock_npm.go:126"
+            },
+            {
+              "condition": "The package that receives the copy already has, in its own node_modules, a different incompatible version of a package the copy needs further down; without that shadow the copy's requirements still resolve to the hoisted entries and nothing more is nested",
+              "line": "source/toleo/internal/language/typescript/lock_npm.go:124"
+            }
+          ],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": true,
+          "origin": "introduced",
+          "outcome": "dismissed",
+          "pass": 4,
+          "path": "source/toleo/internal/language/typescript/lock_npm.go",
+          "reachable_by": null,
+          "reason": "I traced the finding's lockfile by hand and the worklist does not terminate on it, so the defect is real. It needs three independent unlikely conditions at once, though, and its harm is none: the release visibly hangs or dies while computing the lockfile edit, so sealNPM returns nothing and no wrong lockfile is produced. Any one condition alone terminates. A cycle with one version of each package resolves to entries already placed. Alternating versions without a cycle run out. A cycle with alternating versions still finds the hoisted old entries unless something on the new path shadows them.",
+          "risk": null,
+          "severity": "RED",
+          "test": null,
+          "tracked": null
+        },
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness",
+          "check_reason": "Local file: directories are starting points of the walk (lock_npm.go:98-102) and a stranded requirement of one is refused (lock_npm.go:113-119, lock_test.go:344-350).",
+          "commit": null,
+          "decision": "dismiss",
+          "dismissal_check": "agree",
+          "escalation": null,
+          "evidence": [
+            "source/toleo/internal/language/typescript/lock_npm.go:118-120",
+            "source/toleo/internal/language/typescript/lock_npm.go:124-128",
+            "source/toleo/internal/language/typescript/pin.go:227-242"
+          ],
+          "finding": {
+            "category": "correctness",
+            "confidence": "medium",
+            "corroboration": 1,
+            "end_line": 120,
+            "evidence": "\t\tif !strings.Contains(p.key, \"node_modules/\") {\n\t\t\tcontinue\n\t\t}",
+            "failure_scenario": "p/web depends on `file:./vendor/foo`, and vendor/foo is not matched by the `workspaces` globs. The lockfile then has a link to foo plus an entry `p/web/vendor/foo` with `dependencies: {x: ^1.0.0}`, which resolves by the directory walk to p/web/node_modules/x (1.5.0). The release moves p/web's x to ^2.1.0. sealNPM drops p/web/node_modules/x, and nested() skips `p/web/vendor/foo` because its key has no `node_modules/`. foo now resolves to the workspace link node_modules/x at 2.1.0, which ^1.0.0 excludes. Pin does not move foo's specifier either, because outsiders() only lists workspacePackages. Unconfirmed step: that npm hoists foo's x to p/web/node_modules rather than nesting it under vendor/foo.",
+            "fingerprint": "de1e8b8e4590",
+            "id": "f2",
+            "issue": "Entries whose key has no `node_modules/` are all treated as workspace packages. A local `file:` dependency directory that is not a workspace member also has such a key. Its requirements are neither moved by the release nor protected by nesting, so dropping the copy silently leaves it on a sibling version it excludes. `npm ci` then installs an incompatible version for it.",
+            "origin": "introduced",
+            "path": "source/toleo/internal/language/typescript/lock_npm.go",
+            "reviewer": "unified",
+            "severity": "AMBER",
+            "start_line": 118,
+            "suggestion": "Skip only the entries that are workspace packages (the root and those the release or the workspace globs name), and hold every other entry, local directories included, to the nesting rule.",
+            "unverified": false
+          },
+          "fingerprint": "de1e8b8e4590",
+          "fix_files": [],
+          "gap_because": null,
+          "harm": "silent",
+          "issue": null,
+          "lands_on": {
+            "commit": "a3e7cce89fe0fe9e6ded63a889b455270ed3f313",
+            "fingerprints": [
+              "e02c70050289"
+            ]
+          },
+          "line": 118,
+          "loses": null,
+          "needs": [
+            {
+              "condition": "In an npm workspaces repository, a package depends through file: on a local directory that the workspaces globs do not match, so the lockfile has an entry that is neither a workspace package nor under node_modules",
+              "line": "source/toleo/internal/language/typescript/lock_npm.go:118"
+            },
+            {
+              "condition": "That local directory itself requires a sibling workspace package at an old registry range that excludes the released version, and resolves it to the very copy the release drops, not to one of its own",
+              "line": "source/toleo/internal/language/typescript/lock_npm.go:126"
+            }
+          ],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": true,
+          "origin": "introduced",
+          "outcome": "dismissed",
+          "pass": 4,
+          "path": "source/toleo/internal/language/typescript/lock_npm.go",
+          "reachable_by": null,
+          "reason": "The skip at lock_npm.go:118 does treat a non-workspace file: directory as a workspace package, so its requirement on the dropped copy is not protected. Reaching that takes two independent unlikely conditions, and the harm is silent: a wrong sibling version with no message. Ordinary installed packages have node_modules/ in their key and are held to the rule. Workspace packages have their requirements moved by the release.",
+          "risk": null,
+          "severity": "AMBER",
+          "test": null,
+          "tracked": null
+        },
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness",
+          "commit": "e290456a274e98cf965462bec2461770a19e496f",
+          "decision": "fix",
+          "dismissal_check": null,
+          "escalation": null,
+          "evidence": [
+            "source/toleo/internal/language/typescript/lock_npm.go:122-135",
+            "source/toleo/internal/language/typescript/edit.go:160",
+            "source/toleo/internal/language/typescript/lock_test.go:321-324"
+          ],
+          "finding": {
+            "category": "correctness",
+            "confidence": "medium",
+            "corroboration": 1,
+            "end_line": 135,
+            "evidence": "\t\tfor _, section := range dependencySections {\n\t\t\tfor _, d := range child(lock, fields, section) {",
+            "failure_scenario": "p/web/node_modules/a is a plugin with `peerDependencies: {x: ^1.0.0}` that resolved to p/web/node_modules/x 1.5.0, and p/web's own x moves to ^2.1.0. nested() writes p/web/node_modules/a/node_modules/x = 1.5.0, as the test case \"once for a dependent and those below it\" expects. After `npm ci`, `npm ls` reports the peer edge as invalid, and a uses x 1.5.0 while its host p/web uses x 2.1.0. A real peer conflict is hidden instead of surfacing. The npm behaviour is from knowledge of arborist's Edge, not from running npm here.",
+            "fingerprint": "e1d4a091d8d4",
+            "id": "f3",
+            "issue": "peerDependencies are handled like ordinary dependencies, so the copy is placed in the node_modules of the package that declares the peer. npm never satisfies a peer from the declaring package's own node_modules: its Edge check reports such an edge as an invalid `PEER LOCAL`. The lockfile therefore records a tree npm considers invalid, and the plugin gets a private instance instead of its host's, with no error from the release.",
+            "origin": "introduced",
+            "path": "source/toleo/internal/language/typescript/lock_npm.go",
+            "reviewer": "unified",
+            "severity": "AMBER",
+            "start_line": 122,
+            "suggestion": "Do not nest for a requirement declared only in peerDependencies. Place the copy beside the declaring package where the tree allows it, or report the conflict. Check the chosen result against `npm ci` and `npm ls`.",
+            "unverified": false
+          },
+          "fingerprint": "e1d4a091d8d4",
+          "fix_files": [
+            "source/toleo/internal/language/typescript/lock_npm.go",
+            "source/toleo/internal/language/typescript/lock_test.go",
+            "docs/config.md"
+          ],
+          "gap_because": null,
+          "harm": "silent",
+          "issue": null,
+          "lands_on": {
+            "commit": "a3e7cce89fe0fe9e6ded63a889b455270ed3f313",
+            "fingerprints": [
+              "e02c70050289"
+            ]
+          },
+          "line": 122,
+          "loses": "Maintainers of an npm workspace whose package uses a third-party plugin with a peer dependency on a sibling. After the release npm ci gives the plugin its own old instance, separate from its host's, so shared state and type identity break, and the lockfile records a tree npm considers invalid. The release says nothing.",
+          "needs": [
+            {
+              "condition": "An installed third-party package declares the released sibling as a peer dependency, at a range that excludes the released version",
+              "line": "source/toleo/internal/language/typescript/lock_npm.go:122"
+            }
+          ],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": false,
+          "origin": "introduced",
+          "outcome": "fixed",
+          "pass": 4,
+          "path": "source/toleo/internal/language/typescript/lock_npm.go",
+          "reachable_by": "source/toleo/internal/language/typescript/seal.go:85",
+          "reason": "nested() walks every section of dependencySections, peerDependencies included (edit.go:160), and places the copy in the node_modules of the package that declares the requirement. For a peer that is the one place npm does not accept: a peer must come from the host, and npm marks one found in the declaring package's own node_modules as invalid (PEER LOCAL). The code certainly writes this tree, and the test case at lock_test.go:321-324 expects it. That npm rejects it is npm's documented peer semantics and arborist's edge check, which I know but did not run here. The plugin silently gets a private second instance while its host uses the released version.",
+          "redesign": true,
+          "risk": null,
+          "severity": "AMBER",
+          "test": "TestSealNPMRefusesToDropACopyAnotherPackageNeeds",
+          "tracked": null
+        },
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness",
+          "commit": null,
+          "decision": "fix",
+          "dismissal_check": null,
+          "escalation": null,
+          "evidence": [
+            "docs/versioning.md:146-151",
+            "source/toleo/internal/language/typescript/lock_npm.go:54-61",
+            "source/toleo/internal/language/typescript/lock_npm.go:71-73",
+            "source/toleo/internal/language/typescript/lock_npm.go:117"
+          ],
+          "finding": {
+            "category": "correctness",
+            "confidence": "medium",
+            "corroboration": 1,
+            "end_line": 148,
+            "evidence": "2. Run `npm dedupe`. It gives a package that lists `x` in its `dependencies` a copy of its own.",
+            "failure_scenario": "libs/x is at 1.9.0, packages/web requires x ~1.5.0 (copy 1.5.x in packages/web/node_modules/x), and packages/web/node_modules/a requires x ^1.0.0. Releasing x as 2.0.0 stops and names a. The user follows the steps: web requires ^1.9.0, then npm install and npm dedupe. Because ^1.0.0 admits 1.9.0, a resolves to the workspace link and gets no copy, and `npm ls --all` is clean. The user reruns the release of x 2.0.0. sealNPM finds no copy at or above packages/web, strandedNPM reports nothing because copies is empty (lock_npm.go:117), and the lockfile leaves a on x 2.0.0, which ^1.0.0 excludes.",
+            "fingerprint": "38f5f5db3a3b",
+            "id": "f2",
+            "issue": "The documented fix does not give the other package a copy of its own when that package's range admits the workspace's current x. npm then resolves the package to the workspace link, and `npm ls` reports nothing invalid. The next `toleo release` no longer sees a copy, so the refusal disappears while the conflict remains, and the package silently gets the excluded version. Following the instructions turns a detected error into the undetected one the section warns about. The error text in lock_npm.go gives the same steps.",
+            "origin": "introduced",
+            "path": "docs/versioning.md",
+            "reviewer": "unified",
+            "severity": "AMBER",
+            "start_line": 146,
+            "suggestion": "Say that a package gets its own copy only when its range excludes the workspace's current version. When the range admits the current version but excludes the planned one, tell the user to update that package first. Make the release check requirements that resolve to the workspace link too, so that following the steps cannot hide the conflict.",
+            "unverified": false
+          },
+          "fingerprint": "38f5f5db3a3b",
+          "fix_files": [
+            "docs/versioning.md",
+            "source/toleo/internal/language/typescript/lock_npm.go"
+          ],
+          "gap_because": null,
+          "harm": "silent",
+          "issue": null,
+          "lands_on": {
+            "commit": "e290456a274e98cf965462bec2461770a19e496f",
+            "fingerprints": [
+              "e1d4a091d8d4"
+            ]
+          },
+          "line": 146,
+          "loses": "A maintainer who follows the documented recovery steps: the refusal goes away without the conflict being solved, and whoever installs the workspace gets a third-party package running against a version of x its range excludes, with no error.",
+          "needs": [
+            {
+              "condition": "an installed package that is not part of the workspace itself requires a package of the workspace",
+              "line": "source/toleo/internal/language/typescript/lock_npm.go:117"
+            }
+          ],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": false,
+          "origin": "introduced",
+          "outcome": "carried",
+          "pass": 5,
+          "path": "docs/versioning.md",
+          "reachable_by": "docs/versioning.md:148",
+          "reason": "Step 2 says npm dedupe gives any package that lists x in its dependencies a copy of its own. npm nests a copy only when the package's range excludes the version it would otherwise resolve to. After step 1 the packages/web copy is gone, so a package whose ^1.0.0 admits the workspace's current 1.9.0 resolves to the link, and step 3 (npm ls) has nothing invalid to report. On the rerun, sealNPM finds no copy for the moved requirement (lock_npm.go:54-61), so copies is empty and the condition at lock_npm.go:117 can never report. The release of 2.0.0 then succeeds with the conflict still there. The error text at lock_npm.go:71-73 gives the same steps. npm's resolution behaviour is known, not run here.",
+          "risk": null,
+          "severity": "AMBER",
+          "test": null,
+          "tracked": null
+        },
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness",
+          "check_reason": "It needs a source directory whose name ends in node_modules (lock_npm.go:99); none exists in code, fixtures or docs, and only the released repository's maintainers choose the name.",
+          "commit": null,
+          "decision": "dismiss",
+          "dismissal_check": "agree",
+          "escalation": null,
+          "evidence": [
+            "source/toleo/internal/language/typescript/lock_npm.go:99",
+            "docs/config.md:174",
+            "source/toleo/internal/language/typescript/lock_test.go:303"
+          ],
+          "finding": {
+            "category": "correctness",
+            "confidence": "medium",
+            "corroboration": 1,
+            "end_line": 101,
+            "evidence": "\t\tif !strings.Contains(e.key, \"node_modules/\") {",
+            "failure_scenario": "An npm workspace has the package patched_node_modules/web, which requires x ^1.0.0 and a. Its lockfile holds patched_node_modules/web/node_modules/x at 1.5.0 and patched_node_modules/web/node_modules/a, which requires x ^1.0.0. Releasing libs/x as 2.1.0 moves web's requirement and marks the copy for removal. The key \"patched_node_modules/web\" contains \"node_modules/\", so it is not put in `needed`, and a is never reached. strandedNPM returns nothing, the copy is deleted, and a resolves to x 2.1.0 instead of the release stopping.",
+            "fingerprint": "a6340a1cf449",
+            "id": "f3",
+            "issue": "Workspace packages and local directories are recognised by the absence of the substring \"node_modules/\", not of a path component named node_modules. A workspace directory whose name merely ends in node_modules is skipped as a starting point. Its installed packages are then never visited unless something else requires them, and a stranded requirement below it goes unreported: the copy is dropped silently. The trigger is an unusual directory name; I found no such directory in the tree's fixtures.",
+            "origin": "introduced",
+            "path": "source/toleo/internal/language/typescript/lock_npm.go",
+            "reviewer": "unified",
+            "severity": "AMBER",
+            "start_line": 99,
+            "suggestion": "Match a whole path component: `!strings.Contains(\"/\"+e.key, \"/node_modules/\")`.",
+            "unverified": false
+          },
+          "fingerprint": "a6340a1cf449",
+          "fix_files": [],
+          "gap_because": null,
+          "harm": "silent",
+          "issue": null,
+          "lands_on": {
+            "commit": "e290456a274e98cf965462bec2461770a19e496f",
+            "fingerprints": [
+              "e1d4a091d8d4"
+            ]
+          },
+          "line": 99,
+          "loses": null,
+          "needs": null,
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": "Searched the repository's non-ignored, non-hidden files (code, fixtures, documentation) for any path component that ends in node_modules with something before it, and found none. The documented module directories are of the form libs/foo, and the fixtures use packages/, libs/, p/ and examples/. No untrusted party supplies the directory name: it is the layout of the maintainer's own workspace.",
+          "not_worth_fixing": true,
+          "origin": "introduced",
+          "outcome": "dismissed",
+          "pass": 5,
+          "path": "source/toleo/internal/language/typescript/lock_npm.go",
+          "reachable_by": null,
+          "reason": "The substring test does misread a directory whose name ends in node_modules, but only a workspace package or local directory below a directory with such a name triggers it. That is not a name an ordinary user gives a source directory, and nothing in the tree or the documentation uses or suggests one. Whoever chose the name would affect only their own repository's release.",
+          "risk": null,
+          "severity": "AMBER",
+          "test": null,
+          "tracked": null
+        }
+      ]
+    }
+  ],
+  "created": "2026-12-28T08:26:15Z",
+  "entries": [],
+  "max": 5,
+  "open": null,
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
