@@ -84,7 +84,8 @@ its secrets to whatever workflow file the branch carries.
   before hotfixes were turned on first gets `pipeline.hotfix` and the file `toleo repo sync` renders from it,
   through a pull request of its own that merges before `toleo release` runs.
 - A repository that lints its workflows with actionlint needs an ignore rule for `cache-mode` and
-  for the concurrency group's `queue` until actionlint accepts those keys, since the workflow is managed and cannot be edited.
+  for the concurrency group's `queue` until actionlint accepts those keys, since the workflow is managed
+  and cannot be edited.
 - A merge made with `GITHUB_TOKEN` starts no workflow, so a person merges the release pull request, or the
   run is started by hand.
 - The default branch's build stage builds older code, so it has to stay able to.
@@ -113,5 +114,9 @@ In a public scratch repository, with a dummy secret in an environment limited to
    files differ from `main`'s, so a hotfix does not need `TOLEO_TOKEN` for that.
 5. **Ruleset on `hotfix/*`: not run.** That it stops an actor who may not bypass it from creating such a
    branch, or pushing to one, is unproven.
-6. **actionlint: fails, with a workaround.** 1.7.12 [rejects `cache-mode`](https://github.com/pedromvgomes/toleo-hotfix-proof/actions/runs/52250086257): `unexpected key
-   "cache-mode" for "job" section`. It passes with `-ignore 'unexpected key "cache-mode" for "job" section'`.
+6. **actionlint: fails, with a workaround.** 1.7.12 [rejects both keys](https://github.com/pedromvgomes/toleo-hotfix-proof/actions/runs/52254783357): `unexpected key
+   "cache-mode" for "job" section` and `unexpected key "queue" for "concurrency" section`. It passes with an
+   `-ignore` for each.
+7. **Queue: passes.** Four runs dispatched into one group with `queue: max` ran one at a time, in order, and
+   none was cancelled: [first](https://github.com/pedromvgomes/toleo-hotfix-proof/actions/runs/52254772131), [second](https://github.com/pedromvgomes/toleo-hotfix-proof/actions/runs/52254774682), [third](https://github.com/pedromvgomes/toleo-hotfix-proof/actions/runs/52254777446) and
+   [fourth](https://github.com/pedromvgomes/toleo-hotfix-proof/actions/runs/52254780441).
