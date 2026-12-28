@@ -115,6 +115,13 @@ would release first, run `toleo release --dry-run --yes --json`: it prints the p
 of every file, the commit and the pull request and changes nothing. `--no-pr` writes the
 release to the working tree and leaves the commit to the caller.
 
+In an npm or yarn workspace, a module whose range excludes a sibling's new version joins the
+release, changed or not and even when `--skip` names it, and its range moves to that version;
+`joined` on a release says which sibling and range made it join. Two lists of the result need a
+look: `updated_ranges` are workspace packages that only had their range moved, and
+`unmet_requirements` are installed packages of an npm workspace that the release leaves on a version
+they exclude. A stable version that requires a sibling's pre-release is refused, in Go modules too.
+
 ### Release notes
 
 Each module's notes are a section of `<folder>/CHANGELOG.md`, written by the release pull
