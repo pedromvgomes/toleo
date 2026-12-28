@@ -264,9 +264,11 @@ A `typescript` module is a package of an npm, pnpm or yarn workspace (yarn v1 or
   become `^1.3.0` and `workspace:^1.3.0`, an exact version stays exact), extends a range that
   excludes that version (see [how the range changes](versioning.md#how-the-range-changes)), and
   edits the lockfile so that `npm ci`, `pnpm install --frozen-lockfile` and
-  `yarn install --immutable` accept the tree. Only the entries of workspace packages change, and
-  no package manager runs: the lockfile is edited, never regenerated. `lerna.json` is ignored, so
-  a lerna repository works when lerna runs on one of the three managers with its own versioning off.
+  `yarn install --immutable` accept the tree. Only the entries of workspace packages change,
+  and an npm or yarn berry lockfile loses the registry copy of a sibling that a moved requirement
+  resolved to. No package manager runs: the lockfile is edited, never regenerated. `lerna.json` is
+  ignored, so a lerna repository works when lerna runs on one of the three managers with its own
+  versioning off.
 - `toleo init` lists the packages that the root's `workspaces` (or `pnpm-workspace.yaml`
   `packages`) globs match.
 

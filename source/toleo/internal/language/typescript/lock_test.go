@@ -1,7 +1,11 @@
 package typescript
 
 import (
+	"bytes"
 	"testing"
+
+	"github.com/pedromvgomes/toleo/internal/config"
+	"github.com/pedromvgomes/toleo/internal/language"
 )
 
 func TestSealPNPMMovesTheSpecifiersOfTheImportersWhateverTheirQuoting(t *testing.T) {
@@ -259,6 +263,35 @@ func TestSealNPMLeavesALockfileWithoutPackagesOrEntriesAlone(t *testing.T) {
 		if err != nil || string(got) != lock {
 			t.Errorf("sealNPM(%s) = %s, %v, want it unchanged", lock, got, err)
 		}
+	}
+}
+
+func TestSealNPMDropsTheRegistryCopyOfASiblingItsMovedRequirementResolvedTo(t *testing.T) {
+	got := releaseStep(t, "npm-registry/before", []language.Unit{
+		{Dir: "packages/code-frame", Name: "@babel/code-frame", Version: "v99.1.0", Distribution: config.DistributionRegistry},
+		{Dir: "packages/web", Name: "web", Version: "v1.0.1", Level: 1, Distribution: config.DistributionRegistry},
+	}, nil)
+	for name, f := range fixture(t, "npm-registry/after") {
+		if g, ok := got[name]; !ok || !bytes.Equal(g.Data, f.Data) {
+			t.Errorf("%s =\n%s\nwant npm's own output\n%s", name, got[name].Data, f.Data)
+		}
+	}
+}
+
+func TestSealNPMKeepsWorkspaceLinksAndTheCopiesOfOtherRequirements(t *testing.T) {
+	in := sealInput{renames: []rename{
+		{dir: ".", name: "x", old: "^1.0.0", new: "^2.1.0"},
+		{dir: "p/a", name: "x", old: "^1.0.0", new: "^2.1.0"},
+		{dir: "p/b", name: "x", old: "^1.0.0", new: "^2.1.0"},
+	}}
+	const before = `{"packages":{"":{"dependencies":{"x":"^1.0.0"}},"node_modules/x":{"resolved":"p/x","link":true},` +
+		`"p/a":{"devDependencies":{"x":"^1.0.0"},"peerDependencies":{"x":"^1.0.0"}},"p/a/node_modules/x":{"version":"1.5.0"},"p/a/node_modules/x/node_modules/y":{"version":"1.0.0"},"p/a/node_modules/xy":{"version":"1.0.0"},` +
+		`"p/b":{"dependencies":{"x":"~1.5.0"}},"p/b/node_modules/x":{"version":"1.5.0"}}}`
+	const want = `{"packages":{"":{"dependencies":{"x":"^2.1.0"}},"node_modules/x":{"resolved":"p/x","link":true},` +
+		`"p/a":{"devDependencies":{"x":"^2.1.0"},"peerDependencies":{"x":"^2.1.0"}},"p/a/node_modules/xy":{"version":"1.0.0"},` +
+		`"p/b":{"dependencies":{"x":"~1.5.0"}},"p/b/node_modules/x":{"version":"1.5.0"}}}`
+	if got, err := sealNPM([]byte(before), in); err != nil || string(got) != want {
+		t.Errorf("sealNPM =\n%s, %v, want\n%s", got, err, want)
 	}
 }
 

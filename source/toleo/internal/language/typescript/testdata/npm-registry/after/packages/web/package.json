@@ -1,0 +1,7 @@
+{
+  "name": "web",
+  "version": "1.0.1",
+  "dependencies": {
+    "@babel/code-frame": "^99.1.0"
+  }
+}

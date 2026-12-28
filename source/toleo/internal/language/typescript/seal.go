@@ -32,9 +32,11 @@ type lockEditor func(lock []byte, in sealInput) ([]byte, error)
 // Seal edits the lockfile of every workspace the release touches so that
 // the manager's frozen install accepts the pinned manifests. It runs once,
 // when the first level holding a TypeScript package is sealed, and returns no
-// change after that. Only the entries of workspace packages change: their
-// versions and the specifiers of their requirements on one another. No
-// package manager runs and nothing is fetched.
+// change after that. The entries of workspace packages change, in their
+// versions and the specifiers of their requirements on one another, and the
+// entry of a registry copy of a sibling goes from an npm or berry lockfile when
+// the requirement that resolved to it moves. No package manager runs and
+// nothing is fetched.
 func (s *session) Seal(level []language.Unit, _ language.Tree) ([]language.Change, error) {
 	if s.sealed || len(supported(level)) == 0 {
 		return nil, nil
