@@ -93,6 +93,11 @@ func managerOf(fsys fs.FS, root string) (string, error) {
 	return "", fmt.Errorf("unrecognised lockfile %s in %s: expected one of %s", found[0], root, strings.Join(lockNames, ", "))
 }
 
+// isYarn reports whether manager is yarn, of either lockfile format.
+func isYarn(manager string) bool {
+	return manager == managerYarn1 || manager == managerYarnBerry
+}
+
 // lockName is the lockfile of a manager.
 func lockName(manager string) string {
 	switch manager {

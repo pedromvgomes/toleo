@@ -255,8 +255,20 @@ func TestSpecifierAdmits(t *testing.T) {
 		{"v1.1.0", "v1.1.0", true},
 		{"v1.1.0", "v1.1.1", false},
 	} {
-		if got := specifierAdmits(c.spec, c.version); got != c.want {
+		if got := specifierAdmits(c.spec, c.version, managerNPM); got != c.want {
 			t.Errorf("specifierAdmits(%q, %q) = %v, want %v", c.spec, c.version, got, c.want)
+		}
+	}
+}
+
+func TestOnlyYarnReadsAnEmptySpecifierAndStarAsRanges(t *testing.T) {
+	for _, m := range managers {
+		fsys := fixture(t, m.dir+"/before")
+		for spec, always := range map[string]bool{"": false, "*": false, "workspace:*": true} {
+			got, err := Loader{}.Admits(fsys, "packages/b", language.Require{Version: spec}, "v2.0.0-rc.1")
+			if want := always || !isYarn(m.manager); err != nil || got != want {
+				t.Errorf("%s: Admits(%q) = %v, %v, want %v", m.dir, spec, got, err, want)
+			}
 		}
 	}
 }

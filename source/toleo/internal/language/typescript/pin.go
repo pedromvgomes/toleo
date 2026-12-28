@@ -59,27 +59,31 @@ func pinSpecifier(spec, version string) string {
 	return strings.TrimSuffix(spec, body) + m[1] + version
 }
 
-// moveSpecifier returns spec changed so that it holds version, as npm and yarn
-// need of a requirement on a sibling: a single version moves as in
+// moveSpecifier returns spec changed so that it holds version, as manager, npm
+// or yarn, needs of a requirement on a sibling: a single version moves as in
 // [pinSpecifier], and a range that excludes version gets the alternative
 // ^version. A last alternative that is a caret on a pre-release is replaced
 // rather than followed, and a stable version drops it when the rest of the
 // range holds the version. Every other byte of the range stays, and a
-// specifier that is not a range is returned as it is.
-func moveSpecifier(spec, version string) string {
+// specifier that is not a range, or that [linksAnything], is returned as it is.
+func moveSpecifier(spec, version, manager string) string {
 	body := strings.TrimPrefix(spec, "workspace:")
 	prefix := strings.TrimSuffix(spec, body)
 	if pinnable.MatchString(body) {
 		return pinSpecifier(spec, version)
 	}
 	r, ok := parseRange(body)
-	if !ok || body == "" || body == "*" {
+	if !ok || linksAnything(spec, manager) {
 		return spec
 	}
 	admits := r.admits(version)
 	// An alternative that bounds nothing keeps npm from holding any
-	// pre-release, whatever is added, and only * links one in a workspace.
+	// pre-release, whatever is added. npm links one to * and yarn only to
+	// workspace:*, so without that protocol yarn needs the version named.
 	if !admits && slices.ContainsFunc(r, func(set []comparator) bool { return len(set) == 0 }) {
+		if prefix == "" && isYarn(manager) {
+			return "^" + version
+		}
 		return prefix + "*"
 	}
 	stable := semver.Prerelease("v"+version) == ""
@@ -87,10 +91,10 @@ func moveSpecifier(spec, version string) string {
 		last := pinnable.FindStringSubmatch(strings.TrimSpace(body[i+2:]))
 		if last != nil && last[1] == "^" && semver.Prerelease("v"+last[2]) != "" {
 			rest := strings.TrimRight(body[:i], " ")
-			if stable && specifierAdmits(rest, version) {
+			if stable && specifierAdmits(rest, version, manager) {
 				// The rest can be a single version, or end in such an
 				// alternative itself.
-				return moveSpecifier(prefix+cmp.Or(rest, "*"), version)
+				return moveSpecifier(prefix+cmp.Or(rest, "*"), version, manager)
 			}
 			return prefix + body[:strings.LastIndex(body, "^")] + "^" + version
 		}
@@ -119,7 +123,7 @@ type sibling struct {
 
 // releasedWorkspace is a workspace holding released packages, by name.
 type releasedWorkspace struct {
-	pnpm     bool
+	manager  string
 	released map[string]sibling
 }
 
@@ -146,7 +150,7 @@ func releasedWorkspaces(fsys fs.FS, versions map[string]string) (map[string]rele
 			if err != nil {
 				return nil, nil, fmt.Errorf("release %s: %w", dir, err)
 			}
-			w = releasedWorkspace{pnpm: manager == managerPNPM, released: map[string]sibling{}}
+			w = releasedWorkspace{manager: manager, released: map[string]sibling{}}
 			out[root] = w
 		}
 		pkg, err := readManifest(fsys, dir)
@@ -173,17 +177,20 @@ type move struct {
 // pnpm workspace, which links a sibling whatever the specifier says.
 func (w releasedWorkspace) moves(pkg manifest, releasing bool) []move {
 	own, _ := pkg.str("name")
-	to := moveSpecifier
-	if w.pnpm {
-		to = pinSpecifier
-	}
+	pnpm := w.manager == managerPNPM
 	var out []move
 	for _, d := range pkg.deps() {
 		s, ok := w.released[d.name]
-		if !ok || d.name == own || !releasing && (w.pnpm || specifierAdmits(d.spec, s.version)) {
+		if !ok || d.name == own || !releasing && (pnpm || specifierAdmits(d.spec, s.version, w.manager)) {
 			continue
 		}
-		if spec := to(d.spec, s.version); spec != d.spec {
+		var spec string
+		if pnpm {
+			spec = pinSpecifier(d.spec, s.version)
+		} else {
+			spec = moveSpecifier(d.spec, s.version, w.manager)
+		}
+		if spec != d.spec {
 			out = append(out, move{dep: d, requires: s.dir, spec: spec})
 		}
 	}
@@ -209,7 +216,7 @@ func outsiders(fsys fs.FS, modules []config.Module, versions map[string]string, 
 	var out []outsider
 	for _, root := range slices.Sorted(maps.Keys(workspaces)) {
 		w := workspaces[root]
-		if w.pnpm {
+		if w.manager == managerPNPM {
 			continue
 		}
 		dirs, err := workspacePackages(fsys, root)

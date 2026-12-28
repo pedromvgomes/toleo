@@ -155,21 +155,135 @@ func TestMoveSpecifierHoldsTheVersionItMovesTo(t *testing.T) {
 		{"latest", pre, "latest"},
 	}
 	for _, tt := range tests {
-		if got := moveSpecifier(tt.spec, tt.version); got != tt.want {
+		if got := moveSpecifier(tt.spec, tt.version, managerNPM); got != tt.want {
 			t.Errorf("moveSpecifier(%q, %q) = %q, want %q", tt.spec, tt.version, got, tt.want)
 		}
 	}
 	versions := []string{"0.0.0", "0.0.1-rc.1", "1.0.0", "1.2.0-beta.1", "1.2.0", stable, pre, "2.0.0", "2.0.0-rc.1"}
-	for _, tt := range tests {
-		for _, v := range versions {
-			got := moveSpecifier(tt.spec, v)
-			if !specifierAdmits(got, v) {
-				t.Errorf("moveSpecifier(%q, %q) = %q, which excludes the version", tt.spec, v, got)
-			}
-			if again := moveSpecifier(got, v); again != got {
-				t.Errorf("moveSpecifier(%q, %q) = %q, then %q", tt.spec, v, got, again)
+	for _, manager := range []string{managerNPM, managerYarn1, managerYarnBerry} {
+		for _, tt := range tests {
+			for _, v := range versions {
+				got := moveSpecifier(tt.spec, v, manager)
+				if !specifierAdmits(got, v, manager) {
+					t.Errorf("%s: moveSpecifier(%q, %q) = %q, which excludes the version", manager, tt.spec, v, got)
+				}
+				if again := moveSpecifier(got, v, manager); again != got {
+					t.Errorf("%s: moveSpecifier(%q, %q) = %q, then %q", manager, tt.spec, v, got, again)
+				}
 			}
 		}
+	}
+}
+
+func TestYarnMovesARangeThatBoundsNothingToTheNamedPreRelease(t *testing.T) {
+	const stable, pre = "1.3.0", "1.3.0-beta.1"
+	for _, tt := range []struct{ spec, version, want string }{
+		{"", pre, "^1.3.0-beta.1"},
+		{"*", pre, "^1.3.0-beta.1"},
+		{">=0.0.0", pre, "^1.3.0-beta.1"},
+		{"x", pre, "^1.3.0-beta.1"},
+		{"* || ^1.0.0", pre, "^1.3.0-beta.1"},
+		{"", stable, ""},
+		{"*", stable, "*"},
+		{"* || ^1.2.0-beta.1", stable, "*"},
+		{"workspace:*", pre, "workspace:*"},
+		{"workspace:^", pre, "workspace:^"},
+		{"workspace:~", pre, "workspace:~"},
+		{"workspace:>=0.0.0", pre, "workspace:*"},
+	} {
+		for _, manager := range []string{managerYarn1, managerYarnBerry} {
+			if got := moveSpecifier(tt.spec, tt.version, manager); got != tt.want {
+				t.Errorf("%s: moveSpecifier(%q, %q) = %q, want %q", manager, tt.spec, tt.version, got, tt.want)
+			}
+		}
+	}
+}
+
+// anyTree is a workspace of one lockfile in which b, and the package app that
+// is no module, require a by an empty specifier and *.
+func anyTree(lock string) fstest.MapFS {
+	file := func(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }
+	return fstest.MapFS{
+		"package.json":     file(`{"name":"root","workspaces":["p/*"]}`),
+		"yarn.lock":        file(lock),
+		"p/a/package.json": file(`{"name":"a","version":"1.0.0"}`),
+		"p/b/package.json": file(`{"name":"b","version":"1.0.0","dependencies":{"a":""},"peerDependencies":{"a":""}}`),
+		"p/c/package.json": file(`{"name":"app","dependencies":{"a":"*"},"peerDependencies":{"a":"*"}}`),
+	}
+}
+
+func TestPinAndSealMoveEmptyAndStarSpecifiersInABerryWorkspace(t *testing.T) {
+	// The forms yarn writes: an empty specifier is "npm:" among the
+	// dependencies and in the key.
+	const before = `# yarn berry
+
+__metadata:
+  version: 10
+
+"a@npm:, a@npm:*, a@workspace:p/a":
+  version: 0.0.0-use.local
+  resolution: "a@workspace:p/a"
+
+"app@workspace:p/c":
+  version: 0.0.0-use.local
+  resolution: "app@workspace:p/c"
+  dependencies:
+    a: "npm:*"
+  peerDependencies:
+    a: "*"
+
+"b@workspace:p/b":
+  version: 0.0.0-use.local
+  resolution: "b@workspace:p/b"
+  dependencies:
+    a: "npm:"
+  peerDependencies:
+    a: ""
+`
+	const want = `# yarn berry
+
+__metadata:
+  version: 10
+
+"a@npm:^1.1.0-beta.1, a@workspace:p/a":
+  version: 0.0.0-use.local
+  resolution: "a@workspace:p/a"
+
+"app@workspace:p/c":
+  version: 0.0.0-use.local
+  resolution: "app@workspace:p/c"
+  dependencies:
+    a: "npm:^1.1.0-beta.1"
+  peerDependencies:
+    a: ^1.1.0-beta.1
+
+"b@workspace:p/b":
+  version: 0.0.0-use.local
+  resolution: "b@workspace:p/b"
+  dependencies:
+    a: "npm:^1.1.0-beta.1"
+  peerDependencies:
+    a: ^1.1.0-beta.1
+`
+	fsys := anyTree(before)
+	units := []language.Unit{{Dir: "p/a", Name: "a", Version: "v1.1.0-beta.1"}, {Dir: "p/b", Name: "b", Version: "v1.0.1-beta.1"}}
+	s, _ := Stages{}.Prepare(language.PrepareRequest{FS: fsys, Units: units})
+	changes, err := s.Pin(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage(fsys, changes)
+	for file, want := range map[string]string{
+		"p/b/package.json": `{"name":"b","version":"1.0.1-beta.1","dependencies":{"a":"^1.1.0-beta.1"},"peerDependencies":{"a":"^1.1.0-beta.1"}}`,
+		"p/c/package.json": `{"name":"app","dependencies":{"a":"^1.1.0-beta.1"},"peerDependencies":{"a":"^1.1.0-beta.1"}}`,
+	} {
+		if got := string(fsys[file].Data); got != want {
+			t.Errorf("%s = %s, want %s", file, got, want)
+		}
+	}
+	locks, err := s.Seal(units[:1], noTree{})
+	if err != nil || len(locks) != 1 || string(locks[0].After) != want {
+		t.Errorf("Seal = %v, want\n%s\ngot %+v", err, want, locks)
 	}
 }
 

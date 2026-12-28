@@ -214,19 +214,28 @@ func (Loader) Admits(fsys fs.FS, dir string, r language.Require, version string)
 	if err != nil {
 		return false, fmt.Errorf("module %s: %w", dir, err)
 	}
-	return manager == managerPNPM || specifierAdmits(r.Version, version), nil
+	return manager == managerPNPM || specifierAdmits(r.Version, version, manager), nil
 }
 
 // specifierAdmits reports whether a dependency specifier holds version of the
-// sibling it names. An empty specifier or *, with or without workspace:, links
-// any version, pre-releases included. A specifier that is not a range, such as
-// workspace:^, a path, a URL or a tag, names no version to exclude. Any other
-// is read by npm's rules.
-func specifierAdmits(spec, version string) bool {
-	spec = strings.TrimPrefix(spec, "workspace:")
-	if spec == "" || spec == "*" {
+// sibling it names in a workspace of manager. A specifier that is not a range,
+// such as workspace:^, a path, a URL or a tag, names no version to exclude. Any
+// other is read by npm's rules, unless it [linksAnything].
+func specifierAdmits(spec, version, manager string) bool {
+	if linksAnything(spec, manager) {
 		return true
 	}
-	r, ok := parseRange(spec)
+	r, ok := parseRange(strings.TrimPrefix(spec, "workspace:"))
 	return !ok || r.admits(version)
+}
+
+// linksAnything reports whether manager links a sibling to the specifier
+// whatever its version, pre-releases included: workspace:* does, and so does an
+// empty specifier or * except in yarn, which reads them as ranges.
+func linksAnything(spec, manager string) bool {
+	switch body := strings.TrimPrefix(spec, "workspace:"); body {
+	case "", "*":
+		return body != spec || !isYarn(manager)
+	}
+	return false
 }
