@@ -328,43 +328,8 @@ func Prepare(deps Deps, opts Options) (Result, error) {
 	}
 
 	d := newDecider(deps, cfg, ws)
-	for _, c := range modules {
-		_, forced := d.forced[c.Dir]
-		joined, err := d.joins(c.Dir)
-		if err != nil {
-			return Result{}, err
-		}
-		if c.Bump == version.None && len(joined) == 0 && !forced {
-			// The plan is computed before any module joins or migrates, so it lacks the cascades
-			// of the modules that release only because of that.
-			if len(d.cascadeFrom(d.ws.Module(c.Dir))) == 0 {
-				continue
-			}
-			c.Cascade = true
-			late, err := deps.Prompter.SelectModules(SelectTitle, []string{c.Dir}, []string{c.Dir})
-			if err != nil {
-				return Result{}, &Error{Step: StepPrompt, Err: err}
-			}
-			chosen = append(chosen, late...)
-		}
-		switch {
-		case len(joined) > 0, forced, c.Forced:
-		case !slices.Contains(chosen, c.Dir):
-			if c.Changed || c.Cascade {
-				res.Skipped = append(res.Skipped, planfile.Skip{Path: c.Dir, Reason: cmp.Or(opts.SkipReasons[c.Dir], DefaultSkipReason)})
-			}
-			continue
-		}
-		rel, ok, err := d.decide(c, joined)
-		if err != nil {
-			return Result{}, err
-		}
-		switch {
-		case ok:
-			res.Releases = append(res.Releases, rel)
-		case c.Changed || c.Cascade:
-			res.Skipped = append(res.Skipped, planfile.Skip{Path: c.Dir, Reason: cmp.Or(opts.SkipReasons[c.Dir], WithdrawnSkipReason)})
-		}
+	if res.Releases, res.Skipped, err = d.decideAll(modules, chosen, opts.SkipReasons); err != nil {
+		return Result{}, err
 	}
 	slices.SortFunc(res.Skipped, func(a, b planfile.Skip) int { return cmp.Compare(a.Path, b.Path) })
 	res.Unreleased = d.unreleased(force)
@@ -474,6 +439,53 @@ func newDecider(deps Deps, cfg config.Config, ws *workspace.Workspace) *decider 
 		at:        map[string]int{},
 		date:      deps.Now().UTC().Format(time.DateOnly),
 	}
+}
+
+// decideAll visits modules, which are ordered by level, and returns the releases of those that
+// are selected, forced or joined, and the modules that changed or cascade and do not release.
+// chosen are the directories the prompter selected, and skipReasons is [Options.SkipReasons].
+func (d *decider) decideAll(modules []plan.Module, chosen []string, skipReasons map[string]string) ([]Release, []planfile.Skip, error) {
+	var releases []Release
+	var skipped []planfile.Skip
+	for _, c := range modules {
+		_, forced := d.forced[c.Dir]
+		joined, err := d.joins(c.Dir)
+		if err != nil {
+			return nil, nil, err
+		}
+		if c.Bump == version.None && len(joined) == 0 && !forced {
+			// The plan is computed before any module joins or migrates, so it lacks the cascades
+			// of the modules that release only because of that.
+			if len(d.cascadeFrom(d.ws.Module(c.Dir))) == 0 {
+				continue
+			}
+			c.Cascade = true
+			late, err := d.deps.Prompter.SelectModules(SelectTitle, []string{c.Dir}, []string{c.Dir})
+			if err != nil {
+				return nil, nil, &Error{Step: StepPrompt, Err: err}
+			}
+			chosen = append(chosen, late...)
+		}
+		switch {
+		case len(joined) > 0, forced, c.Forced:
+		case !slices.Contains(chosen, c.Dir):
+			if c.Changed || c.Cascade {
+				skipped = append(skipped, planfile.Skip{Path: c.Dir, Reason: cmp.Or(skipReasons[c.Dir], DefaultSkipReason)})
+			}
+			continue
+		}
+		rel, ok, err := d.decide(c, joined)
+		if err != nil {
+			return nil, nil, err
+		}
+		switch {
+		case ok:
+			releases = append(releases, rel)
+		case c.Changed || c.Cascade:
+			skipped = append(skipped, planfile.Skip{Path: c.Dir, Reason: cmp.Or(skipReasons[c.Dir], WithdrawnSkipReason)})
+		}
+	}
+	return releases, skipped, nil
 }
 
 // cascadeFrom describes, for each module m's bump_on names that is decided to release, why it
@@ -603,26 +615,9 @@ func (d *decider) decide(pm plan.Module, joined []Dependent) (Release, bool, err
 	cascadeFrom := d.cascadeFrom(m)
 	forced, isForced := d.forced[pm.Dir]
 	current := cmp.Or(pm.Current, untaggedBase)
-	suggested := pm.Next
-	switch {
-	case suggested != "":
-	case pm.Current == "" && len(joined)+len(cascadeFrom) > 0:
-		suggested = version.Initial(cmp.Or(m.Config.InitialVersion, d.cfg.Defaults.InitialVersion))
-	default:
-		// A module released only because of a dependency has no suggestion of its own. Its
-		// current version is a release tag or untaggedBase, both valid, so the patch bump
-		// cannot fail.
-		suggested, _ = version.Next(current, version.Patch)
-	}
-	beta := slices.ContainsFunc(joined, func(j Dependent) bool { return version.Channel(d.releasing[j.Requires]) == version.Beta })
-	if !beta {
-		var err error
-		if beta, err = d.requiresPrerelease(m); err != nil {
-			return Release{}, false, err
-		}
-	}
-	if beta {
-		suggested = version.NextBeta(pm.Current, suggested)
+	suggested, err := d.suggest(pm, m, joined, len(cascadeFrom) > 0)
+	if err != nil {
+		return Release{}, false, err
 	}
 	rel := Release{Dir: pm.Dir, Module: m.Name, Previous: pm.Current, Suggested: suggested, Level: pm.Level, Joined: joined}
 	switch {
@@ -694,6 +689,34 @@ func (d *decider) decide(pm plan.Module, joined []Dependent) (Release, bool, err
 		return Release{}, false, &Error{Step: StepPrompt, Err: err}
 	}
 	return rel, true, nil
+}
+
+// suggest returns the version proposed for pm, whose module is m, which the requirements of
+// joined make join the release and which cascaded reports a bump_on dependency's release
+// cascades to.
+func (d *decider) suggest(pm plan.Module, m *workspace.Module, joined []Dependent, cascaded bool) (string, error) {
+	suggested := pm.Next
+	switch {
+	case suggested != "":
+	case pm.Current == "" && (len(joined) > 0 || cascaded):
+		suggested = version.Initial(cmp.Or(m.Config.InitialVersion, d.cfg.Defaults.InitialVersion))
+	default:
+		// A module released only because of a dependency has no suggestion of its own. Its
+		// current version is a release tag or untaggedBase, both valid, so the patch bump
+		// cannot fail.
+		suggested, _ = version.Next(cmp.Or(pm.Current, untaggedBase), version.Patch)
+	}
+	beta := slices.ContainsFunc(joined, func(j Dependent) bool { return version.Channel(d.releasing[j.Requires]) == version.Beta })
+	if !beta {
+		var err error
+		if beta, err = d.requiresPrerelease(m); err != nil {
+			return "", err
+		}
+	}
+	if beta {
+		suggested = version.NextBeta(pm.Current, suggested)
+	}
+	return suggested, nil
 }
 
 // unreleased returns the direct dependents of the forced modules, which always release, that
