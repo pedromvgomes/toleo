@@ -2,6 +2,7 @@ package typescript
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/pedromvgomes/toleo/internal/config"
@@ -295,83 +296,122 @@ func TestSealNPMKeepsWorkspaceLinksAndTheCopiesOfOtherRequirements(t *testing.T)
 	}
 }
 
-func TestSealNPMNestsADroppedCopyBelowThePackagesThatStillNeedIt(t *testing.T) {
+// webLock is a package-lock.json where p/web requires x at spec, and x is the
+// workspace package libs/x too. The rest lists the entries after p/web's, a key
+// and a value a time.
+func webLock(spec string, rest ...string) string {
+	out := `{"packages":{"":{"workspaces":["libs/*","p/*"]},"libs/x":{"name":"x","version":"2.1.0"},"node_modules/x":{"resolved":"libs/x","link":true},` +
+		`"p/web":{"dependencies":{"a":"*","b":"*","q":"*","x":"` + spec + `"}}`
+	for i := 0; i < len(rest); i += 2 {
+		out += `,"` + rest[i] + `":` + rest[i+1]
+	}
+	return out + "}}"
+}
+
+// webRelease releases libs/x and moves p/web's requirement on it.
+var webRelease = sealInput{
+	units:   []sealUnit{{dir: "libs/x", name: "x", version: "2.1.0"}},
+	renames: []rename{{dir: "p/web", name: "x", old: "^1.0.0", new: "^2.1.0"}},
+}
+
+func TestSealNPMRefusesToDropACopyAnotherPackageNeeds(t *testing.T) {
 	const (
-		x = `{"version":"1.5.0","dependencies":{"z":"^1.0.0"}}`
-		y = `{"version":"1.0.0","dependencies":{"x":"^1.0.0"}}`
-		z = `{"version":"1.1.0"}`
-		// other holds x to a registry package of another name.
-		other = `{"dependencies":{"x":"npm:other@^2.0.0"}}`
+		nm   = "p/web/node_modules/"
+		x    = `{"version":"1.5.0"}`
+		link = `{"link":true}`
 	)
-	// Each list is the entries below p/web/node_modules, a key and a value a
-	// time, ending the lockfile.
-	for name, c := range map[string]struct{ before, want []string }{
-		"below a sibling's registry copy": {
-			[]string{"x", x, "y", y},
-			[]string{"y", y, "y/node_modules/x", x},
+	needsX := func(section, spec string) string { return `{"` + section + `":{"x":"` + spec + `"}}` }
+	for name, c := range map[string]struct {
+		rest []string
+		want string
+	}{
+		"beside the copy": {
+			[]string{nm + "a", needsX("dependencies", "^1.0.0"), nm + "x", x},
+			`p/web/node_modules/a requires x "^1.0.0", which excludes 2.1.0, and resolves to p/web/node_modules/x;`,
 		},
-		"with the entries below the copy, in npm's order": {
-			[]string{"x", x, "x/node_modules/z", z, "y", y, "y-a", `{}`, "y/node_modules/w", `{}`, "Z", `{}`},
-			[]string{"y", y, "y-a", `{}`, "y/node_modules/w", `{}`, "y/node_modules/x", x, "y/node_modules/x/node_modules/z", z, "Z", `{}`},
+		"through another package": {
+			[]string{nm + "@s/c", needsX("optionalDependencies", "1.x"), nm + "a", `{"dependencies":{"@s/c":"*"}}`, nm + "x", x},
+			`p/web/node_modules/@s/c requires x "1.x"`,
 		},
-		"below a deeper dependent": {
-			[]string{"@s/a", `{}`, "@s/a/node_modules/b", `{"optionalDependencies":{"x":"1.x"}}`, "x", x},
-			[]string{"@s/a", `{}`, "@s/a/node_modules/b", `{"optionalDependencies":{"x":"1.x"}}`, "@s/a/node_modules/b/node_modules/x", x},
+		"in a peer dependency": {
+			[]string{nm + "a", needsX("peerDependencies", "^1.0.0"), nm + "x", x},
+			`p/web/node_modules/a requires x "^1.0.0"`,
 		},
-		"once for a dependent and those below it": {
-			[]string{"a", `{"peerDependencies":{"x":"^1.0.0"}}`, "a/node_modules/y", y, "x", x},
-			[]string{"a", `{"peerDependencies":{"x":"^1.0.0"}}`, "a/node_modules/x", x, "a/node_modules/y", y},
+		"in a requirement that is no range": {
+			[]string{nm + "a", needsX("dependencies", "npm:other@^2.0.0"), nm + "x", x},
+			`p/web/node_modules/a requires x "npm:other@^2.0.0"`,
 		},
-		"below a dependent whose requirement is no range": {
-			[]string{"a", other, "x", x},
-			[]string{"a", other, "a/node_modules/x", x},
+		"from a local directory": {
+			[]string{nm + "a", link, nm + "x", x, "p/web/vendor/a", needsX("dependencies", "^1.0.0")},
+			`p/web/vendor/a requires x "^1.0.0"`,
 		},
-		"not below a dependent with a copy of its own": {
-			[]string{"x", x, "y", y, "y/node_modules/x", `{"version":"1.0.0"}`},
-			[]string{"y", y, "y/node_modules/x", `{"version":"1.0.0"}`},
+		"in a local directory's development dependency": {
+			[]string{nm + "a", link, nm + "x", x, "p/web/vendor/a", needsX("devDependencies", "^1.0.0")},
+			`p/web/vendor/a requires x "^1.0.0"`,
 		},
-		"not below a dependent that admits the release": {
-			[]string{"a", `{"dependencies":{"x":">=1"}}`, "b", `{"dependencies":{"x":"*"}}`, "x", x},
-			[]string{"a", `{"dependencies":{"x":">=1"}}`, "b", `{"dependencies":{"x":"*"}}`},
-		},
-		"with what the copy requires, where the dependent has another version of it": {
-			[]string{"x", x, "y", y, "y/node_modules/z", `{"version":"2.0.0"}`, "z", z},
-			[]string{"y", y, "y/node_modules/x", x, "y/node_modules/x/node_modules/z", z, "y/node_modules/z", `{"version":"2.0.0"}`, "z", z},
+		"in a cycle of packages that shadow one another": {
+			[]string{
+				nm + "q", `{"dependencies":{"x":"1.0.0","z":"3.0.0"}}`, nm + "q/node_modules/z", `{"version":"3.0.0"}`,
+				nm + "w", `{"version":"1.0.0","dependencies":{"x":"1.0.0"}}`,
+				nm + "x", `{"version":"1.0.0","dependencies":{"w":"2.0.0","y":"2.0.0"}}`,
+				nm + "x/node_modules/w", `{"version":"2.0.0"}`,
+				nm + "x/node_modules/y", `{"version":"2.0.0","dependencies":{"z":"1.0.0"}}`,
+				nm + "y", `{"version":"1.0.0","dependencies":{"x":"2.0.0","z":"2.0.0"}}`,
+				nm + "y/node_modules/x", `{"version":"2.0.0","dependencies":{"w":"1.0.0"}}`,
+				nm + "y/node_modules/z", `{"version":"2.0.0"}`,
+				nm + "z", `{"version":"1.0.0","dependencies":{"y":"1.0.0"}}`,
+			},
+			`p/web/node_modules/q requires x "1.0.0"`,
 		},
 	} {
-		lock := func(spec string, entries []string) string {
-			out := `{"packages":{"":{},"libs/x":{},"node_modules/x":{"resolved":"libs/x","link":true},"p/web":{"dependencies":{"x":"` + spec + `"}}`
-			for i := 0; i < len(entries); i += 2 {
-				out += `,"p/web/node_modules/` + entries[i] + `":` + entries[i+1]
-			}
-			return out + "}}"
+		got, err := sealNPM([]byte(webLock("^1.0.0", c.rest...)), webRelease)
+		if got != nil || err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "npm dedupe") {
+			t.Errorf("%s: sealNPM = %s, %v, want an error with %q", name, got, err, c.want)
 		}
-		got, err := sealNPM([]byte(lock("^1.0.0", c.before)), sealInput{
-			units:   []sealUnit{{dir: "libs/x", name: "x", version: "2.1.0"}},
-			renames: []rename{{dir: "p/web", name: "x", old: "^1.0.0", new: "^2.1.0"}},
-		})
-		if want := lock("^2.1.0", c.want); err != nil || string(got) != want {
+	}
+}
+
+func TestSealNPMDropsACopyNothingElseNeeds(t *testing.T) {
+	const (
+		nm = "p/web/node_modules/"
+		x  = `{"version":"1.5.0","dependencies":{"helper":"^1.0.0"}}`
+	)
+	for name, c := range map[string]struct{ before, want []string }{
+		"when the others admit the release or have a copy of their own": {
+			[]string{
+				nm + "a", `{"dependencies":{"x":">=1"}}`, nm + "b", `{"dependencies":{"x":"*"}}`,
+				nm + "q", `{"dependencies":{"x":"^1.0.0"}}`, nm + "q/node_modules/x", `{"version":"1.0.0"}`, nm + "x", x,
+			},
+			[]string{
+				nm + "a", `{"dependencies":{"x":">=1"}}`, nm + "b", `{"dependencies":{"x":"*"}}`,
+				nm + "q", `{"dependencies":{"x":"^1.0.0"}}`, nm + "q/node_modules/x", `{"version":"1.0.0"}`,
+			},
+		},
+		"when only the copy required the package that needs it": {
+			[]string{nm + "helper", `{"peerDependencies":{"x":"^1.0.0"}}`, nm + "x", x},
+			[]string{nm + "helper", `{"peerDependencies":{"x":"^1.0.0"}}`},
+		},
+	} {
+		got, err := sealNPM([]byte(webLock("^1.0.0", c.before...)), webRelease)
+		if want := webLock("^2.1.0", c.want...); err != nil || string(got) != want {
 			t.Errorf("%s: sealNPM =\n%s, %v, want\n%s", name, got, err, want)
 		}
 	}
 }
 
-func TestSealNPMNestsACopyBelowACopyThatMoves(t *testing.T) {
-	const before = `{"packages":{"":{},"node_modules/x":{"resolved":"p/x","link":true},"node_modules/y":{"resolved":"p/y","link":true},` +
-		`"p/web":{"dependencies":{"x":"^1.0.0","y":"^1.0.0"}},"p/web/node_modules/a":{"dependencies":{"y":"^1.0.0"}},` +
-		`"p/web/node_modules/x":{"version":"1.5.0"},"p/web/node_modules/y":{"version":"1.0.0","dependencies":{"x":"^1.0.0"}}}}`
-	const want = `{"packages":{"":{},"node_modules/x":{"resolved":"p/x","link":true},"node_modules/y":{"resolved":"p/y","link":true},` +
-		`"p/web":{"dependencies":{"x":"^2.1.0","y":"^2.1.0"}},"p/web/node_modules/a":{"dependencies":{"y":"^1.0.0"}},` +
-		`"p/web/node_modules/a/node_modules/y":{"version":"1.0.0","dependencies":{"x":"^1.0.0"}},"p/web/node_modules/a/node_modules/y/node_modules/x":{"version":"1.5.0"}}}`
-	got, err := sealNPM([]byte(before), sealInput{
-		units: []sealUnit{{dir: "p/x", name: "x", version: "2.1.0"}, {dir: "p/y", name: "y", version: "2.1.0"}},
-		renames: []rename{
-			{dir: "p/web", name: "x", old: "^1.0.0", new: "^2.1.0"},
-			{dir: "p/web", name: "y", old: "^1.0.0", new: "^2.1.0"},
-		},
-	})
-	if err != nil || string(got) != want {
+func TestSealNPMDropsTheCopyAboveANestedWorkspacePackage(t *testing.T) {
+	in := webRelease
+	in.renames = append([]rename{{dir: "p/web/sub", name: "x", old: "^1.0.0", new: "^2.1.0"}}, in.renames...)
+	const x = "p/web/node_modules/x"
+	got, err := sealNPM([]byte(webLock("^1.0.0", x, `{"version":"1.5.0"}`, "p/web/sub", `{"dependencies":{"x":"^1.0.0"}}`)), in)
+	if want := webLock("^2.1.0", "p/web/sub", `{"dependencies":{"x":"^2.1.0"}}`); err != nil || string(got) != want {
 		t.Errorf("sealNPM =\n%s, %v, want\n%s", got, err, want)
+	}
+	// p/web keeps its requirement, so its copy has to stay.
+	in.renames = in.renames[:1]
+	got, err = sealNPM([]byte(webLock("^1.0.0", x, `{"version":"1.5.0"}`, "p/web/sub", `{"dependencies":{"x":"^1.0.0"}}`)), in)
+	if err == nil || !strings.Contains(err.Error(), `p/web requires x "^1.0.0"`) {
+		t.Errorf("sealNPM = %s, %v, want an error naming p/web", got, err)
 	}
 }
 

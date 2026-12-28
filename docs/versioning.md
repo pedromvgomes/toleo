@@ -133,6 +133,23 @@ pnpm workspace, and for Go and generic modules, nothing joins.
   [suggested one](#suggested-pre-releases) too, whether or not it also changed.
 - A workspace package that is not a module gets its range updated and is not released.
 
+### A registry copy another package needs
+
+In an npm workspace, a range that excluded its sibling's version was installed from the registry, as
+in `packages/web/node_modules/x`. Once the range moves, the release drops that copy from
+`package-lock.json` and the package gets the workspace's `x`. When another package resolves to the
+same copy and its range excludes the new version, `toleo release` stops with the code `write`, names
+that package and changes nothing: npm could install a version the package excludes without an error.
+
+Fix it in a change of its own, before the release:
+
+1. In the package that holds the copy, here `packages/web`, require the version `x` has in the
+   workspace now, and run `npm install`.
+2. Run `npm dedupe`. It gives a package that lists `x` in its `dependencies` a copy of its own.
+3. Run `npm ls --all`. What it reports as invalid, such as a package with a peer dependency on `x` or a
+   local `file:` directory, cannot have its own copy: update it to a version, or a range, that accepts
+   the workspace's `x`.
+
 ### Suggested pre-releases
 
 A module is suggested a pre-release when it joins a sibling releasing as one, and also when it

@@ -266,7 +266,8 @@ A `typescript` module is a package of an npm, pnpm or yarn workspace (yarn v1 or
   edits the lockfile so that `npm ci`, `pnpm install --frozen-lockfile` and
   `yarn install --immutable` accept the tree. Only the entries of workspace packages change,
   and an npm or yarn berry lockfile loses the registry copy of a sibling that a moved requirement
-  resolved to, which npm's keeps below the installed packages that still need it. No package manager
+  resolved to. In an npm one, a copy that another package still needs
+  [stops the release](versioning.md#a-registry-copy-another-package-needs). No package manager
   runs: the lockfile is edited, never regenerated. `lerna.json` is
   ignored, so a lerna repository works when lerna runs on one of the three managers with its own
   versioning off.
