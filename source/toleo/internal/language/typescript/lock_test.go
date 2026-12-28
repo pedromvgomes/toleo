@@ -200,7 +200,7 @@ __metadata:
 __metadata:
   version: 8
 
-"@acme/a@npm:^1.3.0, @acme/a@workspace:^1.3.0, @acme/a@workspace:packages/a, other@npm:^1.2.0":
+"@acme/a@npm:^1.2.0, @acme/a@npm:^1.3.0, @acme/a@workspace:^1.3.0, @acme/a@workspace:packages/a, other@npm:^1.2.0":
   version: 0.0.0-use.local
   resolution: "@acme/a@workspace:packages/a"
 
@@ -279,6 +279,87 @@ func TestRelativeToNamesTheRootDot(t *testing.T) {
 	for _, tt := range tests {
 		if got := relativeTo(tt.root, tt.dir); got != tt.want {
 			t.Errorf("relativeTo(%q, %q) = %q, want %q", tt.root, tt.dir, got, tt.want)
+		}
+	}
+}
+
+func TestSealBerryMovesDescriptorsToTheEntryOfTheSiblingAndQuotesAsYarnDoes(t *testing.T) {
+	const before = `__metadata:
+  version: 8
+
+"a@npm:^1.0.0":
+  version: 1.0.0
+  resolution: "a@npm:1.0.0"
+
+"a@workspace:packages/a":
+  version: 0.0.0-use.local
+  resolution: "a@workspace:packages/a"
+
+"b@workspace:packages/b":
+  version: 0.0.0-use.local
+  resolution: "b@workspace:packages/b"
+  dependencies:
+    a: "npm:^1.0.0"
+  peerDependencies:
+    a: ^1.0.0
+
+"z@npm:^1.0.0":
+  version: 1.0.0
+  resolution: "z@npm:1.0.0"
+`
+	const want = `__metadata:
+  version: 8
+
+"a@npm:>=2.0.0, a@workspace:packages/a":
+  version: 0.0.0-use.local
+  resolution: "a@workspace:packages/a"
+
+"b@workspace:packages/b":
+  version: 0.0.0-use.local
+  resolution: "b@workspace:packages/b"
+  dependencies:
+    a: "npm:>=2.0.0"
+  peerDependencies:
+    a: ">=2.0.0"
+`
+	got, err := sealBerry([]byte(before), sealInput{renames: []rename{
+		{dir: "packages/b", name: "a", old: "^1.0.0", new: ">=2.0.0"},
+		{dir: "packages/b", name: "z", old: "^1.0.0", new: "^2.0.0"},
+	}})
+	// The last entry goes with its blank line once nothing resolves to it.
+	if err != nil || string(got) != want+"\n\"z@npm:^1.0.0\":\n  version: 1.0.0\n  resolution: \"z@npm:1.0.0\"\n" {
+		t.Errorf("sealBerry =\n%s\n%v", got, err)
+	}
+	const last = `__metadata:
+  version: 8
+
+"b@workspace:packages/b":
+  resolution: "b@workspace:packages/b"
+  dependencies:
+    z: "npm:^1.0.0"
+
+"z@npm:^1.0.0":
+  version: 1.0.0
+`
+	got, err = sealBerry([]byte(last), sealInput{renames: []rename{{dir: "packages/b", name: "z", old: "^1.0.0", new: "^2.0.0"}}})
+	if want := "__metadata:\n  version: 8\n\n\"b@workspace:packages/b\":\n  resolution: \"b@workspace:packages/b\"\n  dependencies:\n    z: \"npm:^2.0.0\"\n"; err != nil || string(got) != want {
+		t.Errorf("sealBerry =\n%q, %v, want %q", got, err, want)
+	}
+}
+
+func TestBerryScalarQuotesWhatYarnQuotes(t *testing.T) {
+	tests := map[string]string{
+		"^1.0.0":           "^1.0.0",
+		"~1.0.0":           "~1.0.0",
+		"1.0.0 || ^2.0.0":  "1.0.0 || ^2.0.0",
+		">=1.0.0 || 2.0.0": `">=1.0.0 || 2.0.0"`,
+		"*":                `"*"`,
+		"<2":               "<2",
+		"npm:^1.0.0":       `"npm:^1.0.0"`,
+	}
+	for in, want := range tests {
+		if got := berryScalar(in); got != want {
+			t.Errorf("berryScalar(%q) = %s, want %s", in, got, want)
 		}
 	}
 }

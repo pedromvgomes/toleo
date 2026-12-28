@@ -1,9 +1,11 @@
 package typescript
 
 import (
+	"slices"
 	"testing"
 	"testing/fstest"
 
+	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/language"
 )
 
@@ -17,7 +19,7 @@ func TestPinSpecifierKeepsTheFormOfTheSpecifier(t *testing.T) {
 		{"1.2.0+build.5", "1.3.0"},
 		{"workspace:^", "workspace:^"},
 		{"workspace:*", "workspace:*"},
-		{"workspace:^1.2.0", "workspace:^1.2.0"},
+		{"workspace:^1.2.0", "workspace:^1.3.0"},
 		{"file:../a", "file:../a"},
 		{"link:../a", "link:../a"},
 		{"*", "*"},
@@ -41,8 +43,10 @@ func TestPinEditsOnlyTheValuesItMoves(t *testing.T) {
 		"\t\"dependencies\": {\"left-pad\": \"^1.0.0\", \"@acme/a\" :\"^1.3.0\", \"@acme/c\": \"workspace:^\"},\r\n" +
 		"\t\"devDependencies\": {\"@acme/a\": \"1.3.0\"},\r\n\t\"peerDependencies\": {\"@acme/a\": \"*\"}\r\n}\r\n"
 	fsys := fstest.MapFS{
-		"b/package.json": {Data: []byte(before)},
-		"a/package.json": {Data: []byte(`{"name":"@acme/a","version":"1.3.0"}`)},
+		"package.json":      {Data: []byte(`{"workspaces":["a","b"]}`)},
+		"package-lock.json": {Data: []byte(`{}`)},
+		"b/package.json":    {Data: []byte(before)},
+		"a/package.json":    {Data: []byte(`{"name":"@acme/a","version":"1.3.0"}`)},
 	}
 	units := []language.Unit{
 		{Dir: "a", Name: "@acme/a", Version: "v1.3.0", Distribution: "registry"},
@@ -60,8 +64,10 @@ func TestPinEditsOnlyTheValuesItMoves(t *testing.T) {
 
 func TestPinLeavesAManifestWithoutAStringVersionAndSelfRequirementsAlone(t *testing.T) {
 	fsys := fstest.MapFS{
-		"a/package.json": {Data: []byte(`{"name":"a","dependencies":{"a":"^1.0.0"}}`)},
-		"b/package.json": {Data: []byte(`{"name":"b","version":2}`)},
+		"package.json":      {Data: []byte(`{"workspaces":["a","b"]}`)},
+		"package-lock.json": {Data: []byte(`{}`)},
+		"a/package.json":    {Data: []byte(`{"name":"a","dependencies":{"a":"^1.0.0"}}`)},
+		"b/package.json":    {Data: []byte(`{"name":"b","version":2}`)},
 	}
 	units := []language.Unit{
 		{Dir: "a", Name: "a", Version: "v1.3.0"},
@@ -109,5 +115,165 @@ func TestPinLeavesPackagesOfUnsupportedDistributionsOut(t *testing.T) {
 	s, _ := Stages{}.Prepare(language.PrepareRequest{FS: fsys, Units: units})
 	if changes, err := s.Pin(fsys); err != nil || len(changes) != 0 {
 		t.Errorf("Pin = %+v, %v, want nothing", changes, err)
+	}
+}
+
+func TestMoveSpecifierHoldsTheVersionItMovesTo(t *testing.T) {
+	const stable, pre = "1.3.0", "1.3.0-beta.1"
+	tests := []struct{ spec, version, want string }{
+		{"^1.2.0", pre, "^1.3.0-beta.1"},
+		{"workspace:~1.2.0", stable, "workspace:~1.3.0"},
+		{">=1.0.0", pre, ">=1.0.0 || ^1.3.0-beta.1"},
+		{">=1.0.0", stable, ">=1.0.0"},
+		{"<1.2  ||  1.2.x", stable, "<1.2  ||  1.2.x || ^1.3.0"},
+		{"workspace:>=1.0.0 <1.2.0", stable, "workspace:>=1.0.0 <1.2.0 || ^1.3.0"},
+		{">=1.0.0 || ^1.2.0-beta.1", pre, ">=1.0.0 || ^1.3.0-beta.1"},
+		{">=1.0.0 ||^1.3.0-alpha.1", pre, ">=1.0.0 ||^1.3.0-alpha.1"},
+		{">=1.0.0 || ^1.3.0-alpha.1", stable, ">=1.0.0"},
+		{"<1.0.0 ||  ^1.3.0-alpha.1", stable, "<1.0.0 ||  ^1.3.0"},
+		{"workspace:>=1.0.0 || ^1.3.0-rc.1", stable, "workspace:>=1.0.0"},
+		{">=1.0.0 || ^1.0.0-rc.1 || ^1.2.0-rc.1", stable, ">=1.0.0"},
+		{"^1.1.0 || ^1.2.0-beta.1", stable, "^1.3.0"},
+		{" || ^1.2.0-beta.1", stable, "*"},
+		{"* || ^1.2.0-beta.1", stable, "*"},
+		{">=0.0.0", pre, "*"},
+		{"workspace:x", pre, "workspace:*"},
+		{"* || ^1.0.0", pre, "*"},
+		{">=0.0.0", stable, ">=0.0.0"},
+		{"1.x", stable, "1.x"},
+		{"1.2.x", stable, "1.2.x || ^1.3.0"},
+		{"v1.2.0", stable, "v1.2.0 || ^1.3.0"},
+		{"", pre, ""},
+		{"*", pre, "*"},
+		{"workspace:*", pre, "workspace:*"},
+		{"workspace:^", pre, "workspace:^"},
+		{"workspace:~", pre, "workspace:~"},
+		{"file:../a", pre, "file:../a"},
+		{"link:../a", pre, "link:../a"},
+		{"npm:other@^1.0.0", pre, "npm:other@^1.0.0"},
+		{"git+https://example.com/a.git", pre, "git+https://example.com/a.git"},
+		{"latest", pre, "latest"},
+	}
+	for _, tt := range tests {
+		if got := moveSpecifier(tt.spec, tt.version); got != tt.want {
+			t.Errorf("moveSpecifier(%q, %q) = %q, want %q", tt.spec, tt.version, got, tt.want)
+		}
+	}
+	versions := []string{"0.0.0", "0.0.1-rc.1", "1.0.0", "1.2.0-beta.1", "1.2.0", stable, pre, "2.0.0", "2.0.0-rc.1"}
+	for _, tt := range tests {
+		for _, v := range versions {
+			got := moveSpecifier(tt.spec, v)
+			if !specifierAdmits(got, v) {
+				t.Errorf("moveSpecifier(%q, %q) = %q, which excludes the version", tt.spec, v, got)
+			}
+			if again := moveSpecifier(got, v); again != got {
+				t.Errorf("moveSpecifier(%q, %q) = %q, then %q", tt.spec, v, got, again)
+			}
+		}
+	}
+}
+
+// outsiderTree is two npm workspaces, in web and in api, each with a released
+// package x, and packages of web that are no modules.
+func outsiderTree() fstest.MapFS {
+	file := func(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }
+	return fstest.MapFS{
+		"web/package.json":        file(`{"name":"web","workspaces":["p/*"],"devDependencies":{"x":">=1.0.0 <2"}}`),
+		"web/package-lock.json":   file(`{"packages":{"":{"devDependencies":{"x":">=1.0.0 <2"}},"p/app":{"dependencies":{"x":"^1.0.0"},"peerDependencies":{"x":"^1.0.0"}}}}`),
+		"web/p/x/package.json":    file(`{"name":"x","version":"1.0.0"}`),
+		"web/p/app/package.json":  file(`{"name":"app","version":"0.1.0","dependencies":{"x":"^1.0.0"},"peerDependencies":{"x":"^1.0.0"}}`),
+		"web/p/ok/package.json":   file(`{"name":"ok","dependencies":{"x":">=1.0.0"}}`),
+		"web/p/kept/package.json": file(`{"name":"kept","dependencies":{"x":"^1.0.0"}}`),
+		"api/package.json":        file(`{"name":"api","workspaces":["p/*"]}`),
+		"api/package-lock.json":   file(`{}`),
+		"api/p/x/package.json":    file(`{"name":"x","version":"1.0.0"}`),
+		"api/p/y/package.json":    file(`{"name":"y","dependencies":{"x":"^1.0.0"}}`),
+	}
+}
+
+func outsiderModules() []config.Module {
+	var out []config.Module
+	for _, dir := range []string{"web/p/x", "web/p/kept", "api/p/x"} {
+		out = append(out, config.Module{Path: dir, Language: config.LanguageTypeScript})
+	}
+	return append(out, config.Module{Path: "tools", Language: config.LanguageGo})
+}
+
+func TestPinAndTheReportMoveOnlyTheExcludingRequirementsOfPackagesThatAreNoModules(t *testing.T) {
+	fsys := outsiderTree()
+	got, err := Loader{}.ExcludedRequires(fsys, outsiderModules(), map[string]string{"web/p/x": "v2.0.0", "tools": "v2.0.0"})
+	want := []language.ExcludedRequire{
+		{Dir: "web", Requires: "web/p/x", Version: ">=1.0.0 <2"},
+		{Dir: "web/p/app", Requires: "web/p/x", Version: "^1.0.0"},
+	}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("ExcludedRequires = %+v, %v, want %+v", got, err, want)
+	}
+	s, _ := Stages{}.Prepare(language.PrepareRequest{
+		FS: fsys, Config: config.Config{Modules: outsiderModules()},
+		Units: []language.Unit{{Dir: "web/p/x", Name: "x", Version: "v2.0.0"}},
+	})
+	changes, err := s.Pin(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var files []string
+	for _, c := range changes {
+		files = append(files, c.File)
+	}
+	if want := []string{"web/p/x/package.json", "web/package.json", "web/p/app/package.json"}; !slices.Equal(files, want) {
+		t.Fatalf("Pin changed %v, want %v", files, want)
+	}
+	stage(fsys, changes)
+	if got := string(fsys["web/p/app/package.json"].Data); got != `{"name":"app","version":"0.1.0","dependencies":{"x":"^2.0.0"},"peerDependencies":{"x":"^2.0.0"}}` {
+		t.Errorf("app = %s", got)
+	}
+	if again, err := s.Pin(fsys); err != nil || len(again) != 0 {
+		t.Errorf("second Pin = %+v, %v, want nothing", again, err)
+	}
+	locks, err := s.Seal([]language.Unit{{Dir: "web/p/x"}}, noTree{})
+	const lock = `{"packages":{"":{"devDependencies":{"x":">=1.0.0 <2 || ^2.0.0"}},"p/app":{"dependencies":{"x":"^2.0.0"},"peerDependencies":{"x":"^2.0.0"}}}}`
+	if err != nil || len(locks) != 1 || string(locks[0].After) != lock {
+		t.Errorf("Seal = %+v, %v, want %s", locks, err, lock)
+	}
+}
+
+func TestAPnpmWorkspaceMovesNoRange(t *testing.T) {
+	fsys := outsiderTree()
+	delete(fsys, "web/package-lock.json")
+	fsys["web/pnpm-lock.yaml"] = &fstest.MapFile{}
+	fsys["web/p/kept/package.json"] = &fstest.MapFile{Data: []byte(`{"name":"kept","dependencies":{"x":">=1.0.0 <2"},"devDependencies":{"x":"workspace:^1.0.0"}}`)}
+	released := map[string]string{"web/p/x": "v2.0.0"}
+	if got, err := (Loader{}).ExcludedRequires(fsys, outsiderModules(), released); err != nil || len(got) != 0 {
+		t.Errorf("ExcludedRequires = %+v, %v, want none", got, err)
+	}
+	s, _ := Stages{}.Prepare(language.PrepareRequest{FS: fsys, Units: []language.Unit{
+		{Dir: "web/p/x", Name: "x", Version: "v2.0.0"},
+		{Dir: "web/p/kept", Name: "kept", Version: "v2.0.0"},
+	}})
+	changes, err := s.Pin(fsys)
+	if err != nil || len(changes) != 2 || string(changes[1].After) != `{"name":"kept","dependencies":{"x":">=1.0.0 <2"},"devDependencies":{"x":"workspace:^2.0.0"}}` {
+		t.Errorf("Pin = %+v, %v", changes, err)
+	}
+}
+
+func TestExcludedRequiresAndPinFailOnAWorkspaceTheyCannotRead(t *testing.T) {
+	released := map[string]string{"web/p/x": "v2.0.0"}
+	for name, edit := range map[string]func(fstest.MapFS){
+		"no lockfile":        func(f fstest.MapFS) { delete(f, "web/package-lock.json") },
+		"released manifest":  func(f fstest.MapFS) { delete(f, "web/p/x/package.json") },
+		"no workspace root":  func(f fstest.MapFS) { delete(f, "web/package.json") },
+		"member manifest":    func(f fstest.MapFS) { f["web/p/app/package.json"] = &fstest.MapFile{Data: []byte("{")} },
+		"workspace packages": func(f fstest.MapFS) { f["web/pnpm-workspace.yaml"] = &fstest.MapFile{Data: []byte("a: [\n")} },
+	} {
+		fsys := outsiderTree()
+		edit(fsys)
+		if _, err := (Loader{}).ExcludedRequires(fsys, outsiderModules(), released); err == nil {
+			t.Errorf("%s: ExcludedRequires succeeded", name)
+		}
+		s, _ := Stages{}.Prepare(language.PrepareRequest{FS: fsys, Units: []language.Unit{{Dir: "web/p/x", Name: "x", Version: "v2.0.0"}}})
+		if _, err := s.Pin(fsys); err == nil {
+			t.Errorf("%s: Pin succeeded", name)
+		}
 	}
 }

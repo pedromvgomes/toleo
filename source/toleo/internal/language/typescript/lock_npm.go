@@ -28,7 +28,7 @@ func sealNPM(lock []byte, in sealInput) ([]byte, error) {
 		for _, section := range dependencySections {
 			if d, ok := lookup(child(lock, fields, section), r.name); ok {
 				if cur, ok := stringValue(lock, d.val); ok && cur == r.old {
-					edits = append(edits, stringEdit(d.val, r.new))
+					edits = append(edits, edit{at: d.val, text: quote(r.new)})
 				}
 			}
 		}

@@ -3,6 +3,8 @@ package language
 import (
 	"io/fs"
 	"sync"
+
+	"github.com/pedromvgomes/toleo/internal/config"
 )
 
 var (
@@ -36,6 +38,19 @@ func Admits(name string, fsys fs.FS, dir string, r Require, version string) (boo
 		return true, nil
 	}
 	return a.Admits(fsys, dir, r, version)
+}
+
+// ExcludedRequires asks the loader of a language which requirements of
+// packages that are no modules exclude a released version, as
+// [Excluder.ExcludedRequires] lists them. A language whose loader is no
+// [Excluder], or that has no loader, has none.
+func ExcludedRequires(name string, fsys fs.FS, modules []config.Module, released map[string]string) ([]ExcludedRequire, error) {
+	l, _ := LoaderFor(name)
+	e, ok := l.(Excluder)
+	if !ok {
+		return nil, nil
+	}
+	return e.ExcludedRequires(fsys, modules, released)
 }
 
 // UnregisterLoader removes the loader of a language, if there is one.

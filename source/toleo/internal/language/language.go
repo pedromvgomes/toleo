@@ -44,6 +44,27 @@ type Admitter interface {
 	Admits(fsys fs.FS, dir string, r Require, version string) (bool, error)
 }
 
+// Excluder is implemented by a loader of a language whose workspaces hold
+// packages that are no modules and require modules. [ExcludedRequires] asks it.
+type Excluder interface {
+	// ExcludedRequires lists the requirements, of packages that are none of
+	// modules, which exclude a released version. released maps the directory of
+	// each releasing module to its version, with or without a leading v. The
+	// list is sorted by Dir, Requires and Version and holds no duplicate.
+	ExcludedRequires(fsys fs.FS, modules []config.Module, released map[string]string) ([]ExcludedRequire, error)
+}
+
+// ExcludedRequire is a requirement of a package that is no module which
+// excludes the version a module releases as.
+type ExcludedRequire struct {
+	// Dir is the directory of the package that requires.
+	Dir string
+	// Requires is the directory of the released module.
+	Requires string
+	// Version is the specifier as the manifest writes it.
+	Version string
+}
+
 // Loaded is what a [Loader] learned about one module.
 type Loaded struct {
 	// Name identifies the module among its siblings. For Go it is the module

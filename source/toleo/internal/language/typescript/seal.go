@@ -45,14 +45,12 @@ func (s *session) Seal(level []language.Unit, _ language.Tree) ([]language.Chang
 		in            sealInput
 	}
 	byRoot := map[string]*workspace{}
-	rootOf := map[string]string{}
 	var roots []string
 	for _, u := range s.units {
 		root, err := workspaceRoot(s.fsys, u.Dir)
 		if err != nil {
 			return nil, fmt.Errorf("release %s: %w", u.Dir, err)
 		}
-		rootOf[u.Dir] = root
 		w, ok := byRoot[root]
 		if !ok {
 			manager, err := managerOf(s.fsys, root)
@@ -66,9 +64,8 @@ func (s *session) Seal(level []language.Unit, _ language.Tree) ([]language.Chang
 		w.in.units = append(w.in.units, sealUnit{dir: relativeTo(root, u.Dir), name: u.Name, version: planned(u)})
 	}
 	for r := range s.renames {
-		root := rootOf[r.dir]
-		r.dir = relativeTo(root, r.dir)
-		byRoot[root].in.renames = append(byRoot[root].in.renames, r)
+		r.dir = relativeTo(r.root, r.dir)
+		byRoot[r.root].in.renames = append(byRoot[r.root].in.renames, r)
 	}
 	slices.Sort(roots)
 	var out []language.Change

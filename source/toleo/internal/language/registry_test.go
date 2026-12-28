@@ -69,3 +69,26 @@ func TestAdmitsAsksOnlyALoaderThatAnswers(t *testing.T) {
 		t.Error("Admits = true, want the loader's refusal")
 	}
 }
+
+type excluder struct {
+	fake
+}
+
+func (excluder) ExcludedRequires(_ fs.FS, _ []config.Module, released map[string]string) ([]language.ExcludedRequire, error) {
+	return []language.ExcludedRequire{{Requires: released["a"]}}, nil
+}
+
+func TestExcludedRequiresAsksOnlyALoaderThatAnswers(t *testing.T) {
+	t.Cleanup(func() { language.UnregisterLoader("fake") })
+	ask := func() ([]language.ExcludedRequire, error) {
+		return language.ExcludedRequires("fake", nil, nil, map[string]string{"a": "v2.0.0"})
+	}
+	language.RegisterLoader(fake{})
+	if got, err := ask(); err != nil || len(got) != 0 {
+		t.Errorf("ExcludedRequires = %v, %v, want none", got, err)
+	}
+	language.RegisterLoader(excluder{})
+	if got, err := ask(); err != nil || len(got) != 1 || got[0].Requires != "v2.0.0" {
+		t.Errorf("ExcludedRequires = %v, %v, want the loader's answer", got, err)
+	}
+}

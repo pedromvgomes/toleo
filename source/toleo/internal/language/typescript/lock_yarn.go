@@ -3,7 +3,10 @@ package typescript
 import (
 	"bytes"
 	"regexp"
+	"slices"
 	"strings"
+
+	"go.yaml.in/yaml/v3"
 )
 
 // descriptorMoves maps each descriptor "<name>@<old>" a release replaced to
@@ -56,57 +59,120 @@ func sealYarn1(lock []byte, in sealInput) ([]byte, error) {
 }
 
 // berrySections are the sections of a workspace entry of yarn berry that list
-// requirements.
+// requirements. Only the dependencies, which hold the development and optional
+// ones too, have their descriptors in the key of the entry they resolve to.
 var berrySections = []string{"dependencies", "peerDependencies"}
 
+// berryPlain matches a scalar yarn berry writes without quotes.
+var berryPlain = regexp.MustCompile("^[^-?:,\\]\\[{}#&*!|>'\"%@` \t\r\n]([ \t]*[^,\\]\\[{}:# \t\r\n])*$")
+
+// berryScalar writes s as a scalar of a berry lockfile.
+func berryScalar(s string) string {
+	if berryPlain.MatchString(s) {
+		return s
+	}
+	return quote(s)
+}
+
+// berryReplace sets the scalar n to s, its quotes chosen anew.
+func berryReplace(d *yamlDoc, n *yaml.Node, s string) edit {
+	at := d.inner(n)
+	if n.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle) != 0 {
+		at = span{at.start - 1, at.end + 1}
+	}
+	return edit{at: at, text: berryScalar(s)}
+}
+
+// berryDescriptor is a descriptor without the npm: protocol, which berry
+// writes in some places of a lockfile and leaves out of others.
+func berryDescriptor(d string) string {
+	return strings.Replace(d, "@npm:", "@", 1)
+}
+
 // sealBerry edits a yarn.lock of berry. The entry of a workspace package is
-// keyed by the descriptor "<name>@workspace:<dir>", and holds the specifiers of
-// its requirements: berry writes a semver range there as "npm:<range>" among
-// the dependencies, and as it is among the peer dependencies. The entry records
-// "0.0.0-use.local" whatever version the manifest names, so it does not move
-// with a release. A descriptor "<name>@<specifier>" or "<name>@npm:<specifier>"
-// in any key, which names the workspace package among the descriptors that
-// resolve to it, follows the specifier a release replaced.
+// the one whose resolution is "<name>@workspace:<dir>", and it holds the
+// specifiers of its requirements: berry writes a semver range there as
+// "npm:<range>" among the dependencies, and as it is among the peer
+// dependencies. The entry records "0.0.0-use.local" whatever version the
+// manifest names, so it does not move with a release.
+//
+// The key of an entry lists the descriptors that resolve to it, sorted. A
+// descriptor a release moves a requirement to joins the key of the sibling's
+// workspace entry, and the one it moves from stays for as long as another
+// entry depends on it. An entry left without a descriptor goes.
 func sealBerry(lock []byte, in sealInput) ([]byte, error) {
 	d, err := parseYAML(lock)
 	if err != nil {
 		return nil, err
 	}
-	moved := descriptorMoves(in.renames)
-	dirs := map[string]string{}
-	for _, u := range in.units {
-		dirs[u.name+"@workspace:"+u.dir] = u.dir
-	}
 	keys, vals := entries(d.top)
 	var edits []edit
+	moved := map[string]rename{}
+	used := map[string]bool{}
+	siblings := make([]string, len(keys))
+	for i := range keys {
+		dir, workspace := "", false
+		if resolution := get(vals[i], "resolution"); resolution != nil {
+			var name string
+			if name, dir, workspace = strings.Cut(resolution.Value, "@workspace:"); workspace {
+				siblings[i] = name
+			}
+		}
+		for _, section := range berrySections {
+			names, specs := entries(get(vals[i], section))
+			for j, name := range names {
+				value := specs[j].Value
+				n := slices.IndexFunc(in.renames, func(r rename) bool {
+					return workspace && r.dir == dir && r.name == name.Value && r.old == strings.TrimPrefix(value, "npm:")
+				})
+				if n >= 0 {
+					r := in.renames[n]
+					if section == "dependencies" {
+						moved[berryDescriptor(name.Value+"@"+value)] = r
+					}
+					value = strings.TrimSuffix(value, r.old) + r.new
+					edits = append(edits, berryReplace(d, specs[j], value))
+				}
+				if section == "dependencies" {
+					used[berryDescriptor(name.Value+"@"+value)] = true
+				}
+			}
+		}
+	}
+	added := map[string][]string{}
+	for _, key := range keys {
+		for _, t := range strings.Split(key.Value, ", ") {
+			if r, ok := moved[berryDescriptor(t)]; ok {
+				added[r.name] = append(added[r.name], strings.TrimSuffix(t, r.old)+r.new)
+			}
+		}
+	}
 	for i, key := range keys {
-		tokens := strings.Split(key.Value, ", ")
-		changed := false
-		dir := ""
-		for j, t := range tokens {
-			if r, ok := moved[strings.Replace(t, "@npm:", "@", 1)]; ok {
-				tokens[j], changed = r.name+"@"+r.new, true
-				if strings.Contains(t, "@npm:") {
-					tokens[j] = r.name + "@npm:" + r.new
-				}
-			}
-			if v, ok := dirs[t]; ok {
-				dir = v
-			}
-		}
-		if changed {
-			edits = append(edits, d.replace(key, strings.Join(tokens, ", ")))
-		}
-		for _, r := range in.renames {
-			if r.dir != dir || dir == "" {
-				continue
-			}
-			for _, section := range berrySections {
-				if spec := get(get(vals[i], section), r.name); spec != nil && strings.TrimPrefix(spec.Value, "npm:") == r.old {
-					edits = append(edits, d.replace(spec, strings.TrimSuffix(spec.Value, r.old)+r.new))
-				}
-			}
+		old := strings.Split(key.Value, ", ")
+		tokens := slices.DeleteFunc(slices.Clone(old), func(t string) bool {
+			_, ok := moved[berryDescriptor(t)]
+			return ok && !used[berryDescriptor(t)]
+		})
+		tokens = append(tokens, added[siblings[i]]...)
+		slices.Sort(tokens)
+		tokens = slices.Compact(tokens)
+		slices.Sort(old)
+		switch {
+		case len(tokens) == 0:
+			edits = append(edits, edit{at: berryEntry(d, keys, i)})
+		case !slices.Equal(old, tokens):
+			edits = append(edits, berryReplace(d, key, strings.Join(tokens, ", ")))
 		}
 	}
 	return apply(lock, edits), nil
+}
+
+// berryEntry is the span of the entry of the i-th key, the blank line before
+// it included. A first entry is __metadata, which no release empties.
+func berryEntry(d *yamlDoc, keys []*yaml.Node, i int) span {
+	end := len(d.data)
+	if i+1 < len(keys) {
+		end = d.lines[keys[i+1].Line-1] - 1
+	}
+	return span{d.lines[keys[i].Line-1] - 1, end}
 }
