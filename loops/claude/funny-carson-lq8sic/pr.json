@@ -2471,16 +2471,324 @@
       "path": "source/toleo/internal/history/history.go",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "performance",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/history/history.go:127-133",
+        "source/toleo/internal/history/history.go:146",
+        "source/toleo/internal/history/history.go:187-203",
+        "source/toleo/internal/history/history.go:261-266"
+      ],
+      "finding": {
+        "category": "performance",
+        "failure_scenario": "A repository lists a root module \".\" that has not been tagged for a long time, with 500 release commits since. The root module's log has no path filter (history.go:261-266), so all 500 commits are in its history and every one touches .toleo/release.yaml. `toleo status` or the CI `toleo check` then starts more than 1,000 git processes, including 500 full recursive tree listings. In a repository of tens of thousands of files that adds tens of seconds to a command that made a handful of git calls.",
+        "fingerprint": "2df0028452bd",
+        "issue": "For every commit that touches the plan file, history.Collect now runs one `git ls-tree -r` of the whole tree, one `git cat-file`, and one `git rev-parse` per hashed written file, each as its own subprocess. This runs in status, check, verify and release. The number of processes grows with the release commits since a module's last tag, and each listing grows with the repository. At the base, collecting a module took a fixed number of git calls.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/history/history.go",
+        "reviewed_head": "ed2207345aa1574aec8d7946682998355d230699",
+        "roots": [
+          5073039202
+        ],
+        "severity": "AMBER",
+        "start_line": 146
+      },
+      "fingerprint": "2df0028452bd",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "lands_on": {
+        "commit": "716fd128f2717fde3470c7307dace14c7ea1dffe",
+        "fingerprints": [
+          "5746227e3d7e",
+          "7c0373bb74a4"
+        ]
+      },
+      "line": 146,
+      "loses": null,
+      "needs": [
+        {
+          "condition": "one module, in practice a root module, stays without a release of its own through hundreds of releases of the others, although its history restarts at each of its tags",
+          "line": "source/toleo/internal/history/history.go:189"
+        },
+        {
+          "condition": "the repository tracks tens of thousands of files, so that each full listing is slow",
+          "line": "source/toleo/internal/history/history.go:146"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 5,
+      "path": "source/toleo/internal/history/history.go",
+      "reachable_by": null,
+      "reason": "The mechanism is real. Each distinct commit that touches the plan costs one full `ls-tree -r`, one `cat-file`, and one `rev-parse` per hashed entry, while the base made a fixed number of git calls per module. The result is kept per SHA, so modules that share a commit do not repeat the work (history.go:127-133). The count is only of release commits inside some module's window. That window restarts at the module's latest tag (history.go:188-189), and for any module but the root it is limited to commits touching its directory (history.go:201-202, 261-266). A module that releases now and then therefore has few such commits. Estimated, not measured: a listing of a few thousand files plus the other calls takes about 10-20 ms, so tens of release commits add well under a second or two, and 100 release commits over 10,000 files add about 2 s. The tens of seconds in the finding need both hundreds of release commits since a module's last tag and a tree of tens of thousands of files. Without either one the cost is a short wait, and the output is correct in every case.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        ".github/workflows/toleo.yml:57",
+        ".github/workflows/toleo.yml:62-70",
+        "docs/adr/0028-the-release-pipeline-is-a-job-chain-per-module-over-two-seams.md:39-41"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "Someone with push access to the release branch amends the release commit with a change to libs/b/b.go, where libs/b is not in the plan, and adds `written: - path: libs/b/b.go` with no blob to .toleo/release.yaml. planInvalid passes, because Validate (planfile.go:246-251) checks only for duplicates. releaseWrites skips the hash comparison because w.Blob is empty, and LeaveOutReleaseWrites drops the file from the commit. changedNotPlanned therefore reports nothing for libs/b. After the merge, `toleo status` and the next `toleo release` say libs/b is unchanged although its code differs from its latest tag.",
+        "fingerprint": "d5f4b6b26443",
+        "issue": "A `written` entry without a blob makes history ignore any file that merely exists in the commit, not only a lockfile. planfile.Validate rejects only duplicate entries, so nothing checks that a hashless entry names a lockfile. A source change recorded that way counts for no module: `toleo check --release` passes, and later releases neither propose the module nor list the commit in its notes. Setting the entry already needs push access to the release branch, and that access covers changing the module itself, but the failure is silent. Is the gap worth closing where the plan is validated?",
+        "origin": "introduced",
+        "path": "source/toleo/internal/history/history.go",
+        "reviewed_head": "ed2207345aa1574aec8d7946682998355d230699",
+        "roots": [
+          5073039211
+        ],
+        "severity": "AMBER",
+        "start_line": 158
+      },
+      "fingerprint": "d5f4b6b26443",
+      "fix_files": [],
+      "gap_because": "No small change removes the gap. A lockfile-name rule in planfile.Validate and releaseWrites is a guard around it: the same person can list the source file with its correct blob hash, and it is left out just the same. Only recomputing the release inside the check would close it, which is a new mechanism. The list cannot be dropped, because without it `check --release` fails on the pull request toleo itself opens.",
+      "harm": "security",
+      "issue": null,
+      "lands_on": {
+        "commit": "716fd128f2717fde3470c7307dace14c7ea1dffe",
+        "fingerprints": [
+          "5746227e3d7e",
+          "7c0373bb74a4"
+        ]
+      },
+      "line": 158,
+      "loses": null,
+      "needs": null,
+      "no_gain": true,
+      "no_gain_because": "The input is `.toleo/release.yaml` on a pull request branch. The release check runs only when that branch is in the same repository (toleo.yml:57), so the writer needs push access to the repository. The failure gives them a `toleo check --release` that does not flag their own edit of another module. The same push already gives that: the job checks out the pull request's tree and runs the install action and the workflow from it (toleo.yml:62-70), so they can change or drop the check in the same commit. ADR 0028:39-41 says review of that tree is the trust boundary. To reach the default branch, both the edit and the `written` entry must pass that review, and it is the same repository, credential and reviewer either way.",
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 5,
+      "path": "source/toleo/internal/history/history.go",
+      "reachable_by": null,
+      "reason": "The code does what the finding says: an entry with no blob only has to exist in the commit, and Validate rejects only duplicates. I looked for a route that needs no hostile writer and found none. toleo leaves the blob out only for files first staged by a Seal, which are lock data (release/write.go:239-246, 284-296), so it never records a source file that way. A source file someone adds to the release commit without listing it still counts. A hand edit of a listed lockfile is the documented limit in docs/versioning.md:71-74. What remains is a person who deliberately writes a source path into `written` on the release branch. This is the same act as b130a1c1a9dc. The harm is a check that untrusted change content gets past, not a production failure: the entry and the source edit are both in the diff that is reviewed.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:trust-boundary",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        ".github/workflows/toleo.yml:57",
+        ".github/workflows/toleo.yml:62-70",
+        "docs/adr/0028-the-release-pipeline-is-a-job-chain-per-module-over-two-seams.md:39-41"
+      ],
+      "finding": {
+        "category": "security:trust-boundary",
+        "failure_scenario": "Entry point: CI runs `toleo check --release` (.github/workflows/toleo.yml:70) on a release pull request from a same-repository branch. Its author amends the release commit, or relies on the squash merge, to add `libs/x/evil.go` in module `libs/x`, which the plan neither releases nor skips. They also append `written:\\n  - path: libs/x/evil.go` to `.toleo/release.yaml`. `releaseWrites` finds the path in the tree, sees an empty Blob and appends it. `LeaveOutReleaseWrites` then deletes it from the commit's Files, so `plan.Compute` finds no change in `libs/x`. `planInvalid` accepts the entry and `treeDrift` looks only at released modules, so the check passes. Without the `written` entry the same edit is a `changed-not-planned` error. After merge, `toleo status` shows `libs/x` unchanged. Its next release tags `evil.go` with no changelog line or proposal mentioning it.",
+        "fingerprint": "b130a1c1a9dc",
+        "issue": "The new `written` list in `.toleo/release.yaml` is trusted as it stands. Any path listed without a `blob`, not only a lockfile, is removed from the commit's files. A path listed with a `blob` is removed when it matches a hash that the same author wrote. `planfile.Validate` rejects only duplicates. `docs/THREAT_MODEL.md` says the content of a change under review is untrusted whoever wrote it, and protects 'the meaning of a release'. Here the pull request being checked can name the files that `changed-not-planned` must ignore. The same filtered history feeds `status`, `release`, `verify` and `exec --changed`, so the edit stays invisible after merge. The module is not proposed for release, and when it next releases, its notes omit the commit. A pull request author can already edit the source and could list the module under `skipped`. But `skipped` names the module openly and lapses with the next plan, while `written` removes the change from history permanently and silently. Human review of the diff still applies, so this is AMBER. This overlaps the correctness axis on the same lines.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/history/history.go",
+        "reviewed_head": "ed2207345aa1574aec8d7946682998355d230699",
+        "roots": [
+          5073039216
+        ],
+        "severity": "AMBER",
+        "start_line": 158
+      },
+      "fingerprint": "b130a1c1a9dc",
+      "fix_files": [],
+      "gap_because": "The suggested limits on file names are guards that leave the gap open: a forged entry for a `package.json` or a lockfile would still be honoured, and a rule for entries without a blob alone is avoided by adding the blob. Closing it means having the check recompute what the release writes and compare, which is a new mechanism. Removing `written` would make `check --release` fail on the pull request toleo opens.",
+      "harm": "security",
+      "issue": null,
+      "lands_on": {
+        "commit": "716fd128f2717fde3470c7307dace14c7ea1dffe",
+        "fingerprints": [
+          "5746227e3d7e",
+          "7c0373bb74a4"
+        ]
+      },
+      "line": 158,
+      "loses": null,
+      "needs": null,
+      "no_gain": true,
+      "no_gain_because": "The writer is whoever can push a branch to this repository: toleo.yml:57 keeps forks out of the job. The failure gives them a passing `changed-not-planned` check for their own edit, and a module that later commands do not propose. With the same push they can already make that check pass, since the job runs the workflow and the install action from the pull request's own tree (toleo.yml:62-70), and ADR 0028:39-41 makes review of that tree the trust boundary. The entry takes effect after the merge only if a reviewer merges a diff showing both the source edit and the `written` line. No secret, token or write permission is gained: the job has `contents: read` (toleo.yml:59-60). The repository, credential scope and reviewer are the same on both sides.",
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 5,
+      "path": "source/toleo/internal/history/history.go",
+      "reachable_by": null,
+      "reason": "The trace is right: `written` is declared by the change under check, and both forms of entry, without a blob or with a blob the author computed, remove the file from the commit in every command that reads history. The threat model calls the content of a change under review untrusted, so I judged it as hostile input and not as impossible. It still gives its writer nothing they lack. I cite no line of docs/THREAT_MODEL.md, because this change edits that file.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:secret-leak",
+      "commit": "4481c0e2fbf1845f7c5184e0a212fe2d2634ac43",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/output/redact.go:9-20",
+        "source/toleo/internal/language/golang/tidy.go:175-176"
+      ],
+      "finding": {
+        "category": "security:secret-leak",
+        "failure_scenario": "The password in a `GOPROXY` URL, or in a lockfile's `resolved` URL, contains `://` percent-encoded, as `redactable`'s error message tells operators to do: `https://user:s3cret%3A%2F%2Ftail@r.example/x.tgz`. It reaches `RedactURLs` through a failing `go mod tidy` diagnostic that repeats the URL (golang/tidy.go:282) or through a `release --dry-run` diff (release/command.go:325). `encodedURL` matches `%3A%2F%2Ftail@r.example/x.tgz` and leaves `https://user:s3cret%3A%2F%2F[redacted]`. With no `@` left, `urlWithHost` captures `user:s3cret%3A%2F%2F[redacted]` as the host. The printed text is `https://user:s3cret%3A%2F%2F[redacted]/[redacted]`, which exposes the username and the start of the password. This was traced through the regexes by reading, not run.",
+        "fingerprint": "cade53b978da",
+        "issue": "`RedactURLs` runs the percent-encoded pass before the plain URL pass. The first pass can consume the `@` that ends a plain URL's userinfo. The second pass then takes the username and the start of the password for the host and prints them. `docs/THREAT_MODEL.md` says credentials are never recorded in output or CI logs, and names this function as the redaction mechanism. At the origin base the go-tidy diagnostics used only the `urlWithHost` pattern, which removes this userinfo correctly, so this is a regression there. Whoever sets the URL already holds the credential, so this is AMBER, but the output or CI log can reach people who do not hold it. The gap is worth closing in this function.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/output/redact.go",
+        "reviewed_head": "ed2207345aa1574aec8d7946682998355d230699",
+        "roots": [
+          5073039228
+        ],
+        "severity": "AMBER",
+        "start_line": 18
+      },
+      "fingerprint": "cade53b978da",
+      "fix_files": [
+        "source/toleo/internal/output/redact.go",
+        "source/toleo/internal/output/redact_test.go"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "lands_on": {
+        "commit": "af867cc03b3f0234d93ef13fa89e87f00f24c7df",
+        "fingerprints": [
+          "e433fef2389f"
+        ]
+      },
+      "line": 18,
+      "loses": "The owner of a registry or proxy credential: their username and the start of the password are printed in terminal output or a CI log, where people who do not hold the credential can read them.",
+      "needs": [
+        {
+          "condition": "the userinfo of the URL contains a percent-encoded `://`",
+          "line": "source/toleo/internal/output/redact.go:12"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 5,
+      "path": "source/toleo/internal/output/redact.go",
+      "reachable_by": "source/toleo/internal/release/command.go:325",
+      "reason": "Followed through both patterns, the scenario holds. For `https://user:s3cret%3A%2F%2Ftail@r.example/x.tgz`, encodedURL matches from `%3A%2F%2F` to the end, so it consumes the `@` and leaves `https://user:s3cret%3A%2F%2F[redacted]`. urlWithHost then finds no userinfo, takes `user:s3cret%3A%2F%2F[redacted]` as the host and prints it. The username and the start of the password are shown. urlWithHost alone would have cut the userinfo correctly. Such a value is valid: toleo's own error tells operators to percent-encode `/` in credentials (golang/tidy.go:175-176), and `redactable` accepts the result. It is reached from the diff of a manifest or lockfile in a dry run, and from any failing `go mod tidy` output that repeats the URL.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestRedactURLsLeavesNoCredentialOfAURL",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "performance",
+      "commit": "590e876a72331637e64602563bea8f3a96008560",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/release/command.go:319-320",
+        "source/toleo/internal/release/command.go:564-589",
+        "source/toleo/internal/language/typescript/pin.go:235-243",
+        "source/toleo/internal/language/typescript/lock_npm.go:41-46"
+      ],
+      "finding": {
+        "category": "performance",
+        "failure_scenario": "An npm workspace has a root package.json that is no TypeScript module and has devDependencies {\"@acme/a\": \"^1.0.0\"}, plus a 20,000-line package-lock.json. The user runs `toleo release --dry-run --yes --bump packages/a=v2.0.0`. Pin moves the root range through outsiders() (pin.go:333-339). sealNPM edits packages[\"\"] near line 10 and packages[\"packages/a\"] near the end; npm sorts \"\" < node_modules/* < packages/*, as testdata/npm-beta/before/package-lock.json shows. reportOf (command.go:317-320) then calls unifiedDiff and diffOps (command.go:577-580), which allocates about 20,000 x 20,000 8-byte ints, or 3.2 GB. A 40,000-line lockfile needs about 13 GB. At the base the root entry was never edited in this layout, so the changed region stayed in the packages/* block at the end.",
+        "fingerprint": "8a528c7173c7",
+        "issue": "A release can now edit the root entry of package-lock.json (first in the file) as well as the packages/* entries (after every node_modules entry). diffOps trims only the common prefix and suffix, then allocates a full (midA+1)*(midB+1) table of ints. With edits at both ends of the lockfile, that table covers almost the whole file, so `toleo release --dry-run` uses memory quadratic in the lockfile's size and can be killed for lack of memory.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/release/command.go",
+        "reviewed_head": "ed2207345aa1574aec8d7946682998355d230699",
+        "roots": [
+          5073039450
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "8a528c7173c7",
+      "fix_files": [
+        "source/toleo/internal/release/command.go",
+        "source/toleo/internal/release/command_test.go"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 1,
+      "loses": "A person or CI job previewing a release of an npm workspace with `toleo release --dry-run`: the process takes gigabytes of memory and can be killed, so they get no preview.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 5,
+      "path": "source/toleo/internal/release/command.go",
+      "reachable_by": "docs/commands.md:174",
+      "reason": "diffOps trims only the common start and end, then allocates (midA+1)*(midB+1) ints. Pin now also moves a range in the workspace root's package.json when the root is no TypeScript module (pin.go:235-243), and sealNPM applies that move to packages[\"\"], the first entry of package-lock.json, while the released package's version sits in packages[\"packages/...\"], after every node_modules entry. The npm-beta fixture shows exactly these two edits (after/package-lock.json:13 and :40). The table then spans nearly the whole file: about 0.8 GB for 10,000 lines, 3.2 GB for 20,000 and 12.8 GB for 40,000. Lockfiles of that size are ordinary, and so is a root that depends on a sibling whose range excludes a new major or beta. At the base the root was not edited in this layout, so the region stayed in the packages/* block. A layout with released packages on both sides of node_modules, such as apps/* and packages/*, would span the file whether or not the root is edited, and the same fix covers it. Only a dry run builds diffs (command.go:319-320), so a real release is not affected.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestUnifiedDiffOfALargeFileChangedNearBothEnds, TestDiffRoundsHoldNoMoreThanTheTable",
+      "tracked": null
+    },
+    {
+      "category": "correctness",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "4228f2034e9f",
+      "fix_files": [],
+      "line": 30,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 5,
+      "path": "source/toleo/internal/language/prerelease.go",
+      "reason": "",
+      "severity": "GREEN"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "ed2207345aa1574aec8d7946682998355d230699",
-    "pass": 5,
-    "review_base": "af867cc03b3f0234d93ef13fa89e87f00f24c7df",
-    "started": "2026-12-28T10:52:08Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "5b9156237ada75bb4fb695c519b72c43f8aef2e2",
   "phase": "pr",
   "steps": [
@@ -2588,6 +2896,26 @@
       ],
       "pass": 4,
       "recorded": "2026-12-28T10:31:06Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "4481c0e2fbf1845f7c5184e0a212fe2d2634ac43",
+        "590e876a72331637e64602563bea8f3a96008560"
+      ],
+      "fingerprints": [
+        "2df0028452bd",
+        "8a528c7173c7",
+        "b130a1c1a9dc",
+        "cade53b978da",
+        "d5f4b6b26443"
+      ],
+      "head_after": "590e876a72331637e64602563bea8f3a96008560",
+      "head_before": "ed2207345aa1574aec8d7946682998355d230699",
+      "pass": 5,
+      "recorded": "2026-12-28T11:11:16Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
