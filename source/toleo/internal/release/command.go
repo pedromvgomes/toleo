@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -317,6 +318,12 @@ func reportOf(res Result, changes []Change, dry bool) Report {
 		rc := ReportChange{File: c.File}
 		if dry {
 			rc.Diff = unifiedDiff(c.File, c.Before, c.After)
+			// A manifest or lockfile URL can hold a credential. A changelog holds the
+			// release notes, which the report carries anyway, so its links stay whole.
+			// Redacting the diff, not the files, keeps a changed URL a changed line.
+			if path.Base(c.File) != changelogName {
+				rc.Diff = output.RedactURLs(rc.Diff)
+			}
 		}
 		rep.Changes = append(rep.Changes, rc)
 	}

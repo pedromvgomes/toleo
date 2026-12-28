@@ -21,6 +21,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   `Effects` helper whose `DryRun` records what `--dry-run` would do instead of doing it. Commands
   add `JSONFlag` and `DryRunFlag` and read them with `PrinterFor` and `EffectsFor`. Each command's
   data is part of the JSON interface, so changing its shape bumps `SchemaVersion`.
+  `RedactURLs` cuts the URLs of a text to what holds no credential, for the go command's
+  diagnostics and the dry-run diffs of `release`.
 - `internal/git` is how toleo reaches a repository: a `Git` interface (tags, log, file and tree
   reads, `ListTree`, branches, fetching, tagging, pushing, moving a floating tag, restoring paths, status)
   implemented by running the `git` binary through an injectable `Runner` (`RunGit` runs it in the

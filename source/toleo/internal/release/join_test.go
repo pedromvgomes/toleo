@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -935,7 +936,7 @@ func TestReleaseReportsTheInstalledPackagesItLeavesOnAVersionTheyExclude(t *test
     "node_modules/i": {"dependencies": {"@acme/a": "^1.1.0"}},
     "packages/a": {"name": "@acme/a", "version": "1.1.0"},
     "packages/app": {"dependencies": {"@acme/a": "^1.0.0 || ^0.9.0", "u": "1.0.0"}},
-    "packages/app/node_modules/@acme/a": {"version": "1.0.0"},
+    "packages/app/node_modules/@acme/a": {"version": "1.0.0", "resolved": "https://user:`+secret+`@registry.example.com/a.tgz"},
     "packages/app/node_modules/u": {"dependencies": {"@acme/a": "git+https://user:`+secret+`@example.com/a.git"}}
   }
 }
@@ -957,6 +958,26 @@ func TestReleaseReportsTheInstalledPackagesItLeavesOnAVersionTheyExclude(t *test
 		if !strings.Contains(got.stdout, want) {
 			t.Errorf("exit %d: output lacks %q:\n%s%s", got.code, want, got.stdout, got.stderr)
 		}
+	}
+	if strings.Contains(got.stdout+got.stderr, secret) {
+		t.Errorf("the dry run holds the credential:\n%s%s", got.stdout, got.stderr)
+	}
+
+	notes := filepath.Join(t.TempDir(), "notes.md")
+	const link = "https://example.com/notes"
+	if err := os.WriteFile(notes, []byte("See "+link+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got = executeWith(t, prDeps(r, gh), r.Path(), append(args, "--dry-run", "--json", "--notes", "packages/a="+notes)...)
+	diffs := map[string]string{}
+	for _, c := range report(t, got.stdout).Changes {
+		diffs[c.File] = c.Diff
+	}
+	if lock := diffs["package-lock.json"]; !strings.Contains(lock, "https://registry.example.com/[redacted]") || strings.Contains(got.stdout+got.stderr, secret) {
+		t.Errorf("exit %d: the lockfile diff is not redacted:\n%s%s", got.code, lock, got.stderr)
+	}
+	if log := diffs["packages/a/CHANGELOG.md"]; !strings.Contains(log, link) {
+		t.Errorf("the changelog diff lacks %q:\n%s", link, log)
 	}
 
 	got = executeWith(t, prDeps(r, gh), r.Path(), append(args, "--json")...)

@@ -264,7 +264,8 @@ of the required module) and `version` (what it requires of it: the version of th
 `unreleased_dependents`, and the specifier as the manifest writes it in `joined`, `updated_ranges` and
 `unmet_requirements`, where it is empty for one that is not a version range, such as a URL, and `path`
 is the package's place in the lockfile, such as `node_modules/foo`). A change has `file` and `diff`
-(a unified diff, set in a dry run only). The pull request has `action` (`create` or `update`), `number` and `url` (both absent in a
+(a unified diff, set in a dry run only, in which every URL is cut to its scheme and host, and a
+percent-encoded one to its scheme, except in a `CHANGELOG.md`). The pull request has `action` (`create` or `update`), `number` and `url` (both absent in a
 dry run that would open it), `title` and `body`.
 
 ## `exec`
