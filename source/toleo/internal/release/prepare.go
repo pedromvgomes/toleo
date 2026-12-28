@@ -72,8 +72,8 @@ const (
 // [Options.SkipReasons] gives none.
 const DefaultSkipReason = "deselected when preparing the release"
 
-// WithdrawnSkipReason is the reason recorded for a selected module that changed or cascades and
-// does not release because the bump_on dependency that cascaded to it does not release.
+// WithdrawnSkipReason is the reason recorded for a module that changed or cascades and does not
+// release because the bump_on dependency that cascaded to it does not release.
 const WithdrawnSkipReason = "its bump_on dependency does not release"
 
 // SelectTitle is the title of the module selection question.
@@ -149,7 +149,9 @@ type Result struct {
 	// Releases are the modules that release, ordered by level, then directory. It is empty
 	// when nothing releases.
 	Releases []Release
-	// Skipped are the changed modules deselected from the release, ordered by directory.
+	// Skipped are the modules that do not release although they changed or cascade, at Head or
+	// through the modules that join or migrate and the ranges the release updates in packages
+	// inside them, ordered by directory.
 	Skipped []planfile.Skip
 	// Unreleased are the direct dependents of a forced module that do not release with it,
 	// so they still require the version it replaces, ordered by dependent, then by forced
@@ -243,7 +245,11 @@ func (r Result) File() planfile.File {
 // recorded as skipped. Level order makes joining transitive. Its suggested version is the
 // plan's, else the next patch or its initial version. Packages that are no modules do not release:
 // the requirements of theirs that exclude a released version are listed in
-// [Result.UpdatedRanges].
+// [Result.UpdatedRanges]. Such an update changes the module that owns the package's files, so
+// that module, when it does not release, is recorded as skipped too.
+//
+// Every module that cascades from a skipped one along bump_on, and does not release, is recorded
+// as skipped with [WithdrawnSkipReason].
 //
 // The suggested version of a releasing module becomes a pre-release when a sibling it joins
 // releases as one, or when a requirement of its, once pinned to a sibling's pre-release, needs
@@ -365,11 +371,12 @@ func Prepare(deps Deps, opts Options) (Result, error) {
 			res.Skipped = append(res.Skipped, planfile.Skip{Path: c.Dir, Reason: cmp.Or(opts.SkipReasons[c.Dir], WithdrawnSkipReason)})
 		}
 	}
-	slices.SortFunc(res.Skipped, func(a, b planfile.Skip) int { return cmp.Compare(a.Path, b.Path) })
 	res.Unreleased = d.unreleased(force)
 	if res.UpdatedRanges, err = d.updatedRanges(res.Head, res.Releases); err != nil {
 		return Result{}, err
 	}
+	res.Skipped = append(res.Skipped, d.lateSkips(res)...)
+	slices.SortFunc(res.Skipped, func(a, b planfile.Skip) int { return cmp.Compare(a.Path, b.Path) })
 	if err := checkShip(deps, d.ws, res.Releases); err != nil {
 		return Result{}, err
 	}
@@ -584,6 +591,52 @@ func (d *decider) updatedRanges(head string, releases []Release) ([]Dependent, e
 		}
 	}
 	return sortDependents(out), nil
+}
+
+// lateSkips returns the skips of the modules that the ranges res updates change, and of those
+// that cascade from them or from a module res skips, which res neither releases nor skips. The
+// release commit holds the updated ranges and the files of the joined modules, so the plan has to
+// cover the modules that change or cascade at that commit as it does those that do at HEAD.
+func (d *decider) lateSkips(res Result) []planfile.Skip {
+	covered := map[string]bool{}
+	for _, r := range res.Releases {
+		covered[r.Dir] = true
+	}
+	var skipped []*workspace.Module
+	for _, s := range res.Skipped {
+		covered[s.Path] = true
+		skipped = append(skipped, d.ws.Module(s.Path))
+	}
+	updated := map[*workspace.Module][]string{}
+	var changed []*workspace.Module
+	for _, u := range res.UpdatedRanges {
+		m := plan.Owner(*d.ws, d.cfg, path.Join(u.Dir, "package.json"))
+		if m == nil || covered[m.Dir] {
+			continue
+		}
+		if updated[m] == nil {
+			changed = append(changed, m)
+		}
+		if name := "`" + u.Dir + "`"; !slices.Contains(updated[m], name) {
+			updated[m] = append(updated[m], name)
+		}
+	}
+	var out []planfile.Skip
+	for _, m := range changed {
+		covered[m.Dir] = true
+		out = append(out, planfile.Skip{Path: m.Dir, Reason: "only the range of " + strings.Join(updated[m], ", ") + " is updated"})
+	}
+	skipped = append(skipped, changed...)
+	for i := 0; i < len(skipped); i++ {
+		for _, m := range d.ws.Modules {
+			if !covered[m.Dir] && slices.Contains(d.ws.BumpOn(m), skipped[i]) {
+				covered[m.Dir] = true
+				skipped = append(skipped, m)
+				out = append(out, planfile.Skip{Path: m.Dir, Reason: WithdrawnSkipReason})
+			}
+		}
+	}
+	return out
 }
 
 // sortDependents orders ds by package, required module and version, and drops duplicates.

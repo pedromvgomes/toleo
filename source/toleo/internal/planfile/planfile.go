@@ -1,6 +1,6 @@
 // Package planfile defines the release plan a release pull request carries at
 // .toleo/release.yaml: the modules to release, their versions and levels,
-// and the changed modules deliberately left out.
+// and the modules left out although they changed or cascade.
 //
 // [Read] parses the file, [Validate] checks it against a workspace, and
 // [Write] renders it in a stable order so that equal plans produce equal
@@ -71,7 +71,8 @@ type Release struct {
 	Reason string `yaml:"reason"`
 }
 
-// Skip is a changed module deliberately left out of the release.
+// Skip is a module left out of the release although it changed or cascades, be it before the
+// release or because the release commit edits a file of its.
 type Skip struct {
 	// Path is the module directory, relative to the repository root.
 	Path string `yaml:"path"`

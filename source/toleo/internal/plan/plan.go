@@ -212,6 +212,12 @@ func migration(next string, pathMajor int) *MajorMigration {
 	return &MajorMigration{From: pathMajor, To: to}
 }
 
+// Owner returns the module of ws that a change to file, a path relative to the repository root,
+// counts for by the rule of [Compute], or nil when it counts for none.
+func Owner(ws workspace.Workspace, cfg config.Config, file string) *workspace.Module {
+	return ws.Module(owner(file, ownerDirs(ws.Modules, cfg.Exclude)))
+}
+
 // ownerDirs is every directory that can own a file: the workspace modules' and the
 // excluded ones, cleaned.
 func ownerDirs(modules []*workspace.Module, exclude []string) []string {
