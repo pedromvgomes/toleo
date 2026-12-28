@@ -295,6 +295,86 @@ func TestSealNPMKeepsWorkspaceLinksAndTheCopiesOfOtherRequirements(t *testing.T)
 	}
 }
 
+func TestSealNPMNestsADroppedCopyBelowThePackagesThatStillNeedIt(t *testing.T) {
+	const (
+		x = `{"version":"1.5.0","dependencies":{"z":"^1.0.0"}}`
+		y = `{"version":"1.0.0","dependencies":{"x":"^1.0.0"}}`
+		z = `{"version":"1.1.0"}`
+		// other holds x to a registry package of another name.
+		other = `{"dependencies":{"x":"npm:other@^2.0.0"}}`
+	)
+	// Each list is the entries below p/web/node_modules, a key and a value a
+	// time, ending the lockfile.
+	for name, c := range map[string]struct{ before, want []string }{
+		"below a sibling's registry copy": {
+			[]string{"x", x, "y", y},
+			[]string{"y", y, "y/node_modules/x", x},
+		},
+		"with the entries below the copy, in npm's order": {
+			[]string{"x", x, "x/node_modules/z", z, "y", y, "y-a", `{}`, "y/node_modules/w", `{}`, "Z", `{}`},
+			[]string{"y", y, "y-a", `{}`, "y/node_modules/w", `{}`, "y/node_modules/x", x, "y/node_modules/x/node_modules/z", z, "Z", `{}`},
+		},
+		"below a deeper dependent": {
+			[]string{"@s/a", `{}`, "@s/a/node_modules/b", `{"optionalDependencies":{"x":"1.x"}}`, "x", x},
+			[]string{"@s/a", `{}`, "@s/a/node_modules/b", `{"optionalDependencies":{"x":"1.x"}}`, "@s/a/node_modules/b/node_modules/x", x},
+		},
+		"once for a dependent and those below it": {
+			[]string{"a", `{"peerDependencies":{"x":"^1.0.0"}}`, "a/node_modules/y", y, "x", x},
+			[]string{"a", `{"peerDependencies":{"x":"^1.0.0"}}`, "a/node_modules/x", x, "a/node_modules/y", y},
+		},
+		"below a dependent whose requirement is no range": {
+			[]string{"a", other, "x", x},
+			[]string{"a", other, "a/node_modules/x", x},
+		},
+		"not below a dependent with a copy of its own": {
+			[]string{"x", x, "y", y, "y/node_modules/x", `{"version":"1.0.0"}`},
+			[]string{"y", y, "y/node_modules/x", `{"version":"1.0.0"}`},
+		},
+		"not below a dependent that admits the release": {
+			[]string{"a", `{"dependencies":{"x":">=1"}}`, "b", `{"dependencies":{"x":"*"}}`, "x", x},
+			[]string{"a", `{"dependencies":{"x":">=1"}}`, "b", `{"dependencies":{"x":"*"}}`},
+		},
+		"with what the copy requires, where the dependent has another version of it": {
+			[]string{"x", x, "y", y, "y/node_modules/z", `{"version":"2.0.0"}`, "z", z},
+			[]string{"y", y, "y/node_modules/x", x, "y/node_modules/x/node_modules/z", z, "y/node_modules/z", `{"version":"2.0.0"}`, "z", z},
+		},
+	} {
+		lock := func(spec string, entries []string) string {
+			out := `{"packages":{"":{},"libs/x":{},"node_modules/x":{"resolved":"libs/x","link":true},"p/web":{"dependencies":{"x":"` + spec + `"}}`
+			for i := 0; i < len(entries); i += 2 {
+				out += `,"p/web/node_modules/` + entries[i] + `":` + entries[i+1]
+			}
+			return out + "}}"
+		}
+		got, err := sealNPM([]byte(lock("^1.0.0", c.before)), sealInput{
+			units:   []sealUnit{{dir: "libs/x", name: "x", version: "2.1.0"}},
+			renames: []rename{{dir: "p/web", name: "x", old: "^1.0.0", new: "^2.1.0"}},
+		})
+		if want := lock("^2.1.0", c.want); err != nil || string(got) != want {
+			t.Errorf("%s: sealNPM =\n%s, %v, want\n%s", name, got, err, want)
+		}
+	}
+}
+
+func TestSealNPMNestsACopyBelowACopyThatMoves(t *testing.T) {
+	const before = `{"packages":{"":{},"node_modules/x":{"resolved":"p/x","link":true},"node_modules/y":{"resolved":"p/y","link":true},` +
+		`"p/web":{"dependencies":{"x":"^1.0.0","y":"^1.0.0"}},"p/web/node_modules/a":{"dependencies":{"y":"^1.0.0"}},` +
+		`"p/web/node_modules/x":{"version":"1.5.0"},"p/web/node_modules/y":{"version":"1.0.0","dependencies":{"x":"^1.0.0"}}}}`
+	const want = `{"packages":{"":{},"node_modules/x":{"resolved":"p/x","link":true},"node_modules/y":{"resolved":"p/y","link":true},` +
+		`"p/web":{"dependencies":{"x":"^2.1.0","y":"^2.1.0"}},"p/web/node_modules/a":{"dependencies":{"y":"^1.0.0"}},` +
+		`"p/web/node_modules/a/node_modules/y":{"version":"1.0.0","dependencies":{"x":"^1.0.0"}},"p/web/node_modules/a/node_modules/y/node_modules/x":{"version":"1.5.0"}}}`
+	got, err := sealNPM([]byte(before), sealInput{
+		units: []sealUnit{{dir: "p/x", name: "x", version: "2.1.0"}, {dir: "p/y", name: "y", version: "2.1.0"}},
+		renames: []rename{
+			{dir: "p/web", name: "x", old: "^1.0.0", new: "^2.1.0"},
+			{dir: "p/web", name: "y", old: "^1.0.0", new: "^2.1.0"},
+		},
+	})
+	if err != nil || string(got) != want {
+		t.Errorf("sealNPM =\n%s, %v, want\n%s", got, err, want)
+	}
+}
+
 func TestSealBerryAndPNPMReportAMalformedLockfile(t *testing.T) {
 	for name, seal := range map[string]lockEditor{"pnpm": sealPNPM, "berry": sealBerry, "npm": sealNPM} {
 		if _, err := seal([]byte("{ [\n"), sealInput{}); err == nil {
