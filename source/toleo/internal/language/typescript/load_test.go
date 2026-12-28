@@ -43,7 +43,7 @@ func TestLoadReadsTheManifest(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := language.Loaded{
-				Name: "@acme/b", Version: "1.0.0", ManifestPath: "packages/b/package.json",
+				Name: "@acme/b", Root: ".", Version: "1.0.0", ManifestPath: "packages/b/package.json",
 				Distribution: config.DistributionRegistry,
 				Requires:     []language.Require{{Name: "@acme/a", Version: "^1.2.0"}},
 			}
@@ -186,6 +186,18 @@ func TestLoadFindsTheRootThroughAPnpmWorkspaceFileAndSkipsSiblingsWithoutAName(t
 	}
 	if want := []language.Require{{Name: "y", Version: "v1.0.0", Exact: true}}; !reflect.DeepEqual(got.Requires, want) {
 		t.Errorf("Requires = %+v, want %+v", got.Requires, want)
+	}
+}
+
+func TestLoadReportsTheWorkspaceRootOfAPackageWithoutDependencies(t *testing.T) {
+	fsys := fstest.MapFS{
+		"web/package.json":      {Data: []byte(`{"workspaces":["p/*"]}`)},
+		"web/package-lock.json": {Data: []byte(`{}`)},
+		"web/p/x/package.json":  {Data: []byte(`{"name":"x"}`)},
+	}
+	got, err := Loader{}.Load(fsys, config.Module{Path: "web/p/x", Language: config.LanguageTypeScript})
+	if err != nil || got.Root != "web" {
+		t.Errorf("Root = %q, %v, want web", got.Root, err)
 	}
 }
 

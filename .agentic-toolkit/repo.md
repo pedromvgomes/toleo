@@ -29,7 +29,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   in-memory `Fake` and a helper that builds a real temporary repository. The contract test there
   holds the two to the same behaviour, so a change to one is a change to both.
 - `internal/language` is the contract between toleo and a module's language: a `Loader` (`Name`,
-  `Distributions`, `Load(fsys, config.Module)`) returns a `Loaded` with the module's name, manifest
+  `Distributions`, `Load(fsys, config.Module)`) returns a `Loaded` with the module's name, the `Root` its
+  requirements resolve in (the TypeScript workspace root; empty for Go and generic), manifest
   version and path, sibling requirements (`Require{Name, Version, Exact, Indirect}`), the pinned
   major, the default distribution, the Go-only `GoVersion` and `Replaces` and the `Toolchain{Name,
   Version}` its stages need (Go reports `go` at the go directive's version; TypeScript and generic
@@ -94,7 +95,7 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   `internal/app` registers the Go, generic and TypeScript loaders and stages.
 - `internal/workspace` builds the module graph from the configuration and each module's manifest:
   `Load` loads each module through the loader of its language and links modules of the same
-  language by `Module.Name` (the module path for Go, a `/vN` suffix included), `Levels` orders them for release
+  language and `Module.Root` by `Module.Name` (the module path for Go, a `/vN` suffix included), `Levels` orders them for release
   and names the cycle when there is one, `Dependents` and `Requirements` follow edges transitively (the dependents and the requirements of a
   module, by directory), `Validate`
   checks `bump_on` against direct edges, `Module.Major` is the major the loader says the name pins

@@ -149,6 +149,46 @@ func TestASkippedModuleThatExcludesAStableMajorJoins(t *testing.T) {
 	}
 }
 
+func TestAModuleDoesNotJoinForASiblingNameOfAnotherWorkspaceRoot(t *testing.T) {
+	// web/p/m requires the unlisted web/p/x, which shares its name with api/p/x.
+	files := map[string]string{
+		".toleo.yaml": `version: 1
+modules:
+  - path: api/p/x
+    language: typescript
+    tag_prefix: api/p/x/
+  - path: web/p/m
+    language: typescript
+    tag_prefix: web/p/m/
+`,
+		"api/package.json":      `{"workspaces": ["p/*"]}`,
+		"api/package-lock.json": `{}`,
+		"api/p/x/package.json":  `{"name": "x", "version": "1.1.0"}`,
+		"web/package.json":      `{"workspaces": ["p/*"]}`,
+		"web/package-lock.json": `{}`,
+		"web/p/x/package.json":  `{"name": "x", "version": "1.1.0"}`,
+		"web/p/m/package.json":  `{"name": "m", "version": "1.1.0", "dependencies": {"x": "^1.0.0"}}`,
+	}
+	fsys := fstest.MapFS{}
+	g := gittest.NewFake()
+	start := g.AddCommit("chore: start", "", "api/p/x/package.json", "web/p/m/package.json")
+	for name, content := range files {
+		fsys[name] = &fstest.MapFile{Data: []byte(content)}
+		g.SetFile(start, name, []byte(content))
+	}
+	g.AddTag("api/p/x/v1.1.0", "HEAD")
+	g.AddTag("web/p/m/v1.1.0", "HEAD")
+	g.AddCommit("feat!: drop y", "", "api/p/x/x.ts")
+
+	res, err := Prepare(deps(fsys, g, scripted(prompt.ScriptedAnswers{Yes: true, Skip: []string{"web/p/m"}, Bump: map[string]string{"api/p/x": "v2.0.0"}}), &writes{}), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := dirs(res.Releases); !slices.Equal(got, []string{"api/p/x@v2.0.0/changed"}) {
+		t.Errorf("releases %v", got)
+	}
+}
+
 func TestAChangedModuleThatJoinsAPreReleaseIsSuggestedAPreReleaseOfItsTarget(t *testing.T) {
 	g := npmTagged()
 	g.AddCommit("feat: add x", "", "packages/a/a.ts")

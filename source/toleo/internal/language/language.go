@@ -92,6 +92,11 @@ type Loaded struct {
 	// Name identifies the module among its siblings. For Go it is the module
 	// path, a /vN suffix included.
 	Name string
+	// Root names the scope the requirements resolve in: they reach only
+	// modules of the same language and Root. For TypeScript it is the
+	// workspace root's directory, and it is empty for a language whose names
+	// resolve across the whole repository.
+	Root string
 	// Version is the version the manifest declares, informational and empty
 	// for a language whose manifest has none.
 	Version string

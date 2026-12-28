@@ -173,6 +173,7 @@ func load(fsys fs.FS, m config.Module, packageNames func(fs.FS, string) ([]strin
 	version, _ := pkg.str("version")
 	loaded := language.Loaded{
 		Name:         name,
+		Root:         root,
 		Version:      version,
 		ManifestPath: path.Join(m.Path, manifestName),
 		Distribution: distribution,
