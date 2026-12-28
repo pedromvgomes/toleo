@@ -347,7 +347,7 @@ func Prepare(deps Deps, opts Options) (Result, error) {
 	}
 	slices.SortFunc(res.Skipped, func(a, b planfile.Skip) int { return cmp.Compare(a.Path, b.Path) })
 	res.Unreleased = d.unreleased(force)
-	if res.UpdatedRanges, err = d.updatedRanges(res.Releases); err != nil {
+	if res.UpdatedRanges, err = d.updatedRanges(res.Head, res.Releases); err != nil {
 		return Result{}, err
 	}
 	if err := checkShip(deps, d.ws, res.Releases); err != nil {
@@ -515,16 +515,20 @@ func (d *decider) joins(dir string) ([]Dependent, error) {
 }
 
 // updatedRanges returns the requirements of packages that are no modules which exclude a
-// version of releases.
-func (d *decider) updatedRanges(releases []Release) ([]Dependent, error) {
+// version of releases. Only the packages whose manifest head tracks are listed.
+func (d *decider) updatedRanges(head string, releases []Release) ([]Dependent, error) {
 	var languages []string
 	for _, r := range releases {
 		languages = append(languages, d.ws.Module(r.Dir).Language())
 	}
 	slices.Sort(languages)
+	tracked, err := trackedAt(d.deps.Git, head)
+	if err != nil {
+		return nil, &Error{Step: StepGit, Err: err}
+	}
 	var out []Dependent
 	for _, l := range slices.Compact(languages) {
-		excluded, err := language.ExcludedRequires(l, d.fsys, d.cfg.Modules, d.releasing)
+		excluded, err := language.ExcludedRequires(l, d.fsys, d.cfg.Modules, d.releasing, tracked)
 		if err != nil {
 			return nil, &Error{Step: StepWorkspace, Err: err}
 		}

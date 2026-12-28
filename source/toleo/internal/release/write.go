@@ -306,6 +306,10 @@ func (w *Writer) prepare(s *staging, p Prepared) ([]preparation, error) {
 		u.Name, u.Level = rel.Module, rel.Level
 		units = append(units, u)
 	}
+	tracked, err := trackedAt(git.NewWithRunner(w.root, w.run), p.Result.Head)
+	if err != nil {
+		return nil, err
+	}
 	var out []preparation
 	for _, g := range language.GroupBy(units, func(u language.Unit) string { return u.Language }) {
 		stages, err := language.RequireStages(g.Language)
@@ -314,7 +318,7 @@ func (w *Writer) prepare(s *staging, p Prepared) ([]preparation, error) {
 		}
 		session, err := stages.Prepare(language.PrepareRequest{FS: s, Config: p.Config, Units: g.Items, Run: w.gorun, Getenv: w.Getenv, TempDir: w.TempDir,
 			Files:   func(dir string) ([]string, error) { return w.releaseFiles(s, p.Result.Head, dir) },
-			Tracked: w.tracked(p.Result.Head)})
+			Tracked: tracked})
 		if err != nil {
 			return nil, err
 		}
@@ -338,20 +342,17 @@ func (w *Writer) releaseFiles(s *staging, head, dir string) ([]string, error) {
 	return files, nil
 }
 
-// tracked returns the predicate of the files head tracks. The listing is read on first use; a
-// failed listing leaves every file untracked.
-func (w *Writer) tracked(head string) func(string) bool {
-	var set map[string]bool
-	return func(path string) bool {
-		if set == nil {
-			set = map[string]bool{}
-			files, _ := git.NewWithRunner(w.root, w.run).ListTree(head, ".")
-			for _, f := range files {
-				set[f] = true
-			}
-		}
-		return set[path]
+// trackedAt returns the predicate of the files the commit rev tracks.
+func trackedAt(g git.Git, rev string) (func(string) bool, error) {
+	files, err := g.ListTree(rev, ".")
+	if err != nil {
+		return nil, err
 	}
+	set := map[string]bool{}
+	for _, f := range files {
+		set[f] = true
+	}
+	return func(path string) bool { return set[path] }, nil
 }
 
 // releaseTree is the [language.Tree] of a release: the scratch repository with the staged

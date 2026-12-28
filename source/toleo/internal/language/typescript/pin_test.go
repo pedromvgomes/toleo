@@ -1,6 +1,7 @@
 package typescript
 
 import (
+	"path"
 	"slices"
 	"testing"
 	"testing/fstest"
@@ -271,7 +272,7 @@ __metadata:
 `
 	fsys := anyTree(before)
 	units := []language.Unit{{Dir: "p/a", Name: "a", Version: "v1.1.0-beta.1"}, {Dir: "p/b", Name: "b", Version: "v1.0.1-beta.1"}}
-	s, _ := Stages{}.Prepare(language.PrepareRequest{FS: fsys, Units: units})
+	s, _ := Stages{}.Prepare(language.PrepareRequest{FS: fsys, Units: units, Tracked: allTracked})
 	changes, err := s.Pin(fsys)
 	if err != nil {
 		t.Fatal(err)
@@ -290,6 +291,9 @@ __metadata:
 		t.Errorf("Seal = %v, want\n%s\ngot %+v", err, want, locks)
 	}
 }
+
+// allTracked reports every file as tracked.
+func allTracked(string) bool { return true }
 
 // outsiderTree is two npm workspaces, in web and in api, each with a released
 // package x, and packages of web that are no modules.
@@ -319,7 +323,7 @@ func outsiderModules() []config.Module {
 
 func TestPinAndTheReportMoveOnlyTheExcludingRequirementsOfPackagesThatAreNoModules(t *testing.T) {
 	fsys := outsiderTree()
-	got, err := Loader{}.ExcludedRequires(fsys, outsiderModules(), map[string]string{"web/p/x": "v2.0.0", "tools": "v2.0.0"})
+	got, err := Loader{}.ExcludedRequires(fsys, outsiderModules(), map[string]string{"web/p/x": "v2.0.0", "tools": "v2.0.0"}, allTracked)
 	want := []language.ExcludedRequire{
 		{Dir: "web", Requires: "web/p/x", Version: ">=1.0.0 <2"},
 		{Dir: "web/p/app", Requires: "web/p/x", Version: "^1.0.0"},
@@ -328,7 +332,7 @@ func TestPinAndTheReportMoveOnlyTheExcludingRequirementsOfPackagesThatAreNoModul
 		t.Fatalf("ExcludedRequires = %+v, %v, want %+v", got, err, want)
 	}
 	s, _ := Stages{}.Prepare(language.PrepareRequest{
-		FS: fsys, Config: config.Config{Modules: outsiderModules()},
+		FS: fsys, Config: config.Config{Modules: outsiderModules()}, Tracked: allTracked,
 		Units: []language.Unit{{Dir: "web/p/x", Name: "x", Version: "v2.0.0"}},
 	})
 	changes, err := s.Pin(fsys)
@@ -362,10 +366,10 @@ func TestAPnpmWorkspaceMovesNoRange(t *testing.T) {
 	fsys["web/pnpm-lock.yaml"] = &fstest.MapFile{}
 	fsys["web/p/kept/package.json"] = &fstest.MapFile{Data: []byte(`{"name":"kept","dependencies":{"x":">=1.0.0 <2"},"devDependencies":{"x":"workspace:^1.0.0"}}`)}
 	released := map[string]string{"web/p/x": "v2.0.0"}
-	if got, err := (Loader{}).ExcludedRequires(fsys, outsiderModules(), released); err != nil || len(got) != 0 {
+	if got, err := (Loader{}).ExcludedRequires(fsys, outsiderModules(), released, allTracked); err != nil || len(got) != 0 {
 		t.Errorf("ExcludedRequires = %+v, %v, want none", got, err)
 	}
-	s, _ := Stages{}.Prepare(language.PrepareRequest{FS: fsys, Units: []language.Unit{
+	s, _ := Stages{}.Prepare(language.PrepareRequest{FS: fsys, Tracked: allTracked, Units: []language.Unit{
 		{Dir: "web/p/x", Name: "x", Version: "v2.0.0"},
 		{Dir: "web/p/kept", Name: "kept", Version: "v2.0.0"},
 	}})
@@ -386,12 +390,56 @@ func TestExcludedRequiresAndPinFailOnAWorkspaceTheyCannotRead(t *testing.T) {
 	} {
 		fsys := outsiderTree()
 		edit(fsys)
-		if _, err := (Loader{}).ExcludedRequires(fsys, outsiderModules(), released); err == nil {
+		if _, err := (Loader{}).ExcludedRequires(fsys, outsiderModules(), released, allTracked); err == nil {
 			t.Errorf("%s: ExcludedRequires succeeded", name)
 		}
-		s, _ := Stages{}.Prepare(language.PrepareRequest{FS: fsys, Units: []language.Unit{{Dir: "web/p/x", Name: "x", Version: "v2.0.0"}}})
+		s, _ := Stages{}.Prepare(language.PrepareRequest{FS: fsys, Tracked: allTracked, Units: []language.Unit{{Dir: "web/p/x", Name: "x", Version: "v2.0.0"}}})
 		if _, err := s.Pin(fsys); err == nil {
 			t.Errorf("%s: Pin succeeded", name)
+		}
+	}
+}
+
+func TestAPackageThatGitDoesNotTrackIsNeitherChangedNorListed(t *testing.T) {
+	fsys := outsiderTree()
+	fsys["web/p/ignored/package.json"] = &fstest.MapFile{Data: []byte(`{"name":"ignored","dependencies":{"x":"^1.0.0"}}`)}
+	// An ignored manifest is not read, so one that does not parse fails nothing.
+	fsys["web/p/broken/package.json"] = &fstest.MapFile{Data: []byte("{")}
+	released := map[string]string{"web/p/x": "v2.0.0"}
+	units := []language.Unit{{Dir: "web/p/x", Name: "x", Version: "v2.0.0"}}
+	some := func(p string) bool { return p != "web/p/ignored/package.json" && p != "web/p/broken/package.json" }
+	for name, tt := range map[string]struct {
+		tracked func(string) bool
+		dirs    []string
+	}{
+		"some ignored": {some, []string{"web", "web/p/app"}},
+		"none tracked": {nil, nil},
+	} {
+		got, err := Loader{}.ExcludedRequires(fsys, outsiderModules(), released, tt.tracked)
+		var dirs []string
+		for _, e := range got {
+			dirs = append(dirs, e.Dir)
+		}
+		if err != nil || !slices.Equal(dirs, tt.dirs) {
+			t.Errorf("%s: ExcludedRequires = %v, %v, want %v", name, dirs, err, tt.dirs)
+		}
+		s, _ := Stages{}.Prepare(language.PrepareRequest{
+			FS: fsys, Config: config.Config{Modules: outsiderModules()}, Units: units, Tracked: tt.tracked,
+		})
+		changes, err := s.Pin(fsys)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var files []string
+		for _, c := range changes {
+			files = append(files, c.File)
+		}
+		want := []string{"web/p/x/package.json"}
+		for _, dir := range tt.dirs {
+			want = append(want, path.Join(dir, manifestName))
+		}
+		if !slices.Equal(files, want) {
+			t.Errorf("%s: Pin changed %v, want %v", name, files, want)
 		}
 	}
 }

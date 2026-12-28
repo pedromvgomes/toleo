@@ -74,14 +74,14 @@ type excluder struct {
 	fake
 }
 
-func (excluder) ExcludedRequires(_ fs.FS, _ []config.Module, released map[string]string) ([]language.ExcludedRequire, error) {
+func (excluder) ExcludedRequires(_ fs.FS, _ []config.Module, released map[string]string, _ func(string) bool) ([]language.ExcludedRequire, error) {
 	return []language.ExcludedRequire{{Requires: released["a"]}}, nil
 }
 
 func TestExcludedRequiresAsksOnlyALoaderThatAnswers(t *testing.T) {
 	t.Cleanup(func() { language.UnregisterLoader("fake") })
 	ask := func() ([]language.ExcludedRequire, error) {
-		return language.ExcludedRequires("fake", nil, nil, map[string]string{"a": "v2.0.0"})
+		return language.ExcludedRequires("fake", nil, nil, map[string]string{"a": "v2.0.0"}, nil)
 	}
 	language.RegisterLoader(fake{})
 	if got, err := ask(); err != nil || len(got) != 0 {

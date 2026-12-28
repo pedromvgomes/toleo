@@ -106,7 +106,7 @@ func release(t testing.TB, dir string, units []language.Unit) fstest.MapFS {
 func releaseStep(t testing.TB, dir string, units []language.Unit, modules []config.Module) fstest.MapFS {
 	t.Helper()
 	fsys := fixture(t, dir)
-	s, err := Stages{}.Prepare(language.PrepareRequest{FS: fsys, Config: config.Config{Modules: modules}, Units: units})
+	s, err := Stages{}.Prepare(language.PrepareRequest{FS: fsys, Config: config.Config{Modules: modules}, Units: units, Tracked: allTracked})
 	if err != nil {
 		t.Fatal(err)
 	}

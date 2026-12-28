@@ -21,7 +21,7 @@ import (
 // among req.Units. A package whose distribution TypeScript does not support is
 // left out.
 func (Stages) Prepare(req language.PrepareRequest) (language.Session, error) {
-	return &session{fsys: req.FS, modules: req.Config.Modules, units: supported(req.Units), renames: map[rename]bool{}}, nil
+	return &session{fsys: req.FS, modules: req.Config.Modules, units: supported(req.Units), tracked: req.Tracked, renames: map[rename]bool{}}, nil
 }
 
 // rename is one specifier a release moves: the requirement of the package in
@@ -37,6 +37,7 @@ type session struct {
 	fsys    fs.FS
 	modules []config.Module
 	units   []language.Unit
+	tracked func(path string) bool
 	renames map[rename]bool
 	sealed  bool
 }
@@ -209,8 +210,10 @@ type outsider struct {
 
 // outsiders finds, in the workspaces of the released packages, the packages
 // that are neither among modules nor released and whose requirements exclude a
-// released version. The workspace root's package.json is one of them.
-func outsiders(fsys fs.FS, modules []config.Module, versions map[string]string, workspaces map[string]releasedWorkspace) ([]outsider, error) {
+// released version. The workspace root's package.json is one of them. A package
+// whose package.json tracked does not report, and every package when tracked is
+// nil, is left out: the release commit cannot hold a change to an ignored file.
+func outsiders(fsys fs.FS, modules []config.Module, versions map[string]string, workspaces map[string]releasedWorkspace, tracked func(string) bool) ([]outsider, error) {
 	listed := map[string]bool{}
 	for _, m := range modules {
 		listed[path.Clean(m.Path)] = true
@@ -226,7 +229,7 @@ func outsiders(fsys fs.FS, modules []config.Module, versions map[string]string, 
 			return nil, err
 		}
 		for _, dir := range append([]string{root}, dirs...) {
-			if _, released := versions[dir]; released || listed[dir] {
+			if _, released := versions[dir]; released || listed[dir] || tracked == nil || !tracked(path.Join(dir, manifestName)) {
 				continue
 			}
 			pkg, err := readManifest(fsys, dir)
@@ -244,7 +247,7 @@ func outsiders(fsys fs.FS, modules []config.Module, versions map[string]string, 
 // ExcludedRequires lists the requirements that [session.Pin] moves in the
 // packages that are no modules: those of npm and yarn workspaces that exclude
 // the version a TypeScript module of the same workspace releases as.
-func (Loader) ExcludedRequires(fsys fs.FS, modules []config.Module, released map[string]string) ([]language.ExcludedRequire, error) {
+func (Loader) ExcludedRequires(fsys fs.FS, modules []config.Module, released map[string]string, tracked func(string) bool) ([]language.ExcludedRequire, error) {
 	versions := map[string]string{}
 	for _, m := range modules {
 		if v, ok := released[m.Path]; ok && m.Language == config.LanguageTypeScript {
@@ -255,7 +258,7 @@ func (Loader) ExcludedRequires(fsys fs.FS, modules []config.Module, released map
 	if err != nil {
 		return nil, err
 	}
-	others, err := outsiders(fsys, modules, versions, workspaces)
+	others, err := outsiders(fsys, modules, versions, workspaces, tracked)
 	if err != nil {
 		return nil, err
 	}
@@ -314,7 +317,7 @@ func (s *session) Pin(staged fs.FS) ([]language.Change, error) {
 		}
 		change(u.Dir, data, edits)
 	}
-	others, err := outsiders(staged, s.modules, versions, workspaces)
+	others, err := outsiders(staged, s.modules, versions, workspaces, s.tracked)
 	if err != nil {
 		return nil, err
 	}

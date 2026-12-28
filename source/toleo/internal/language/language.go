@@ -49,9 +49,12 @@ type Admitter interface {
 type Excluder interface {
 	// ExcludedRequires lists the requirements, of packages that are none of
 	// modules, which exclude a released version. released maps the directory of
-	// each releasing module to its version, with or without a leading v. The
-	// list is sorted by Dir, Requires and Version and holds no duplicate.
-	ExcludedRequires(fsys fs.FS, modules []config.Module, released map[string]string) ([]ExcludedRequire, error)
+	// each releasing module to its version, with or without a leading v. A
+	// package whose manifest tracked does not report, as
+	// [PrepareRequest.Tracked] does, is not part of the release and is left
+	// out; a nil tracked reports none. The list is sorted by Dir, Requires and
+	// Version and holds no duplicate.
+	ExcludedRequires(fsys fs.FS, modules []config.Module, released map[string]string, tracked func(path string) bool) ([]ExcludedRequire, error)
 }
 
 // ExcludedRequire is a requirement of a package that is no module which

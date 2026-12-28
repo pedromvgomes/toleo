@@ -401,8 +401,10 @@ func TestReleaseFilesAddTheStagedFilesUnderTheDirectory(t *testing.T) {
 
 func TestTrackedReportsOnlyTheFilesHeadTracks(t *testing.T) {
 	r := releaseRepo(t)
-	w := NewWriter(r.Path(), r.Runner(), nil, output.Real{})
-	tracked := w.tracked(r.Run("rev-parse", "HEAD"))
+	tracked, err := trackedAt(git.NewWithRunner(r.Path(), r.Runner()), r.Run("rev-parse", "HEAD"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !tracked("libs/a/go.mod") {
 		t.Error("libs/a/go.mod is tracked, want true")
 	}
@@ -411,12 +413,21 @@ func TestTrackedReportsOnlyTheFilesHeadTracks(t *testing.T) {
 	}
 }
 
-func TestTrackedIsFalseWhenGitFails(t *testing.T) {
+func TestReleaseFilesFailsWhenTheDirectoryCannotBeListed(t *testing.T) {
 	r := releaseRepo(t)
 	w := newTestWriter(r, regexp.MustCompile(`^ls-tree`).MatchString, nil, output.Real{})
-	if w.tracked(r.Run("rev-parse", "HEAD"))("libs/a/go.mod") {
-		t.Error("a failed listing tracks nothing")
+	if files, err := w.releaseFiles(&staging{}, r.Run("rev-parse", "HEAD"), "libs/a"); err == nil {
+		t.Errorf("releaseFiles = %v, want an error", files)
 	}
+}
+
+func TestWriteFailsWhenTheTrackedFilesCannotBeListed(t *testing.T) {
+	r := releaseRepo(t)
+	w := newTestWriter(r, regexp.MustCompile(`^ls-tree`).MatchString, nil, output.Real{})
+	if err := w.Write(preparedAt(t, r, releases())); err == nil || len(w.Changes()) != 0 {
+		t.Errorf("Write = %v, changes %v", err, w.Changes())
+	}
+	assertUntouched(t, r)
 }
 
 // execGo is a [language.CmdRunner] of the go binary on PATH.

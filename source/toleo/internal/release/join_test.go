@@ -10,6 +10,7 @@ import (
 	"testing/fstest"
 
 	"github.com/pedromvgomes/toleo/internal/config"
+	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/git/gittest"
 	"github.com/pedromvgomes/toleo/internal/language"
 	"github.com/pedromvgomes/toleo/internal/language/languagetest"
@@ -55,7 +56,10 @@ func npmFS() fstest.MapFS {
 // npmTagged returns a Fake whose packages are all tagged v1.1.0 at its first commit.
 func npmTagged() *gittest.Fake {
 	g := gittest.NewFake()
-	g.AddCommit("chore: start", "", "packages/a/package.json", "packages/b/package.json", "packages/c/package.json")
+	start := g.AddCommit("chore: start", "", "packages/a/package.json", "packages/b/package.json", "packages/c/package.json")
+	for name, content := range npmFiles {
+		g.SetFile(start, name, []byte(content))
+	}
 	for _, p := range []string{"a", "b", "c"} {
 		g.AddTag("packages/"+p+"/v1.1.0", "HEAD")
 	}
@@ -219,7 +223,7 @@ func (f failingRanges) Admits(fsys fs.FS, dir string, r language.Require, versio
 	return f.Loader.Admits(fsys, dir, r, version)
 }
 
-func (f failingRanges) ExcludedRequires(fs.FS, []config.Module, map[string]string) ([]language.ExcludedRequire, error) {
+func (f failingRanges) ExcludedRequires(fs.FS, []config.Module, map[string]string, func(string) bool) ([]language.ExcludedRequire, error) {
 	return nil, f.excluded
 }
 
@@ -330,5 +334,26 @@ func TestReleaseWritesAndReportsTheDependentsThatJoin(t *testing.T) {
 		if !strings.Contains(got.stdout, part) {
 			t.Errorf("pull request lacks %q:\n%s", part, got.stdout)
 		}
+	}
+}
+
+// failingListing is a git whose file listings fail.
+type failingListing struct {
+	git.Git
+	err error
+}
+
+func (f failingListing) ListTree(string, string) ([]string, error) { return nil, f.err }
+
+func TestPrepareFailsAtTheGitStepWhenTheTrackedFilesCannotBeListed(t *testing.T) {
+	boom := errors.New("boom")
+	g := npmTagged()
+	g.AddCommit("feat: add x", "", "packages/a/a.ts")
+	w := &writes{}
+	d := deps(npmFS(), g, &fake{}, w)
+	d.Git = failingListing{Git: g, err: boom}
+	_, err := Prepare(d, Options{})
+	if stepOf(err) != StepGit || !errors.Is(err, boom) || len(w.calls) != 0 {
+		t.Errorf("error %v, writes %d", err, len(w.calls))
 	}
 }
