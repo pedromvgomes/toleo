@@ -1662,16 +1662,235 @@
       "path": "source/toleo/internal/language/typescript/lock_npm.go",
       "reason": "The walk ends at any directory that is its own parent, so a lockfile key starting with a slash ends it.",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:documentation",
+      "commit": "05342bfa7ae59953d843917ba8b078f12b31bf94",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        ".agentic-toolkit/memory/candidates/20261228-release-commit-edits-unplanned-modules.md:10-11",
+        ".agentic-toolkit/memory/candidates/20261227-since-stable-includes-release-commits.md:8-9",
+        "source/toleo/internal/checkcmd/release.go:83-89",
+        "source/toleo/internal/plan/plan.go:240-246",
+        "source/toleo/internal/checkcmd/release_test.go:117"
+      ],
+      "finding": {
+        "category": "correctness:documentation",
+        "failure_scenario": "An agent or maintainer loads this note before working on `changedNotPlanned`. They conclude that amending source into the release commit goes undetected, then add a redundant check or weaken the existing one to match the note. The code contradicts it: `if covered[hm.Dir]` guards the DeleteFunc, and TestAChangeToAnUnplannedModuleCountsWhicheverCommitHoldsIt (case \"source amended into the plan's commit\") expects the finding to be reported.",
+        "fingerprint": "3ea88359d433",
+        "issue": "This new memory note describes the opposite of what the change ships. It says a source change to an unplanned module, put in the same commit as a plan edit, is not reported. In checkcmd/release.go, whole commits are dropped only for modules the plan releases. For every other module, plan.touches filters by file, so the source change is reported. The edited note 20261227-since-stable-includes-release-commits.md has a related error: it says only the `changed-not-planned` check leaves out commits that touch the plan file, but plan.Compute now ignores release-written files in those commits too.",
+        "origin": "introduced",
+        "path": ".agentic-toolkit/memory/candidates/20261228-release-commit-edits-unplanned-modules.md",
+        "reviewed_head": "014cff5846ef96e569a04dce9e8525b91dcb656a",
+        "roots": [
+          5072484155
+        ],
+        "severity": "AMBER",
+        "start_line": 10
+      },
+      "fingerprint": "3ea88359d433",
+      "fix_files": [
+        ".agentic-toolkit/memory/candidates/20261228-release-commit-edits-unplanned-modules.md",
+        ".agentic-toolkit/memory/candidates/20261227-since-stable-includes-release-commits.md"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 10,
+      "loses": "Whoever consults the repository's memory before changing changed-not-planned is told that a covered case is a gap, and so may add a redundant check or weaken the existing one.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": ".agentic-toolkit/memory/candidates/20261228-release-commit-edits-unplanned-modules.md",
+      "reachable_by": ".agentic-toolkit/memory/candidates/20261228-release-commit-edits-unplanned-modules.md:10",
+      "reason": "The note's about line and lines 10-11 say changedNotPlanned drops whole commits, so a source change to an unplanned module amended into the plan's commit is not reported. The code drops whole commits only when covered[hm.Dir] holds, which at that point is set from f.Releases alone. Every other module goes through plan.touches, which leaves out only the releaseWrites files. The test case 'source amended into the plan's commit' expects the finding to be reported. The since-stable note is also untrue where it says nothing in plan filters release commits and only the check does: plan.touches filters files in those commits.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "none: a memory note; TestAChangeToAnUnplannedModuleCountsWhicheverCommitHoldsIt holds the behaviour it describes",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "conventions:architecture",
+      "commit": "32c2374e073e9c7a6fa195f25dbcd68837a77d8c",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/plan/plan.go:18",
+        "source/toleo/internal/plan/plan.go:242",
+        "docs/ARCHITECTURE.md:40",
+        "source/toleo/internal/planfile/planfile.go:22-27"
+      ],
+      "finding": {
+        "category": "conventions:architecture",
+        "failure_scenario": "The change edits docs/ARCHITECTURE.md (two new invariants) but leaves the code-map row for `plan` as it was. Someone who reads the map before moving a boundary, for example to let `planfile` use plan's types, is told there is no plan -> planfile edge. They then hit an import cycle, or accept further I/O-package imports into `plan` because the documented limit no longer matches the code.",
+        "fingerprint": "0a513f7d2ef0",
+        "issue": "`plan` now imports `planfile`, and docs/ARCHITECTURE.md was not updated to match. Its code map says `commits`, `version`, `plan` and `notes` may depend on \"each other, and the types of `config`, `git`, `history` and `workspace`\". review-notes/architecture.md makes a statement left untrue a finding. The import also ties the pure decision package to the package that reads and writes the release plan, only to get one constant.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/plan/plan.go",
+        "reviewed_head": "014cff5846ef96e569a04dce9e8525b91dcb656a",
+        "roots": [
+          5072484165
+        ],
+        "severity": "AMBER",
+        "start_line": 18
+      },
+      "fingerprint": "0a513f7d2ef0",
+      "fix_files": [
+        "docs/ARCHITECTURE.md"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "lands_on": {
+        "commit": "08ae825ddbd57851c7476eb43ad17c03f3a480fd",
+        "fingerprints": [
+          "7ac86ff43608",
+          "85bc4037c1ce",
+          "d54e799ecc4e"
+        ]
+      },
+      "line": 18,
+      "loses": "Maintainers who read the code map before moving a package boundary, as its first line tells them to, are given a wrong dependency list for plan.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/toleo/internal/plan/plan.go",
+      "reachable_by": "source/toleo/internal/plan/plan.go:18",
+      "reason": "plan.go imports planfile and uses planfile.FileName, while the code map row for plan allows only the other decision packages and the types of config, git, history and workspace. The change edits docs/ARCHITECTURE.md but leaves that row untrue. The dependency itself is harmless: planfile imports only workspace, so there is no cycle, and plan uses only a constant, so the no-I/O invariant holds. The review-notes/architecture.md the finding cites was not found in the tree. The rule holds without it: the repository's instructions say a statement in this document that a change makes untrue is updated in the same change.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "none: a documentation row",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "92dd60449bdfdc5597d2eb0f16db43f8edd95dfb",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/language/stages.go:409",
+        "source/toleo/internal/release/write.go:237-262",
+        "source/toleo/internal/language/golang/seal.go:38-48",
+        "source/toleo/internal/language/typescript/seal.go:42-46",
+        "source/toleo/internal/language/typescript/seal.go:90-92",
+        "source/toleo/internal/gosum/zip.go:110-115"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "Entry point: `toleo release` run by a maintainer, reaching Writer.compute. Go module `web` (registry distribution, level 0) holds web/package.json and web/package-lock.json. TypeScript module `web/packages/a` is also level 0, and Go module `svc` (level 1) requires `web` and has a go.sum line for it. All three release. At level 0, golang Seal calls tree.Snapshot and hashes web's zip with the old package-lock.json. TypeScript Seal then rewrites web/package-lock.json with the new version of `a`. At level 1, svc/go.sum gets the earlier hash. The release commit and the tag web/vX hold the edited lockfile, so the go command computes a different h1 for web and rejects svc's go.sum.",
+        "fingerprint": "392b98365aac",
+        "issue": "Within a release level, languages are sealed in name order, so Go is sealed before TypeScript. The Go stage hashes each Go module's zip from a snapshot taken before the TypeScript stage edits the lockfile. If a releasing Go module's directory holds the npm or yarn workspace root, its zip contains that lockfile. The hash written into dependents' go.sum is then the hash of a tree that is never committed. Consumers of the tagged version get a go.sum checksum mismatch. The change explicitly supports this layout (a package.json in the directory of a Go module), and its new test checks only the planned tree hash, not go.sum.",
+        "origin": "preexisting",
+        "path": "source/toleo/internal/release/write.go",
+        "reviewed_head": "014cff5846ef96e569a04dce9e8525b91dcb656a",
+        "roots": [
+          5072484368
+        ],
+        "severity": "RED",
+        "start_line": 1
+      },
+      "fingerprint": "392b98365aac",
+      "fix_files": [
+        "source/toleo/internal/release/write.go",
+        "source/toleo/internal/release/write_test.go",
+        "source/toleo/internal/release/stages_test.go",
+        "source/toleo/internal/language/stages.go"
+      ],
+      "gap_because": null,
+      "harm": "data",
+      "issue": null,
+      "line": 1,
+      "loses": "Maintainers and consumers of a repository whose npm, pnpm or yarn workspace root lies in a registry Go module's directory, such as a Go module at the repository root: the merged and tagged go.sum of each dependent module records a wrong hash, so the go command rejects it with a checksum mismatch and publish --verify fails after the tags are pushed.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/toleo/internal/release/write.go",
+      "reachable_by": "docs/config.md:257",
+      "reason": "The scenario follows from the code. language.GroupBy sorts languages by name, so within a level compute calls the go session's Seal before the typescript one's. The Go Seal snapshots what is staged so far and hashes each served module's zip from it. The TypeScript Seal then returns the edited lockfile, which is staged after that hash was kept in s.hashes. A later level's Go Seal writes the stale hash into the dependents' go.sum, and nothing recomputes it. The zip holds every file under the module's directory except nested Go modules, so a lockfile there is included. The plan's tree hash comes from the final commit, so tree-drift does not notice. The same happens across levels when the first TypeScript package to release is at a higher level than the Go module.",
+      "risk": null,
+      "severity": "RED",
+      "test": "TestTheGoSumOfADependentHashesAGoModuleWithTheLockfileSealedInIt",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:weakened-release-check",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "docs/THREAT_MODEL.md:43",
+        "docs/adr/0028-the-release-pipeline-is-a-job-chain-per-module-over-two-seams.md:40",
+        ".github/workflows/toleo.yml:57",
+        ".github/workflows/toleo.yml:70"
+      ],
+      "finding": {
+        "category": "security:weakened-release-check",
+        "failure_scenario": "The repository has a generic or Go module `web` that owns web/package.json and web/package-lock.json, and a TypeScript module `packages/a`. `toleo release` opens a pull request that releases only `packages/a`. Someone with push access to that branch amends the release commit to add a `postinstall` script or a new dependency to web/package.json, or to change a `resolved`/`integrity` pair in web/package-lock.json. The commit's files (read from git history) include .toleo/release.yaml, so `touches` (plan.go:240-245) returns false for `web`. `toleo check --release` calls plan.Compute (checkcmd/release.go:98) and reports nothing for `web`. At the origin base the same commit gave the error `changed-not-planned web: changed since its latest release`. After the merge, `web` still counts as unchanged. Its next release, triggered by some other commit, tags the altered files with no commit or note accounting for them.",
+        "fingerprint": "47baadb61509",
+        "issue": "In any commit that touches .toleo/release.yaml, `releaseWrites` ignores lockfiles, and the package.json of any directory that is not a TypeScript module, by file name alone. It never checks that the content is what the release wrote. A hand-made dependency, install-script or lockfile change to an unplanned module is therefore invisible to `changed-not-planned`, and `treeDrift` covers planned modules only. After a squash merge, `status` and later releases do not count it either. This weakens the threat model's protected asset 4, that a tag holds what its merged release pull request showed. The writer already needs push access to the release branch and a reviewed merge, so they gain no new access; the failure is that the check goes silent. docs/versioning.md and the function comment state the limitation, so the question for the owner is whether to close the gap here. It overlaps with the correctness axis.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/plan/plan.go",
+        "reviewed_head": "014cff5846ef96e569a04dce9e8525b91dcb656a",
+        "roots": [
+          5072484562
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "47baadb61509",
+      "fix_files": [],
+      "gap_because": "No small change removes it. Counting these files again would make toleo check --release fail on the pull request toleo itself opened, since a release does write lockfiles and moved ranges inside modules it does not release. Telling the release's own bytes from a hand edit needs a new mechanism, either replaying the TypeScript Pin and Seal in the check or recording hashes of outside files in the plan file's schema. The limitation is stated in docs/versioning.md and in the releaseWrites comment, source changes in that commit still count, and an edit to such a file in any other commit is still reported.",
+      "harm": "security",
+      "issue": null,
+      "line": 1,
+      "loses": null,
+      "needs": null,
+      "no_gain": true,
+      "no_gain_because": "The input is the content of the release branch's commit. The check job starts only for a pull request whose head is a branch of the same repository, so only someone who can push to that repository can write it, and it reaches the default branch only once the pull request is merged. The capability needed is push access to the repository plus a merged review. The capability given is to land a package.json or lockfile edit in that same repository without a changed-not-planned finding. The first covers the second on the same repository and credential scope: with the same push and merge that person can land the same edit in any ordinary pull request, or list the module as skipped in the plan, which silences the finding too. No other tenant, user, host or credential is reached.",
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 2,
+      "path": "source/toleo/internal/plan/plan.go",
+      "reachable_by": null,
+      "reason": "The behaviour is as described: releaseWrites judges by file name, so a hand edit to a lockfile, or to a package.json that is no TypeScript module's, amended into the plan's commit is not reported for an unplanned module. It gives whoever does it nothing they lack. The edit has to be pushed to a branch of the same repository and pass review of the pull request, whose diff shows it. The release check itself runs from that pull request's tree, so the same person could change the check or the plan it reads in the same push. Review of that tree, not this check, is the documented trust boundary.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "014cff5846ef96e569a04dce9e8525b91dcb656a",
-    "pass": 2,
-    "review_base": "1ccbd27e4600dd747c784721a5773a81d81dfa4a",
-    "started": "2026-12-28T09:47:36Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "5b9156237ada75bb4fb695c519b72c43f8aef2e2",
   "phase": "pr",
   "steps": [
@@ -1707,6 +1926,26 @@
       ],
       "pass": 1,
       "recorded": "2026-12-28T09:11:02Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "32c2374e073e9c7a6fa195f25dbcd68837a77d8c",
+        "05342bfa7ae59953d843917ba8b078f12b31bf94",
+        "92dd60449bdfdc5597d2eb0f16db43f8edd95dfb"
+      ],
+      "fingerprints": [
+        "0a513f7d2ef0",
+        "392b98365aac",
+        "3ea88359d433",
+        "47baadb61509"
+      ],
+      "head_after": "92dd60449bdfdc5597d2eb0f16db43f8edd95dfb",
+      "head_before": "014cff5846ef96e569a04dce9e8525b91dcb656a",
+      "pass": 2,
+      "recorded": "2026-12-28T09:57:31Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
