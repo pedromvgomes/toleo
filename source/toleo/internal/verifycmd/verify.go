@@ -257,15 +257,15 @@ func violations(fsys fs.FS, cfg config.Config, ws *workspace.Workspace, tags map
 // version is a tag of the required module, sorted by module and then required
 // module.
 func requires(ws *workspace.Workspace, tags map[string][]string) []Require {
-	byPath := map[string]*workspace.Module{}
-	for _, m := range ws.Modules {
-		byPath[m.Name] = m
-	}
 	out := []Require{}
 	for _, m := range ws.Modules {
+		linked := map[string]*workspace.Module{}
+		for _, dep := range ws.Dependencies(m) {
+			linked[dep.Name] = dep
+		}
 		for _, r := range m.Requires {
-			dep, ok := byPath[r.Path]
-			if !ok || dep == m || !r.Exact {
+			dep, ok := linked[r.Path]
+			if !ok || !r.Exact {
 				continue
 			}
 			out = append(out, Require{Module: m.Dir, Requires: dep.Dir, Version: r.Version, Resolved: slices.Contains(tags[dep.Dir], r.Version)})
