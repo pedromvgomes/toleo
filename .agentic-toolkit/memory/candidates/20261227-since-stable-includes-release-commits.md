@@ -5,8 +5,8 @@ saw:
   - source/toleo/internal/plan/plan.go
   - source/toleo/internal/release/prepare.go
 ---
-Nothing in `history`, `plan` or `release` filters `chore(release):` commits: `plan.touches` ignores only the files a release writes
-outside its modules in a commit that touches the plan file, and the `changed-not-planned` check drops such commits for the
+Nothing in `history`, `plan` or `release` filters `chore(release):` commits: `history.LeaveOutReleaseWrites` removes only the plan
+file and the files the plan records as written outside the modules it releases from a commit that touches the plan file, and the `changed-not-planned` check drops such commits for the
 modules the plan releases. They are excluded only because history starts after the tagged commit,
 which is the release commit (history.go collectModule, `git.Log(Start, head)`). A range from the last stable tag
 across a beta (ADR 0034) contains the beta's release commit: it touches the module's changelog, so

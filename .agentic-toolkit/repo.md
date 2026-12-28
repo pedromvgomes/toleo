@@ -129,20 +129,23 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   release tag within the major its name pins (a Go `/vN` path takes only vN tags; no suffix
   takes v0 and v1; major 0 takes any) and the commits since. A module with none within its major
   starts after the latest tag of an earlier major, else at a bootstrap start or at the first commit
-  adding its manifest (its directory when the language has none). It decides
-  nothing about what those commits mean.
+  adding its manifest (its directory when the language has none). `LeaveOutReleaseWrites`, which
+  `Collect` runs, removes from the files of a commit that touches `.toleo/release.yaml` the plan and each
+  file the plan as of that commit records under `written`, unless the commit deletes it or its blob
+  differs from the recorded one; `History.ReleaseWrites` keeps what was removed, by SHA. It decides
+  nothing else about what those commits mean.
 - `internal/plan` is the pure change detection: `Compute` takes the workspace, the configuration and
   a `history.History` and returns, per module, whether it changed, which changed modules affect it
   through requires, whether it cascades, and its suggested next version. `MajorMigration` is set when that version enters a major of 2 or
-  higher that the module name does not pin yet, and never for a module that pins none. In a commit that
-  touches `.toleo/release.yaml`, the files a release writes outside its modules count for none
-  (`releaseWrites`: the plan, the root `go.work`, lockfiles, and the `package.json` of a directory that is
-  no TypeScript module), and every other file does. It does no I/O.
+  higher that the module name does not pin yet, and never for a module that pins none. Every
+  file `history` lists in a commit counts for its innermost module (`Owner`). It does no I/O.
 - `internal/planfile` is the release plan a release pull request carries at `.toleo/release.yaml`
   (`FileName`, `SchemaVersion`): `Read` parses it from an `fs.FS` (`IsNoPlan` tells a missing file
-  from a bad one), `Write` renders it in a stable order so equal plans give equal bytes, `Validate`
+  from a bad one) and `Parse` from bytes, `Write` renders it in a stable order so equal plans give equal bytes, `Validate`
   checks it against a `workspace.Workspace` (a release's reason is `changed`, `cascade`, `override`
-  or `joined`), and `Pending` returns the releases whose tags are not yet in a given tag list. It does no git I/O.
+  or `joined`), and `Pending` returns the releases whose tags are not yet in a given tag list. Its optional
+  `written` list names the files the release writes outside the modules it releases, each with its git
+  `blob` hash, except a lockfile, which has none. It does no git I/O.
 - `internal/prompt` asks the release questions through the `Prompter` interface (`ConfirmVersion`,
   `EditNotes`, `Confirm`, `SelectModules`). `New` returns the `huh`-based `Interactive` prompter when
   stdin is a terminal and `--yes` is not set, drawing on stderr so stdout carries only the result,
@@ -164,7 +167,7 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   `Release` checks; `ship-contract` reports the planned, untagged pre-releases and stable versions of
   an older line that
   `githubactions.ShipRefusal` refuses). The `changed-not-planned` check also leaves out the
-  commits that touch `.toleo/release.yaml`, for the modules the plan releases only: they hold what the
+  commits that touch `.toleo/release.yaml` (those in `History.ReleaseWrites`), for the modules the plan releases only: they hold what the
   release wrote in a module, which would cascade from one that only joined. Each finding has
   a stable id, so ids are part of the `--json` interface. The built-in `release-guardrails` check
   runs each language's `Check` stage and keeps `go-directive-lower` out when the workspace check
@@ -280,7 +283,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   session's `Pin` (for Go this runs `go mod tidy`, restaging files whose staged content changes in the
   scratch repository), a reload of the workspace, each language's `Check`, each session's `Seal` per
   level, one language at a time with Go last (a Go module's zip can hold any file under its
-  directory), through a `language.Tree` over a scratch repository, the tree hashes, and the plan file. `Open` is the default: on a
+  directory), through a `language.Tree` over a scratch repository, the tree hashes, and the plan file, whose `written` list it takes from
+  the staged files that belong to no releasing module (those first staged by a `Seal` are lockfiles). `Open` is the default: on a
   clean, up-to-date base branch (`--base`, else the default branch of `origin`) it resets the
   `release.branch` branch to the base, runs `Prepare` there, commits, force-pushes, and opens or
   updates the release pull request (`PRBody`, `CommitMessage`), then switches back to the base.

@@ -15,7 +15,6 @@ import (
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/history"
-	"github.com/pedromvgomes/toleo/internal/planfile"
 	"github.com/pedromvgomes/toleo/internal/version"
 	"github.com/pedromvgomes/toleo/internal/workspace"
 )
@@ -82,8 +81,8 @@ type Module struct {
 // directory, does not count for the enclosing module, and the root module "." owns only the
 // files no other directory claims. A commit touching several modules counts fully for each.
 //
-// In a commit that touches [planfile.FileName], the files a release writes outside the modules
-// it releases belong to none: see releaseWrites.
+// The files of a commit are those the history lists, which leaves out what a release wrote
+// outside the modules it releases: see [history.LeaveOutReleaseWrites].
 //
 // Go modules nested in a module directory that are neither workspace modules nor excluded
 // are not visible from these values; their files count for the enclosing module.
@@ -104,12 +103,6 @@ func ComputeForced(ws workspace.Workspace, cfg config.Config, hist history.Histo
 		forcedDirs[dir] = true
 	}
 	owners := ownerDirs(modules, cfg.Exclude)
-	packages := map[string]bool{}
-	for _, m := range modules {
-		if m.Config.Language == config.LanguageTypeScript {
-			packages[path.Clean(m.Dir)] = true
-		}
-	}
 	byDir := map[string]history.Module{}
 	for _, hm := range hist.Modules {
 		byDir[hm.Dir] = hm
@@ -120,7 +113,7 @@ func ComputeForced(ws workspace.Workspace, cfg config.Config, hist history.Histo
 		hm := byDir[m.Dir]
 		e := &Module{Dir: m.Dir, Current: hm.Version, Level: -1}
 		for _, c := range hm.Commits {
-			if touches(c, m.Dir, owners, packages) {
+			if touches(c, m.Dir, owners) {
 				e.Commits = append(e.Commits, c)
 			}
 		}
@@ -235,33 +228,15 @@ func ownerDirs(modules []*workspace.Module, exclude []string) []string {
 	return dirs
 }
 
-// touches reports whether c touches a file whose owner is dir, other than the releaseWrites of
-// a commit that touches the plan file. packages holds the directories of the TypeScript modules.
-func touches(c git.Commit, dir string, owners []string, packages map[string]bool) bool {
+// touches reports whether c touches a file whose owner is dir.
+func touches(c git.Commit, dir string, owners []string) bool {
 	dir = path.Clean(dir)
-	planned := slices.Contains(c.Files, planfile.FileName)
-	return slices.ContainsFunc(c.Files, func(f string) bool {
-		return owner(f, owners) == dir && (!planned || !releaseWrites(f, packages))
-	})
+	return slices.ContainsFunc(c.Files, func(f string) bool { return Owner(f, owners) == dir })
 }
 
-// releaseWrites reports whether file is one a release writes outside the modules it releases:
-// the plan file, the root go.work, a lockfile the TypeScript stages edit, or the package.json
-// of a directory that is no TypeScript module, whose ranges those stages move. Only the name
-// tells, so an edit made by hand to such a file in the release's commit is not seen.
-func releaseWrites(file string, packages map[string]bool) bool {
-	switch path.Base(file) {
-	case "package-lock.json", "pnpm-lock.yaml", "yarn.lock":
-		return true
-	case "package.json":
-		return !packages[path.Dir(file)]
-	}
-	return file == planfile.FileName || file == "go.work"
-}
-
-// owner returns the innermost directory among owners that contains file, or "" when none
+// Owner returns the innermost directory among owners that contains file, or "" when none
 // does. "." contains every file.
-func owner(file string, owners []string) string {
+func Owner(file string, owners []string) string {
 	best, bestDepth := "", -1
 	for _, d := range owners {
 		if depth := containing(file, d); depth > bestDepth {

@@ -597,6 +597,44 @@ func polyglotFiles() map[string]string {
 	return files
 }
 
+// releaseCommit returns a repository holding files, with a v1.1.0 tag for each prefix of
+// tags, a feature in packages/a and in each file of also, and the commit of the release that
+// takes packages/a to version.
+func releaseCommit(t *testing.T, files map[string]string, tags []string, version string, also []string, args ...string) *gittest.Repo {
+	t.Helper()
+	r := gittest.NewRepo(t)
+	for name, content := range files {
+		r.Write(name, content)
+	}
+	r.Commit("chore: start", ".")
+	for _, p := range tags {
+		r.Tag(p + "v1.1.0")
+	}
+	for _, f := range append([]string{"packages/a/a.ts"}, also...) {
+		r.Write(f, "export const x = 1\n")
+	}
+	r.Commit("feat: add x", ".")
+
+	got := executeIn(t, r.Path(), append([]string{"--no-pr", "--yes", "--bump", "packages/a=" + version}, args...)...)
+	if got.code != 0 {
+		t.Fatalf("exit %d: %s%s", got.code, got.stdout, got.stderr)
+	}
+	r.Commit("chore(release): packages/a@"+version, ".")
+	return r
+}
+
+// tagReleases tags HEAD with the versions of its plan.
+func tagReleases(t *testing.T, r *gittest.Repo) {
+	t.Helper()
+	f, err := planfile.Read(os.DirFS(r.Path()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range f.Releases {
+		r.Tag(strings.TrimPrefix(rel.Path+"/", "./") + rel.Version)
+	}
+}
+
 // runCommand runs cmd in the repository r and returns its exit code and output.
 func runCommand(r *gittest.Repo, cmd *spec.Command, args ...string) (int, string) {
 	var out bytes.Buffer
@@ -607,13 +645,25 @@ func runCommand(r *gittest.Repo, cmd *spec.Command, args ...string) (int, string
 	return code, out.String()
 }
 
+// The history status starts at a revision of the caller's leaves out the same files as the
+// one it starts at a tag.
+func TestStatusSinceARevisionCountsAReleaseCommitForTheReleasedModulesOnly(t *testing.T) {
+	r := releaseCommit(t, nestedFiles(), []string{"packages/a/", "packages/card/", "packages/page/", "packages/ui/"}, "v2.0.0", nil)
+	code, out := runCommand(r, statuscmd.Command(), "--json", "--since", "HEAD^")
+	if code != 0 || strings.Count(out, `"changed": true`) != 1 {
+		t.Errorf("status exits %d, and one module changed since HEAD^:\n%s", code, out)
+	}
+}
+
 func TestAReleaseCommitChangesAnUnplannedModuleOnlyThroughAnEditTheReleaseDidNotMake(t *testing.T) {
 	for name, tc := range map[string]struct {
 		files map[string]string
 		// tags are the prefixes of the modules' v1.1.0 tags.
 		tags    []string
 		version string
-		args    []string
+		// also are files that change with packages/a before the release.
+		also []string
+		args []string
 		// file holds updated once the release is written.
 		file, updated string
 		// unplanned is a module the plan neither releases nor skips.
@@ -647,6 +697,16 @@ func TestAReleaseCommitChangesAnUnplannedModuleOnlyThroughAnEditTheReleaseDidNot
 
 			unplanned: ".",
 		},
+		"range updated in a module nested in a releasing one": {
+			files:   enclosedFiles(),
+			tags:    []string{"packages/", "packages/a/", "packages/ui/"},
+			version: "v2.0.0",
+			also:    []string{"packages/index.ts"},
+			file:    "packages/ui/example/package.json",
+			updated: "2.0.0",
+
+			unplanned: "packages/ui",
+		},
 		"Go module whose package.json the release edits": {
 			files:   polyglotFiles(),
 			tags:    []string{"", "packages/a/"},
@@ -658,25 +718,10 @@ func TestAReleaseCommitChangesAnUnplannedModuleOnlyThroughAnEditTheReleaseDidNot
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := gittest.NewRepo(t)
-			for name, content := range tc.files {
-				r.Write(name, content)
-			}
-			r.Commit("chore: start", ".")
-			for _, p := range tc.tags {
-				r.Tag(p + "v1.1.0")
-			}
-			r.Write("packages/a/a.ts", "export const x = 1\n")
-			r.Commit("feat: add x", "packages/a")
-
-			got := executeIn(t, r.Path(), append([]string{"--no-pr", "--yes", "--bump", "packages/a=" + tc.version}, tc.args...)...)
-			if got.code != 0 {
-				t.Fatalf("exit %d: %s%s", got.code, got.stdout, got.stderr)
-			}
+			r := releaseCommit(t, tc.files, tc.tags, tc.version, tc.also, tc.args...)
 			if content := readFile(t, r, tc.file); !strings.Contains(content, tc.updated) {
 				t.Fatalf("%s is not updated: %s", tc.file, content)
 			}
-			r.Commit("chore(release): packages/a@"+tc.version, ".")
 			released := r.Run("rev-parse", "HEAD")
 
 			if code, out := runCommand(r, checkcmd.Command(checkcmd.Deps{}), "--release"); code != 0 || strings.Contains(out, checkcmd.IDChangedNotPlanned) {
@@ -691,19 +736,109 @@ func TestAReleaseCommitChangesAnUnplannedModuleOnlyThroughAnEditTheReleaseDidNot
 			}
 			r.Run("reset", "-q", "--hard", released)
 
-			f, err := planfile.Read(os.DirFS(r.Path()))
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, rel := range f.Releases {
-				r.Tag(rel.Path + "/" + rel.Version)
-			}
+			tagReleases(t, r)
 			if code, out := runCommand(r, statuscmd.Command(), "--json"); code != 0 || strings.Contains(out, `"changed": true`) || strings.Contains(out, `"cascade": true`) {
 				t.Errorf("status after the release exits %d:\n%s", code, out)
 			}
 			if got := executeIn(t, r.Path(), "--no-pr", "--yes"); got.code != 0 || !strings.Contains(got.stdout, "nothing to release") {
 				t.Errorf("second release exits %d:\n%s%s", got.code, got.stdout, got.stderr)
 			}
+		})
+	}
+}
+
+// enclosedFiles is the workspace of nestedFiles with a and ui as modules nested in the generic
+// module packages.
+func enclosedFiles() map[string]string {
+	files := nestedFiles()
+	files[".toleo.yaml"] = `version: 1
+modules:
+  - path: packages
+    language: generic
+    tag_prefix: packages/
+  - path: packages/a
+    language: typescript
+    tag_prefix: packages/a/
+  - path: packages/ui
+    language: typescript
+    tag_prefix: packages/ui/
+`
+	return files
+}
+
+// The root is a Go module that also ships ui, a package in no workspace. tool and plain are
+// generic modules: the npm workspace holds tool, whose range on a the release moves, and not
+// plain.
+func TestAnEditSquashedIntoTheReleaseCommitCountsForTheModuleThatOwnsIt(t *testing.T) {
+	files := polyglotFiles()
+	files[".toleo.yaml"] += "  - path: plain\n    language: generic\n    tag_prefix: plain/\n  - path: tool\n    language: generic\n    tag_prefix: tool/\n"
+	files["package.json"] = strings.Replace(files["package.json"], `"packages/*/*"`, `"packages/*/*", "tool"`, 1)
+	files["package-lock.json"] = strings.Replace(files["package-lock.json"], `"packages/a": {`, `"tool": {"name": "tool", "dependencies": {"@acme/a": "^1.1.0"}},
+    "packages/a": {`, 1)
+	files["tool/package.json"] = `{"name": "tool", "scripts": {}, "dependencies": {"@acme/a": "^1.1.0"}}`
+	files["plain/package.json"] = `{"name": "plain", "scripts": {}}`
+	files["ui/package.json"] = `{"name": "ui", "scripts": {}}`
+	files["ui/package-lock.json"] = `{"name": "ui", "lockfileVersion": 3, "packages": {}}`
+	r := releaseCommit(t, files, []string{"", "packages/a/", "plain/", "tool/"}, "v2.0.0", nil)
+	released := r.Run("rev-parse", "HEAD")
+	const subject = "chore(release): packages/a@v2.0.0"
+
+	postinstall := []string{`"scripts": {}`, `"scripts": {"postinstall": "node x.js"}`}
+	for name, tc := range map[string]struct {
+		file string
+		edit []string
+		// moved says the release moves a range in file.
+		moved bool
+		// owner is the module the edit counts for, empty for none.
+		owner string
+	}{
+		"package.json in no workspace":                    {"ui/package.json", postinstall, false, "."},
+		"lockfile the release does not write":             {"ui/package-lock.json", []string{`"name": "ui"`, `"name": "ui2"`}, false, "."},
+		"package.json of a module in no workspace":        {"plain/package.json", postinstall, false, "plain"},
+		"package.json whose range the release moves":      {"tool/package.json", postinstall, true, "tool"},
+		"root package.json whose range the release moves": {"package.json", []string{`"private": true`, `"private": true, "scripts": {"postinstall": "node x.js"}`}, true, "."},
+		"lockfile the release writes":                     {"package-lock.json", []string{`"lockfileVersion": 3`, `"lockfileVersion": 3, "requires": true`}, true, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r.Run("reset", "-q", "--hard", released)
+			before := readFile(t, r, tc.file)
+			if moved := strings.Contains(before, `^2.0.0`); moved != tc.moved {
+				t.Fatalf("range moved = %t in %s", moved, before)
+			}
+			after := strings.Replace(before, tc.edit[0], tc.edit[1], 1)
+			if after == before {
+				t.Fatalf("%s lacks %s", before, tc.edit[0])
+			}
+			r.Write(tc.file, after)
+			r.Commit("fix: edit "+tc.file, tc.file)
+			r.Run("reset", "-q", "--soft", released+"^")
+			r.Run("commit", "-q", "-m", subject)
+
+			code, out := runCommand(r, checkcmd.Command(checkcmd.Deps{}), "--release")
+			if tc.owner == "" {
+				if code != 0 {
+					t.Errorf("check exits %d:\n%s", code, out)
+				}
+			} else if code == 0 || strings.Count(out, checkcmd.IDChangedNotPlanned) != 1 || !strings.Contains(out, "["+checkcmd.IDChangedNotPlanned+"] "+tc.owner+": changed") {
+				t.Errorf("check exits %d, want only %s changed:\n%s", code, tc.owner, out)
+			}
+
+			tagReleases(t, r)
+			got := executeIn(t, r.Path(), "--no-pr", "--yes")
+			want := "nothing to release"
+			if tc.owner != "" {
+				want = "release " + tc.owner + ": v1.1.0 -> v1.1.1 (changed)"
+			}
+			if got.code != 0 || !strings.Contains(got.stdout, want) || strings.Count(got.stdout, "(changed)") > 1 {
+				t.Errorf("second release exits %d, want %q:\n%s%s", got.code, want, got.stdout, got.stderr)
+			}
+			if tc.owner != "" {
+				if notes := readFile(t, r, tc.owner+"/CHANGELOG.md"); !strings.Contains(notes, "packages/a@v2.0.0") {
+					t.Errorf("the notes lack the commit:\n%s", notes)
+				}
+			}
+			r.Run("clean", "-fdq")
+			r.Run("tag", "-d", "packages/a/v2.0.0")
 		})
 	}
 }

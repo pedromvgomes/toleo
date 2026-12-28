@@ -61,6 +61,10 @@ func goldenFile() File {
 		Version:  1,
 		Releases: []Release{r1, r2},
 		Skipped:  []Skip{{Path: "services/c", Reason: "not ready to ship"}},
+		Written: []Written{
+			{Path: "package-lock.json"},
+			{Path: "package.json", Blob: "3333333333333333333333333333333333333333"},
+		},
 	}
 }
 
@@ -93,11 +97,13 @@ func TestWriteOrdersByLevelThenPathWithoutMutatingInput(t *testing.T) {
 		Version:  1,
 		Releases: []Release{b2, b, a},
 		Skipped:  []Skip{{Path: "z", Reason: "r"}, {Path: "y", Reason: "r"}},
+		Written:  []Written{{Path: "n", Blob: "1"}, {Path: "m", Blob: "2"}},
 	}
 	shuffled := File{
 		Version:  1,
 		Releases: []Release{a, b, b2},
 		Skipped:  []Skip{{Path: "y", Reason: "r"}, {Path: "z", Reason: "r"}},
+		Written:  []Written{{Path: "m", Blob: "2"}, {Path: "n", Blob: "1"}},
 	}
 	var x, y bytes.Buffer
 	if err := Write(&x, in); err != nil {
@@ -236,6 +242,11 @@ func TestValidateReportsProblems(t *testing.T) {
 			"skipped twice",
 			File{Version: 1, Skipped: []Skip{{Path: "libs/a", Reason: "r"}, {Path: "libs/a", Reason: "r"}}},
 			[]string{"skipped[1] libs/a: skipped more than once"},
+		},
+		{
+			"written twice",
+			File{Version: 1, Written: []Written{{Path: "yarn.lock"}, {Path: "go.work", Blob: "x"}, {Path: "yarn.lock", Blob: "y"}}},
+			[]string{"written[2] yarn.lock: written more than once"},
 		},
 		{
 			"all problems are collected",

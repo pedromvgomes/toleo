@@ -314,12 +314,12 @@ func (g *Exec) ListTree(rev, dir string) ([]string, error) {
 	return files, nil
 }
 
-// TreeHash treats an empty dir or "." as the repository root.
-func (g *Exec) TreeHash(rev, dir string) (string, error) {
-	if dir == "." {
-		dir = ""
+// TreeHash treats an empty path or "." as the repository root.
+func (g *Exec) TreeHash(rev, path string) (string, error) {
+	if path == "." {
+		path = ""
 	}
-	out, err := g.git("rev-parse", "--verify", rev+":"+dir)
+	out, err := g.git("rev-parse", "--verify", rev+":"+path)
 	if err != nil {
 		return "", err
 	}

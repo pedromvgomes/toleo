@@ -65,12 +65,14 @@ lands as one commit, which may touch several modules.
 
 - A commit counts for every module whose files it touches. A file belongs to the innermost module
   directory containing it, so files in a nested module do not count for the enclosing one.
-- In a commit that touches `.toleo/release.yaml`, the files a release writes outside the modules it
-  releases count for no module: the plan itself, the root `go.work`, a `package-lock.json`,
-  `pnpm-lock.yaml` or `yarn.lock`, and the `package.json` of a directory that is not a TypeScript
-  module. Every other file in that commit counts, so a source change squashed or amended into it
-  still counts. An edit made by hand to one of those files in that commit is not seen; in any other
-  commit it counts.
+- In a commit that touches `.toleo/release.yaml`, the plan itself counts for no module, and neither
+  do the files listed under its `written` key as of that commit. `toleo release` lists there each file it
+  writes outside the modules it releases: with the git `blob` hash of what it wrote, or, for a
+  lockfile, with no hash. A file listed with a hash counts as soon as its content in that commit is
+  not what the release wrote. A listed lockfile counts only when the commit deletes it, so that a
+  package manager can rewrite it on the release branch: an edit made by hand to that lockfile, in that
+  commit, is not seen. Every other file in that commit counts, and in any other commit every file
+  does.
 - The commit's type, its `!` and its `BREAKING CHANGE` footer apply to every module it touches. The
   footer is seen when the squash message includes the pull request body.
 - During `toleo release` the person releasing can change the bump a commit implies for any one
@@ -160,7 +162,8 @@ before the release is not listed, although `npm ls --all` reports it as invalid.
 
 Nothing is listed in a yarn workspace. With yarn v1, `yarn install --frozen-lockfile` links the
 workspace's `x` for the installed package without an error. With yarn berry, `yarn install --immutable`
-refuses the lockfile, and `yarn install` on the release branch adds the registry copy.
+refuses the lockfile, and `yarn install` on the release branch adds the registry copy. Amend the
+release commit with it: a commit of its own counts as a change of the module that holds the lockfile.
 
 ### Suggested pre-releases
 

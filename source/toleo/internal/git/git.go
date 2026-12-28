@@ -56,8 +56,9 @@ type Git interface {
 	// root. A directory with no files, or none at all, gives an empty list.
 	ListTree(rev, dir string) ([]string, error)
 
-	// TreeHash returns the hash of the tree for dir as of rev.
-	TreeHash(rev, dir string) (string, error)
+	// TreeHash returns the hash of the tree for the directory path as of rev, or of the
+	// blob when path is a file.
+	TreeHash(rev, path string) (string, error)
 
 	// IsShallow reports whether the repository is a shallow clone.
 	IsShallow() (bool, error)

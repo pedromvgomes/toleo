@@ -298,6 +298,33 @@ func TestWriteAddsAVersionedReplaceForEachPlannedModuleToATrackedGoWork(t *testi
 			t.Errorf("go.work =\n%s\nwant a replace %q", got, want)
 		}
 	}
+	r.Run("add", "go.work")
+	assertWritten(t, r, planfile.Written{Path: "go.work", Blob: r.Run("rev-parse", ":go.work")})
+}
+
+// assertWritten requires the plan in the working tree to record want.
+func assertWritten(t *testing.T, r *gittest.Repo, want ...planfile.Written) {
+	t.Helper()
+	f, err := planfile.Read(os.DirFS(r.Path()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(f.Written, want) {
+		t.Errorf("written = %+v, want %+v", f.Written, want)
+	}
+}
+
+func TestWriteFailsWhenTheBlobOfAFileOutsideTheReleasingModulesCannotBeRead(t *testing.T) {
+	r := releaseRepo(t)
+	r.Write("go.work", workFile)
+	r.Commit("chore: track go.work", "go.work")
+	w := newTestWriter(r, func(cmd string) bool {
+		return strings.HasPrefix(cmd, "rev-parse --verify") && strings.HasSuffix(cmd, ":go.work")
+	}, nil, output.Real{})
+	if err := w.Write(preparedAt(t, r, releases())); !errors.Is(err, errInjected) {
+		t.Errorf("err = %v, want the injected failure", err)
+	}
+	assertUntouched(t, r)
 }
 
 func TestWriteLeavesAnUntrackedGoWorkAlone(t *testing.T) {
@@ -309,6 +336,7 @@ func TestWriteLeavesAnUntrackedGoWorkAlone(t *testing.T) {
 	if got := readFile(t, r, "go.work"); got != workFile {
 		t.Errorf("go.work =\n%s\nwant it unchanged", got)
 	}
+	assertWritten(t, r)
 }
 
 func TestWriteRefusesAReleasingDependentOfAModuleDistributedAsAssets(t *testing.T) {
@@ -1367,6 +1395,7 @@ func TestTypeScriptReleaseStagesTheManifestsTheSpecifierAndTheLockfile(t *testin
 	if strings.Contains(lock, "1.2.0") || strings.Contains(lock, `"version": "1.0.0"`) {
 		t.Errorf("package-lock.json keeps a replaced version:\n%s", lock)
 	}
+	assertWritten(t, r, planfile.Written{Path: "package-lock.json"})
 }
 
 func TestTheGoSumOfADependentHashesAGoModuleWithTheLockfileSealedInIt(t *testing.T) {

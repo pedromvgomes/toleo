@@ -16,3 +16,7 @@ releases:
 skipped:
   - path: services/c
     reason: not ready to ship
+written:
+  - path: package-lock.json
+  - path: package.json
+    blob: "3333333333333333333333333333333333333333"

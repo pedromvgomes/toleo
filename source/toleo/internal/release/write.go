@@ -19,6 +19,7 @@ import (
 	"github.com/pedromvgomes/toleo/internal/language"
 	"github.com/pedromvgomes/toleo/internal/notes"
 	"github.com/pedromvgomes/toleo/internal/output"
+	"github.com/pedromvgomes/toleo/internal/plan"
 	"github.com/pedromvgomes/toleo/internal/planfile"
 	"github.com/pedromvgomes/toleo/internal/workspace"
 )
@@ -109,7 +110,8 @@ func (osFiles) RemoveAll(path string) error                   { return os.Remove
 // major-version migrations, pins the requires of the releasing modules to the planned
 // versions, rewrites the hashes of the go.sum lines
 // of planned versions that go mod tidy keeps, inserting none, and writes
-// [planfile.FileName] with the git tree hash of each released directory. The go.sum hashes
+// [planfile.FileName] with the git tree hash of each released directory and the files the
+// release writes outside the modules it releases. The go.sum hashes
 // are those of the module zips the go command will build from the release commit, and the
 // tree hashes are those of that commit, so both are computed from trees that hold the
 // written files, before anything is written.
@@ -234,6 +236,8 @@ func (w *Writer) compute(p Prepared) (_ []Change, err error) {
 	if err != nil {
 		return nil, err
 	}
+	// The files first staged from here on are lock data; those staged before are not.
+	manifests := len(s.changes)
 	tree := &releaseTree{w: w, s: s, sc: sc, licence: licence}
 	for _, l := range sealOrder(langs) {
 		if err := l.seal(s, tree); err != nil {
@@ -251,18 +255,47 @@ func (w *Writer) compute(p Prepared) (_ []Change, err error) {
 			return nil, err
 		}
 	}
-	var plan bytes.Buffer
+	if f.Written, err = sc.writtenOutside(ws, f.Releases, commit, s.changes, manifests); err != nil {
+		return nil, err
+	}
+	var data bytes.Buffer
 	// Encoding a File into a bytes.Buffer cannot fail: every field is a string, an int or
 	// a slice of structs of them.
-	_ = planfile.Write(&plan, f)
+	_ = planfile.Write(&data, f)
 	before, err := s.before(planfile.FileName)
 	if err != nil {
 		return nil, err
 	}
-	s.add(Change{File: planfile.FileName, Before: before, After: plan.Bytes()})
+	s.add(Change{File: planfile.FileName, Before: before, After: data.Bytes()})
 	// A stage can change a file that a later one puts back, such as a go.sum whose hashes
 	// Seal restores. The commits need that change, since the index holds the earlier content.
 	return slices.DeleteFunc(s.changes, func(c Change) bool { return bytes.Equal(c.Before, c.After) }), nil
+}
+
+// writtenOutside lists the files of changes that belong to no module of releases, with the
+// blob each has in commit. The changes from the index manifests on are lockfiles and get no
+// blob: a package manager may rewrite one on the release branch.
+func (sc *scratch) writtenOutside(ws *workspace.Workspace, releases []planfile.Release, commit string, changes []Change, manifests int) ([]planfile.Written, error) {
+	var dirs []string
+	for _, m := range ws.Modules {
+		dirs = append(dirs, m.Dir)
+	}
+	var out []planfile.Written
+	for i, c := range changes {
+		owner := plan.Owner(c.File, dirs)
+		if slices.ContainsFunc(releases, func(r planfile.Release) bool { return r.Path == owner }) {
+			continue
+		}
+		w := planfile.Written{Path: c.File}
+		if i < manifests {
+			var err error
+			if w.Blob, err = sc.repo.TreeHash(commit, c.File); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, w)
+	}
+	return out, nil
 }
 
 // preparation is the release of the modules of one language.

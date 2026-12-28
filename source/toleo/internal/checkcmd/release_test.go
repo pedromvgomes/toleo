@@ -34,10 +34,10 @@ func pending(t *testing.T) *gittest.Repo {
 }
 
 // commitPlan writes a plan releasing the modules of releases at their trees at
-// HEAD and skipping those of skipped, and commits it.
-func commitPlan(t *testing.T, r *gittest.Repo, releases []string, skipped []string) {
+// HEAD, skipping those of skipped and recording written, and commits it.
+func commitPlan(t *testing.T, r *gittest.Repo, releases []string, skipped []string, written ...planfile.Written) {
 	t.Helper()
-	f := planfile.File{Version: planfile.SchemaVersion}
+	f := planfile.File{Version: planfile.SchemaVersion, Written: written}
 	for i, dir := range releases {
 		f.Releases = append(f.Releases, planfile.Release{
 			Path:     dir,
@@ -101,7 +101,7 @@ func TestAChangeToAnUnplannedModuleCountsWhicheverCommitHoldsIt(t *testing.T) {
 	r.Commit("feat: add b", "b")
 	r.Write("a/package-lock.json", "{}\n")
 	r.Run("add", "a")
-	commitPlan(t, r, []string{"b"}, nil)
+	commitPlan(t, r, []string{"b"}, nil, planfile.Written{Path: "a/package-lock.json"})
 	if files := r.Run("show", "--name-only", "--format=", "HEAD"); !strings.Contains(files, "a/package-lock.json") {
 		t.Fatalf("the commit of the plan holds %q", files)
 	}
@@ -115,6 +115,7 @@ func TestAChangeToAnUnplannedModuleCountsWhicheverCommitHoldsIt(t *testing.T) {
 		commit []string
 	}{
 		"source amended into the plan's commit": {"a/late.go", []string{"--amend", "--no-edit"}},
+		"unrecorded lockfile amended into it":   {"a/ui/package-lock.json", []string{"--amend", "--no-edit"}},
 		"source in a later commit":              {"a/late.go", []string{"-m", "fix: late change"}},
 		"lockfile in a later commit":            {"a/package-lock.json", []string{"-m", "fix: late change"}},
 	} {

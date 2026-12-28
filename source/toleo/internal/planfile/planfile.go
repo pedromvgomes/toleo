@@ -1,8 +1,9 @@
 // Package planfile defines the release plan a release pull request carries at
 // .toleo/release.yaml: the modules to release, their versions and levels,
-// and the modules left out although they changed or cascade.
+// the modules left out although they changed or cascade, and the files the
+// release writes outside the modules it releases.
 //
-// [Read] parses the file, [Validate] checks it against a workspace, and
+// [Read] and [Parse] parse the file, [Validate] checks it against a workspace, and
 // [Write] renders it in a stable order so that equal plans produce equal
 // bytes.
 package planfile
@@ -48,6 +49,9 @@ type File struct {
 	Version  int       `yaml:"version"`
 	Releases []Release `yaml:"releases"`
 	Skipped  []Skip    `yaml:"skipped,omitempty"`
+	// Written lists the files the release writes that belong to no module it
+	// releases, other than the plan itself.
+	Written []Written `yaml:"written,omitempty"`
 }
 
 // Release is one module's planned release.
@@ -79,6 +83,15 @@ type Skip struct {
 	Reason string `yaml:"reason"`
 }
 
+// Written is a file a release writes outside the modules it releases.
+type Written struct {
+	// Path is the file, relative to the repository root.
+	Path string `yaml:"path"`
+	// Blob is the git blob hash of what the release wrote. It is empty for a
+	// lockfile, which a package manager may rewrite in the release's commit.
+	Blob string `yaml:"blob,omitempty"`
+}
+
 // NoPlanError reports that the plan file does not exist. It matches
 // [fs.ErrNotExist] under [errors.Is], and is told apart from every other read
 // failure with [errors.As] or [IsNoPlan].
@@ -104,8 +117,7 @@ func IsNoPlan(err error) bool {
 }
 
 // Read reads and parses [FileName] at the root of fsys. A missing file yields
-// a [*NoPlanError]. The content is not checked against a workspace; see
-// [Validate]. Keys the schema does not define are an error.
+// a [*NoPlanError], and the content is parsed as by [Parse].
 func Read(fsys fs.FS) (File, error) {
 	data, err := fs.ReadFile(fsys, FileName)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -114,6 +126,12 @@ func Read(fsys fs.FS) (File, error) {
 	if err != nil {
 		return File{}, fmt.Errorf("read %s: %w", FileName, err)
 	}
+	return Parse(data)
+}
+
+// Parse parses data, the content of a plan file. It is not checked against a
+// workspace; see [Validate]. Keys the schema does not define are an error.
+func Parse(data []byte) (File, error) {
 	var f File
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
@@ -124,7 +142,8 @@ func Read(fsys fs.FS) (File, error) {
 }
 
 // Write renders f to w. Releases are ordered by level, then path, and skipped
-// entries by path, whatever order f holds them in; f itself is not modified.
+// entries and written files by path, whatever order f holds them in; f itself
+// is not modified.
 func Write(w io.Writer, f File) error {
 	out := File{
 		Version: f.Version,
@@ -132,6 +151,9 @@ func Write(w io.Writer, f File) error {
 			return cmp.Or(cmp.Compare(a.Level, b.Level), cmp.Compare(a.Path, b.Path))
 		}),
 		Skipped: slices.SortedStableFunc(slices.Values(f.Skipped), func(a, b Skip) int {
+			return cmp.Compare(a.Path, b.Path)
+		}),
+		Written: slices.SortedStableFunc(slices.Values(f.Written), func(a, b Written) int {
 			return cmp.Compare(a.Path, b.Path)
 		}),
 	}
@@ -148,8 +170,8 @@ func Write(w io.Writer, f File) error {
 // are not workspace modules; a module path that differs from the workspace
 // module's; versions that are not semantic versions or do not exceed the
 // previous one; a directory released twice or both released and skipped; a
-// level that differs from the module's level in the workspace; and a reason
-// that is not one of the defined ones.
+// level that differs from the module's level in the workspace; a reason that
+// is not one of the defined ones; and a written file listed twice.
 func Validate(f File, ws *workspace.Workspace) error {
 	var errs []error
 	if f.Version != SchemaVersion {
@@ -219,6 +241,14 @@ func Validate(f File, ws *workspace.Workspace) error {
 		if released[s.Path] {
 			errs = append(errs, fmt.Errorf("%s: both released and skipped", at))
 		}
+	}
+
+	written := map[string]bool{}
+	for i, w := range f.Written {
+		if written[w.Path] {
+			errs = append(errs, fmt.Errorf("written[%d] %s: written more than once", i, w.Path))
+		}
+		written[w.Path] = true
 	}
 	return errors.Join(errs...)
 }

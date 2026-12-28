@@ -240,6 +240,18 @@ func TestFakeMatchesExec(t *testing.T) {
 		case "show file at unknown rev":
 			b, err := g.ShowFile("nope", "a/x.txt")
 			return pair(string(b), err != nil)
+		case "hash file at head":
+			h, err := g.TreeHash("HEAD", "b/y.txt")
+			return pair(h, err != nil)
+		case "hash file carried forward":
+			h, err := g.TreeHash(rev(3), "a/x.txt")
+			return pair(h, err != nil)
+		case "hash file at older rev":
+			h, err := g.TreeHash("v1.0.0", "a/x.txt")
+			return pair(h, err != nil)
+		case "hash missing file":
+			h, err := g.TreeHash("HEAD", "nope.txt")
+			return pair(h, err != nil)
 		case "older is ancestor":
 			ok, err := g.IsAncestor(rev(1), "HEAD")
 			return pair(ok, err != nil)
@@ -271,6 +283,7 @@ func TestFakeMatchesExec(t *testing.T) {
 		"last commit touching unknown path", "last commit touching unknown rev",
 		"show file at head", "show file carried forward", "show file at older rev",
 		"show missing file", "show file at unknown rev",
+		"hash file at head", "hash file carried forward", "hash file at older rev", "hash missing file",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			fake, exec := outcome(worlds["fake"], scenario), outcome(worlds["exec"], scenario)

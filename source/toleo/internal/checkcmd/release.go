@@ -61,8 +61,8 @@ func planInvalid(c *Context) ([]Finding, error) {
 //
 // For a module the plan releases, the commits that touch the plan file do not count: they hold
 // what the release itself wrote in the module, which would cascade from a module that only
-// joined, and [treeDrift] holds its content. For every other module [plan.Compute] decides
-// what counts.
+// joined, and [treeDrift] holds its content. For every other module
+// [history.LeaveOutReleaseWrites] decides which of their files count.
 func changedNotPlanned(c *Context) ([]Finding, error) {
 	f, ok := readPlan(c)
 	if !ok {
@@ -83,7 +83,7 @@ func changedNotPlanned(c *Context) ([]Finding, error) {
 	for i, hm := range hist.Modules {
 		if covered[hm.Dir] {
 			hist.Modules[i].Commits = slices.DeleteFunc(hm.Commits, func(commit git.Commit) bool {
-				return slices.Contains(commit.Files, planfile.FileName)
+				return hist.ReleaseWrites[commit.SHA] != nil
 			})
 		}
 	}
