@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/gosum"
 	"github.com/pedromvgomes/toleo/internal/language"
@@ -173,9 +174,10 @@ func (w *Writer) Write(p Prepared) error {
 //
 // Each language that releases prepares its modules through the stages registered for it:
 // it pins the requires of its releasing modules in the migrated tree, which is then
-// reloaded as a workspace and judged by every language's guardrails, and it seals each
-// release level with the integrity data of the level's modules, computed from a commit of
-// a scratch repository that holds the lower levels' data.
+// reloaded as a workspace and judged by every language's guardrails. Then, one language at
+// a time in the order of [sealOrder], it seals each of its release levels with the integrity
+// data of the level's modules, computed from a commit of a scratch repository that holds the
+// data sealed so far.
 func (w *Writer) compute(p Prepared) (_ []Change, err error) {
 	s := &staging{base: w.fsys, at: map[string]int{}}
 	for _, rel := range p.Result.Releases {
@@ -233,31 +235,9 @@ func (w *Writer) compute(p Prepared) (_ []Change, err error) {
 		return nil, err
 	}
 	tree := &releaseTree{w: w, s: s, sc: sc, licence: licence}
-	releases := p.Result.Releases
-	for len(releases) > 0 {
-		n := 1
-		for n < len(releases) && releases[n].Level == releases[0].Level {
-			n++
-		}
-		level := releases[0].Level
-		releases = releases[n:]
-		for _, l := range langs {
-			var units []language.Unit
-			for _, u := range l.units {
-				if u.Level == level {
-					units = append(units, u)
-				}
-			}
-			if len(units) == 0 {
-				continue
-			}
-			changes, err := l.session.Seal(units, tree)
-			if err != nil {
-				return nil, err
-			}
-			for _, c := range changes {
-				s.add(Change(c))
-			}
+	for _, l := range sealOrder(langs) {
+		if err := l.seal(s, tree); err != nil {
+			return nil, err
 		}
 	}
 
@@ -291,6 +271,41 @@ type preparation struct {
 	session language.Session
 	// units are the language's modules that release, in release order.
 	units []language.Unit
+}
+
+// sealOrder returns langs with Go last. A Go module's zip can hold any file under its
+// directory, so every file another language seals is staged before a Go module is hashed;
+// otherwise the go.sum of its dependents holds the hash of a tree no commit has. The levels
+// of different languages are independent, since a requirement links modules of one language.
+func sealOrder(langs []preparation) []preparation {
+	var others, golang []preparation
+	for _, l := range langs {
+		if l.units[0].Language == config.LanguageGo {
+			golang = append(golang, l)
+		} else {
+			others = append(others, l)
+		}
+	}
+	return append(others, golang...)
+}
+
+// seal stages the changes that seal each release level of l, lowest first.
+func (l preparation) seal(s *staging, tree language.Tree) error {
+	for units := l.units; len(units) > 0; {
+		n := 1
+		for n < len(units) && units[n].Level == units[0].Level {
+			n++
+		}
+		changes, err := l.session.Seal(units[:n], tree)
+		if err != nil {
+			return err
+		}
+		for _, c := range changes {
+			s.add(Change(c))
+		}
+		units = units[n:]
+	}
+	return nil
 }
 
 // prepare starts the preparation of every language that releases a module of p, ordered by

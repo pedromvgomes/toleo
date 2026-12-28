@@ -105,7 +105,9 @@ type Session interface {
 	// again on a tree that holds its changes returns none.
 	Pin(staged fs.FS) ([]Change, error)
 	// Seal returns the changes that write the integrity and lock data of the
-	// units of one release level, after every lower level was sealed. tree
+	// units of one release level, after every lower level of the language was
+	// sealed. Languages are sealed one at a time, Go last, so a Go module is
+	// hashed with every file the other languages seal in its directory. tree
 	// snapshots the repository with changes applied.
 	Seal(level []Unit, tree Tree) ([]Change, error)
 }

@@ -279,7 +279,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   seals, changelogs and `.toleo/release.yaml`). Its `compute` runs changelogs, migrations, each
   session's `Pin` (for Go this runs `go mod tidy`, restaging files whose staged content changes in the
   scratch repository), a reload of the workspace, each language's `Check`, each session's `Seal` per
-  level through a `language.Tree` over a scratch repository, the tree hashes, and the plan file. `Open` is the default: on a
+  level, one language at a time with Go last (a Go module's zip can hold any file under its
+  directory), through a `language.Tree` over a scratch repository, the tree hashes, and the plan file. `Open` is the default: on a
   clean, up-to-date base branch (`--base`, else the default branch of `origin`) it resets the
   `release.branch` branch to the base, runs `Prepare` there, commits, force-pushes, and opens or
   updates the release pull request (`PRBody`, `CommitMessage`), then switches back to the base.

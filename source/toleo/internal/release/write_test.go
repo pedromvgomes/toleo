@@ -1368,3 +1368,73 @@ func TestTypeScriptReleaseStagesTheManifestsTheSpecifierAndTheLockfile(t *testin
 		t.Errorf("package-lock.json keeps a replaced version:\n%s", lock)
 	}
 }
+
+func TestTheGoSumOfADependentHashesAGoModuleWithTheLockfileSealedInIt(t *testing.T) {
+	tests := map[string]struct {
+		level          int
+		manifest, lock string
+	}{
+		"a package at the level of the Go module": {
+			manifest: `{"name": "@acme/a", "version": "1.1.0"}`,
+			lock:     `{"name": "@acme/a", "version": "1.1.0"}`,
+		},
+		"a package above the level of the Go module": {
+			level:    1,
+			manifest: `{"name": "@acme/a", "version": "1.1.0", "dependencies": {"@acme/z": "^1.1.0"}}`,
+			lock:     `{"name": "@acme/a", "version": "1.1.0", "dependencies": {"@acme/z": "^1.1.0"}}`,
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			r := gittest.NewRepo(t)
+			for name, content := range map[string]string{
+				".toleo.yaml": `version: 1
+modules:
+  - path: svc
+    language: go
+  - path: web
+    language: go
+  - path: web/packages/a
+    language: typescript
+  - path: web/packages/z
+    language: typescript
+`,
+				"svc/go.mod":                  "module example.com/svc\n\ngo 1.22\n\nrequire example.com/web v0.1.0\n",
+				"svc/go.sum":                  strings.ReplaceAll(sumA1, "example.com/a", "example.com/web"),
+				"web/go.mod":                  "module example.com/web\n\ngo 1.22\n",
+				"web/package.json":            `{"name": "root", "private": true, "workspaces": ["packages/*"]}`,
+				"web/package-lock.json":       `{"name": "root", "lockfileVersion": 3, "packages": {"": {"name": "root"}, "packages/a": ` + tt.lock + `, "packages/z": {"name": "@acme/z", "version": "1.1.0"}}}`,
+				"web/packages/a/package.json": tt.manifest,
+				"web/packages/z/package.json": `{"name": "@acme/z", "version": "1.1.0"}`,
+			} {
+				r.Write(name, content)
+			}
+			r.Commit("chore: start", ".")
+			web := Release{Dir: "web", Module: "example.com/web", Previous: "v0.1.0", Version: "v0.2.0", Level: 0, Reason: planfile.ReasonChanged, Notes: "## v0.2.0\n"}
+			svc := Release{Dir: "svc", Module: "example.com/svc", Previous: "v0.1.0", Version: "v0.2.0", Level: 1, Reason: planfile.ReasonCascade, Notes: "## v0.2.0\n"}
+			a := Release{Dir: "web/packages/a", Module: "@acme/a", Previous: "v1.1.0", Version: "v1.2.0", Level: tt.level, Reason: planfile.ReasonChanged, Notes: "## v1.2.0\n"}
+			rels := []Release{web, a, svc}
+			p := preparedAt(t, r, rels)
+			levels, err := p.Workspace.Levels()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, rel := range rels {
+				if !slices.Contains(levels[rel.Level], p.Workspace.Module(rel.Dir)) {
+					t.Fatalf("%s is not at level %d of the workspace", rel.Dir, rel.Level)
+				}
+			}
+			if err := newTestWriter(r, nil, nil, output.Real{}).Write(p); err != nil {
+				t.Fatal(err)
+			}
+			r.Commit("chore: release", ".")
+
+			if lock := readFile(t, r, "web/package-lock.json"); !strings.Contains(lock, `"version": "1.2.0"`) {
+				t.Fatalf("web/package-lock.json is not sealed: %s", lock)
+			}
+			if got, want := readFile(t, r, "svc/go.sum"), goSumLines(t, r, "web", "example.com/web", "v0.2.0"); got != want {
+				t.Errorf("svc/go.sum =\n%s\nwant the hashes of web as committed\n%s", got, want)
+			}
+		})
+	}
+}

@@ -3,6 +3,7 @@ package release
 import (
 	"errors"
 	"io/fs"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -81,9 +82,20 @@ func TestWriteSealsEachLevelOfEveryLanguageAndKeepsTheirChanges(t *testing.T) {
 	if len(session.sealed) != 1 || session.sealed[0][0].Dir != "stubs/s" || session.sealed[0][0].Level != 1 {
 		t.Errorf("sealed = %+v, want the stub's level alone", session.sealed)
 	}
-	// The stub's lock was committed with the tree the Go levels above it archived.
+	// The stub's lock was committed before the Go levels took their snapshots.
 	if got := readFile(t, r, "libs/c/go.sum"); !strings.Contains(got, "example.com/b v0.2.0 h1:") {
 		t.Errorf("libs/c/go.sum = %q", got)
+	}
+}
+
+func TestSealPassesEachLevelWholeAndInOrder(t *testing.T) {
+	a, b, c := language.Unit{Dir: "a"}, language.Unit{Dir: "b"}, language.Unit{Dir: "c", Level: 1}
+	session := &stubSession{}
+	if err := (preparation{session: session, units: []language.Unit{a, b, c}}).seal(&staging{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if want := [][]language.Unit{{a, b}, {c}}; !reflect.DeepEqual(session.sealed, want) {
+		t.Errorf("sealed = %+v, want %+v", session.sealed, want)
 	}
 }
 
