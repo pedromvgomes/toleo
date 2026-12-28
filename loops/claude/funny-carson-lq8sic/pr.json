@@ -1887,16 +1887,349 @@
       "severity": "AMBER",
       "test": null,
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/release/write.go:201-205",
+        "source/toleo/internal/release/write.go:219-225",
+        "source/toleo/internal/language/golang/prepare.go:80-83",
+        "source/toleo/internal/language/golang/tidy.go:77-88",
+        "docs/config.md:310-312",
+        "source/toleo/internal/verifycmd/verify.go:238",
+        "source/toleo/internal/checkcmd/guardrails.go:45-53",
+        "source/toleo/internal/publish/publish.go:360-364"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "`libs/a` is a Go module with `distribution: assets`, tagged v1.2.0-beta.1. `libs/b` requires `example.com/r/libs/a v1.2.0-beta.1`. The user runs `toleo release --bump libs/a=v1.3.0,libs/b=v1.0.0`. Pin skips the require because guard.Unpinned lists a (golang/prepare.go:72). golang/check.go:30 calls CheckUnpinned, where `tagged && unpinned[r.Path]` holds, b is stable and the required version is a pre-release. PrereleaseDetail gets only the existing tags, with no stable one at or above the beta, so it returns `release example.com/r/libs/a as stable too` although a is releasing as v1.3.0 in this plan. The whole release is refused, and the only way out, releasing a alone and then editing the require, is not mentioned. The test case `the sibling is left unpinned` pins this message.",
+        "fingerprint": "1350a73aa187",
+        "issue": "For a require on an unpinned module (a Go module distributed as `assets`), the new prerelease-dependency check refuses the release with a fix that has already been applied. A release never moves such a require, so it stays on the tagged beta while the sibling releases as stable. The message still says `release <sibling> as stable too`. The maintainer follows it and is refused again with the same text. The TypeScript check handles the same situation with a separate message; this one does not.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/guard/guard.go",
+        "reviewed_head": "92dd60449bdfdc5597d2eb0f16db43f8edd95dfb",
+        "roots": [
+          5072615764
+        ],
+        "severity": "AMBER",
+        "start_line": 164
+      },
+      "fingerprint": "1350a73aa187",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 164,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "I searched every caller of the Check stage and of CheckUnpinned. (1) release/write.go calls it only after Pin has refused such a module. (2) verifycmd, and checkcmd off the release branch, judge units with an empty version, and an empty version is not Stable, so no prerelease-dependency is reported. (3) checkcmd on the release branch and publish judge the versions of .toleo/release.yaml, and `toleo release` cannot write a plan that releases a Go module requiring an assets module. Only a hand-written plan would show the message, and nothing ships or documents one.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 3,
+      "path": "source/toleo/internal/guard/guard.go",
+      "reachable_by": null,
+      "reason": "`toleo release` never reaches the message the finding describes. Writer.compute runs each language's Pin before any Check. The Go Pin calls session.tidy, whose first loop refuses every releasing Go module that requires an assets-distributed module, with the code `tidy` and its own accurate message ('which is distributed as assets: the go command cannot resolve it, so ... cannot be tidied'). So for `--bump libs/a=v1.3.0,libs/b=v1.0.0`, libs/b is refused there, and guard.CheckUnpinned is not called on the plan. The advice the finding proposes (release the sibling alone, then move the require) would also be wrong: libs/b would still be refused by tidy after the move. docs/config.md states this refusal.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:secret-exposure",
+      "commit": "af867cc03b3f0234d93ef13fa89e87f00f24c7df",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/language/typescript/lock_npm.go:64-70",
+        "source/toleo/internal/release/command.go:316-321",
+        "source/toleo/internal/release/command.go:456-458",
+        "docs/THREAT_MODEL.md:72",
+        "docs/THREAT_MODEL.md:77",
+        "source/toleo/internal/release/join_test.go:763-764",
+        "source/toleo/internal/release/join_test.go:795"
+      ],
+      "finding": {
+        "category": "security:secret-exposure",
+        "failure_scenario": "A merged package-lock.json holds `packages/web/node_modules/x` with `\"resolved\": \"https://user:token@registry.example.com/x/-/x-1.5.0.tgz\"`, because packages/web requires `^1.0.0` while the workspace's x is 2.0.0. A maintainer, or a CI job, runs `toleo release --dry-run --yes --bump libs/x=v2.1.0` with packages/web releasing too. Pin moves web's range, sealNPM deletes the copy's entry, and reportOf sets rc.Diff = unifiedDiff(before, after). The output then contains `-      \"resolved\": \"https://user:token@registry.example.com/...\"`. At the base sealNPM edited only versions and specifiers and never removed an entry, so this line was not printed as a change.",
+        "fingerprint": "e433fef2389f",
+        "issue": "The change removes whole registry-copy entries from the lockfile, including their `resolved` URL and every entry nested below. A dry run prints each removed line verbatim through unifiedDiff (release/command.go:319 and 457), in both the human output and the JSON `diff`. A `resolved` URL can embed credentials, which docs/THREAT_MODEL.md says must never appear in toleo's output (\"Never: tokens, keys and other credentials\"). The change itself blanks non-range specifiers in the unmet-requirement report for this reason, but the same run's diff bypasses that. The one test that looks for the secret (join_test.go, TestReleaseReportsTheInstalledPackagesItLeavesOnAVersionTheyExclude) asserts its absence only for the `--json` run without `--dry-run`. Whoever wrote the URL already committed it to the repository, so readers of the repository can see it. What is added is its appearance in terminal or CI logs, whose audience can differ. The question for the owner is whether that gap is worth closing where the diff is produced.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/language/typescript/lock_npm.go",
+        "reviewed_head": "92dd60449bdfdc5597d2eb0f16db43f8edd95dfb",
+        "roots": [
+          5072615771
+        ],
+        "severity": "AMBER",
+        "start_line": 63
+      },
+      "fingerprint": "e433fef2389f",
+      "fix_files": [
+        "source/toleo/internal/output/redact.go",
+        "source/toleo/internal/output/redact_test.go",
+        "source/toleo/internal/language/golang/tidy.go",
+        "source/toleo/internal/release/command.go",
+        "source/toleo/internal/release/join_test.go",
+        "docs/json.md",
+        "docs/THREAT_MODEL.md"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 63,
+      "loses": "The owner of a registry or git credential embedded in a lockfile URL: the credential is written to the terminal, the CI log and the JSON output of `toleo release --dry-run`.",
+      "needs": [
+        {
+          "condition": "A URL in the lockfile or package.json, on or near a changed line, carries a credential",
+          "line": "source/toleo/internal/language/typescript/lock_npm.go:75"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/toleo/internal/language/typescript/lock_npm.go",
+      "reachable_by": "docs/config.md:268",
+      "reason": "The scenario follows from the code. sealNPM removes the whole entry of a registry copy, its `resolved` URL included. In a dry run reportOf puts the raw unified diff in the report, and human() prints it. docs/THREAT_MODEL.md says credentials never appear in toleo's output or CI logs, and that a URL that may hold them is redacted before it is printed. The same change blanks non-range specifiers in the unmet-requirement report for this reason, but the diff bypasses that. The existing test fixture appears to show it already: the line holding the secret URL is next to the removed entry in join_test.go, so it falls in the diff's three context lines, and the test asserts the secret's absence only on the run without --dry-run. I read this from the code and did not run it. It is not a no-gain case: the credential can belong to somebody other than the reader of the terminal or CI log, and no cited line shows that every log reader can read the repository.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestReleaseReportsTheInstalledPackagesItLeavesOnAVersionTheyExclude, TestRedactURLsLeavesNoCredentialOfAURL",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "716fd128f2717fde3470c7307dace14c7ea1dffe",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/plan/plan.go:240-246",
+        "source/toleo/internal/plan/plan.go:252-260",
+        "source/toleo/internal/checkcmd/release.go:125-129",
+        "docs/adr/0002-release-pr-carries-final-go-mod.md:11",
+        "docs/ci.md:488-492"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "The root `.` is a Go or generic module that ships a web UI, with package.json and package-lock.json at `ui/`, a directory unrelated to any TypeScript module. While the release pull request for `libs/a` is open, a maintainer pushes a security bump of `ui/package.json` and `ui/package-lock.json` to it, and the pull request is squash-merged. The squashed commit lists `.toleo/release.yaml`, so `touches` drops both files for `.`. `toleo check --release` reports nothing for `.`, and the next `toleo release` does not list it. At the base the same commit marked `.` as changed.",
+        "fingerprint": "5746227e3d7e",
+        "issue": "In any commit that touches `.toleo/release.yaml`, every lockfile anywhere in the repository, and every package.json outside a TypeScript module, is ignored by base name alone, whether or not the release wrote it. A real dependency change squashed into the release commit is then never attributed to a module. The changed-not-planned check passes, tree-drift does not cover modules outside the plan, and later runs never propose the module, so a dependency fix silently goes unreleased. The comment and docs/versioning.md disclose this for hand edits, but the match is wider than what a release can write: it includes lockfiles in directories that are not workspace roots and package.json files in no releasing workspace.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/plan/plan.go",
+        "reviewed_head": "92dd60449bdfdc5597d2eb0f16db43f8edd95dfb",
+        "roots": [
+          5072615777
+        ],
+        "severity": "AMBER",
+        "start_line": 259
+      },
+      "fingerprint": "5746227e3d7e",
+      "fix_files": [
+        "source/toleo/internal/planfile/planfile.go",
+        "source/toleo/internal/planfile/planfile_test.go",
+        "source/toleo/internal/release/write.go",
+        "source/toleo/internal/release/write_test.go",
+        "source/toleo/internal/release/join_test.go",
+        "source/toleo/internal/history/history.go",
+        "source/toleo/internal/history/history_test.go",
+        "source/toleo/internal/plan/plan.go",
+        "source/toleo/internal/plan/plan_test.go",
+        "source/toleo/internal/checkcmd/release_test.go",
+        "docs/versioning.md",
+        ".agentic-toolkit/repo.md"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "08ae825ddbd57851c7476eb43ad17c03f3a480fd",
+        "fingerprints": [
+          "7ac86ff43608",
+          "85bc4037c1ce",
+          "d54e799ecc4e"
+        ]
+      },
+      "line": 259,
+      "loses": "The maintainers and consumers of the module that owns the file: a dependency change, possibly a security bump, is merged but never proposed for release, and no check says so.",
+      "needs": [
+        {
+          "condition": "Somebody pushes a commit of their own to the release branch before the release pull request is squash-merged",
+          "line": "docs/ci.md:491"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/toleo/internal/plan/plan.go",
+      "reachable_by": "docs/ci.md:491",
+      "reason": "The scenario follows from the code. In a commit that lists .toleo/release.yaml, `touches` drops every file releaseWrites accepts, and releaseWrites accepts any lockfile by base name and any package.json outside a TypeScript module. So ui/package.json and ui/package-lock.json in a Go or generic module count for nobody, although no release writes them. treeDrift compares only modules the plan releases, so nothing else reports the change, and later runs never propose the module. It takes no hostile input: ADR 0002 says main is merged by squash only, so an ordinary commit a maintainer pushes to the release pull request becomes one commit with the plan. docs/ci.md names a commit pushed to the release branch as the usual cause of drift. The disclosure in docs/versioning.md is text this change wrote, and it does not make the loss visible to whoever hits it.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestAnEditSquashedIntoTheReleaseCommitCountsForTheModuleThatOwnsIt",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "8c75583c382816915f647b1c22cff7684b1baccb",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/language/typescript/load.go:186-193",
+        "source/toleo/internal/workspace/workspace.go:121-131",
+        "source/toleo/internal/release/prepare.go:524-543",
+        "source/toleo/internal/release/prepare.go:474-475",
+        "source/toleo/internal/language/typescript/pin.go:142-168",
+        "source/toleo/internal/language/typescript/check.go:59",
+        "source/toleo/internal/language/typescript/pin_test.go:300-316"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "The repository has two npm workspaces, `web` and `api`. `api/p/x` (name `x`) is a listed TypeScript module. `web/p/x` (also named `x`) is a workspace package not listed as a module, so workspace.Load sees no duplicate name. The listed module `web/p/m` requires `x: ^1.0.0`. load.go:191 keeps that requirement because `x` is a sibling in web, and workspace.go:124 links it to `api/p/x` by name. A user runs `toleo release --bump api/p/x=v2.0.0 --skip web/p/m` (entry: release/command.go:269 to Prepare to decideAll). `joins(\"web/p/m\")` finds `api/p/x` in `d.releasing`, and Admits says `^1.0.0` excludes 2.0.0. `web/p/m` is therefore released as `joined` despite the skip. Pin looks up `x` in web's released map, finds nothing and leaves the range. If x releases as a beta, m is also suggested an unneeded pre-release.",
+        "fingerprint": "0e204d550173",
+        "issue": "`joins` matches a requirement to a releasing module by package name across the whole repository, while `session.Pin` moves requirements only within one workspace root (`releasedWorkspaces` keys released packages by root). In a repository with two npm/yarn workspaces that share a package name, a module joins because of a package it does not resolve to. It gets a version, changelog entry and tag that nothing required, even when the user passed `--skip` for it, and its range is not moved although the output says the release excludes it.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/release/prepare.go",
+        "reviewed_head": "92dd60449bdfdc5597d2eb0f16db43f8edd95dfb",
+        "roots": [
+          5072615785
+        ],
+        "severity": "AMBER",
+        "start_line": 527
+      },
+      "fingerprint": "0e204d550173",
+      "fix_files": [
+        "source/toleo/internal/language/language.go",
+        "source/toleo/internal/language/typescript/load.go",
+        "source/toleo/internal/language/typescript/load_test.go",
+        "source/toleo/internal/workspace/workspace.go",
+        "source/toleo/internal/workspace/workspace_test.go",
+        "source/toleo/internal/release/join_test.go",
+        ".agentic-toolkit/repo.md"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 527,
+      "loses": "The maintainer of the wrongly joined module: it gets a version, a changelog entry and a permanent tag that nothing required, against an explicit --skip, with output saying its range was the reason.",
+      "needs": [
+        {
+          "condition": "Two package-manager workspaces of the repository each hold a package of the same name",
+          "line": "source/toleo/internal/workspace/workspace.go:109"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/toleo/internal/release/prepare.go",
+      "reachable_by": "docs/config.md:257",
+      "reason": "The scenario follows from the code. The TypeScript loader keeps a requirement when its name is a package of the requiring package's own workspace root. workspace.Load then links it by name alone to any listed TypeScript module, whatever its root. `joins` walks that edge and asks Admits, which knows only the requiring package's directory, so web/p/m joins a release of api/p/x that it never resolves to. decideAll releases a joined module even when it was skipped. Pin keys released packages by root, so it does not move the range. Check already identifies a package by {root, name}, so the stages disagree with the graph. Several workspaces in one repository are supported: the documented root is the nearest one above each package, modules are an explicit list, and the package's own tests model two npm workspaces that both hold a package `x`. I list one unlikely condition only. That the two packages are not both listed follows from the shared name, since Load refuses both, and leaving a workspace package unlisted is documented normal use.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestLoadLinksRequirementsWithinOneRootOnly, TestAModuleDoesNotJoinForASiblingNameOfAnotherWorkspaceRoot",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:release-integrity",
+      "commit": "716fd128f2717fde3470c7307dace14c7ea1dffe",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/plan/plan.go:240-246",
+        "source/toleo/internal/plan/plan.go:256-257",
+        "source/toleo/internal/checkcmd/release.go:98-101",
+        "source/toleo/internal/checkcmd/release.go:125-129",
+        "docs/ci.md:488-492"
+      ],
+      "finding": {
+        "category": "security:release-integrity",
+        "failure_scenario": "A repository has a `generic` or `go` module `tool` that ships tool/package.json, and a TypeScript module packages/a. `toleo release` opens a pull request releasing only packages/a. Someone with push access to that branch amends the release commit so that tool/package.json gains a `postinstall` script. The commit's files come from git history (checkcmd/release.go:74, history.Collect). `touches` sees .toleo/release.yaml in the commit, and `releaseWrites(\"tool/package.json\")` returns true because `tool` is not in `packages`. So `tool` is not Changed, `changedNotPlanned` emits nothing, and `treeDrift` skips it because it is not in f.Releases. The check exits 0. After the merge `toleo status` shows `tool` as unchanged. The next release of `tool`, made for an unrelated fix, tags the added script with no commit in its notes that mentions it.",
+        "fingerprint": "7c0373bb74a4",
+        "issue": "In any commit that also touches .toleo/release.yaml, the name alone exempts lockfiles, the root go.work, and the package.json of any directory that is no TypeScript module. Such an edit no longer counts as a change to the module that owns the file. No content check replaces it: treeDrift compares only modules the plan releases. An edit the release did not make, such as package.json scripts or a lockfile `resolved`/`integrity`, therefore passes `toleo check --release` and `--strict` silently when it is amended or squashed into the release commit. No later plan, status or changelog attributes it to its module either. At the base the same commit was reported as changed-not-planned. The writer needs push access to the release branch and a merge, so this is AMBER: the gap is a silent failure of the check, not new access. The question for the owner is whether to close it where it starts, by comparing content instead of names. The change documents the gap only in text it adds itself (docs/versioning.md). It overlaps the correctness axis on the same lines.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/plan/plan.go",
+        "reviewed_head": "92dd60449bdfdc5597d2eb0f16db43f8edd95dfb",
+        "roots": [
+          5072615996
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "7c0373bb74a4",
+      "fix_files": [
+        "source/toleo/internal/planfile/planfile.go",
+        "source/toleo/internal/planfile/planfile_test.go",
+        "source/toleo/internal/release/write.go",
+        "source/toleo/internal/release/write_test.go",
+        "source/toleo/internal/release/join_test.go",
+        "source/toleo/internal/history/history.go",
+        "source/toleo/internal/history/history_test.go",
+        "source/toleo/internal/plan/plan.go",
+        "source/toleo/internal/plan/plan_test.go",
+        "source/toleo/internal/checkcmd/release_test.go",
+        "docs/versioning.md",
+        ".agentic-toolkit/repo.md"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 1,
+      "loses": "The maintainers and consumers of the module that owns the file: `toleo check --release` passes a change the plan does not cover, and the module's next release ships it with no commit in its notes.",
+      "needs": [
+        {
+          "condition": "Somebody pushes to, or amends, the release branch before the release pull request is merged",
+          "line": "docs/ci.md:491"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/toleo/internal/plan/plan.go",
+      "reachable_by": "docs/ci.md:491",
+      "reason": "Same cause as 5746227e3d7e, and the scenario follows from the code. `tool/package.json` is exempt because `tool` is no TypeScript module, so in the plan's commit the edit counts for nobody. changedNotPlanned emits nothing, and treeDrift looks only at modules the plan releases. I do not treat it as a no-gain case, because it needs no hostile input: a maintainer who pushes an ordinary change of tool/package.json to the release pull request loses it the same way once it is squash-merged, and docs/ci.md names such a push as usual. `harm` is `silent`, not `security`: the edit is in the diff of the pull request that is reviewed and merged, and the writer gains no access. What fails is the check and the later attribution, without telling anybody.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestAnEditSquashedIntoTheReleaseCommitCountsForTheModuleThatOwnsIt",
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "92dd60449bdfdc5597d2eb0f16db43f8edd95dfb",
-    "pass": 3,
-    "review_base": "014cff5846ef96e569a04dce9e8525b91dcb656a",
-    "started": "2026-12-28T10:02:25Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "5b9156237ada75bb4fb695c519b72c43f8aef2e2",
   "phase": "pr",
   "steps": [
@@ -1952,6 +2285,34 @@
       "head_before": "014cff5846ef96e569a04dce9e8525b91dcb656a",
       "pass": 2,
       "recorded": "2026-12-28T09:57:31Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "716fd128f2717fde3470c7307dace14c7ea1dffe",
+        "8c75583c382816915f647b1c22cff7684b1baccb",
+        "a97257aa6aead45bebfe8d8330abcfa2833defa2",
+        "af867cc03b3f0234d93ef13fa89e87f00f24c7df"
+      ],
+      "fingerprints": [
+        "0e204d550173",
+        "1350a73aa187",
+        "5746227e3d7e",
+        "7c0373bb74a4",
+        "e433fef2389f"
+      ],
+      "head_after": "af867cc03b3f0234d93ef13fa89e87f00f24c7df",
+      "head_before": "92dd60449bdfdc5597d2eb0f16db43f8edd95dfb",
+      "other_commits": [
+        {
+          "commit": "a97257aa6aead45bebfe8d8330abcfa2833defa2",
+          "reason": "toleo verify matched requires by name alone, the cause of 0e204d550173 in a second place"
+        }
+      ],
+      "pass": 3,
+      "recorded": "2026-12-28T10:23:25Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
