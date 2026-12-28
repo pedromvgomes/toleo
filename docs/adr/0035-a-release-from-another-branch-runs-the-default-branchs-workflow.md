@@ -30,8 +30,6 @@ its secrets to whatever workflow file the branch carries.
   passes on a branch that never turned hotfixes on. `toleo release --base hotfix/<name>`, and
   `toleo check --release` on a pull request into `hotfix/*`, therefore refuse a branch whose own
   configuration lacks `pipeline.hotfix`. Without that, its merge would start nothing and nobody would be told.
-- **Runs that release different branches do not share a concurrency group.** GitHub keeps one waiting run per
-  group and cancels it when another arrives, and a run for one branch does not release another's.
 - **toleo needs no GitHub default relaxed**, and starts no hotfix run on a push.
 - **The run decides what kind of release it makes, never the branch.** With every run belonging to the
   default branch, the environment no longer separates branches, so this rule does. A run is stable or
@@ -79,9 +77,12 @@ its secrets to whatever workflow file the branch carries.
 
 - A repository that turns hotfixes on without protecting `hotfix/*` lets anyone with write access publish
   a signed stable release. toleo documents this and cannot detect it.
-- A hotfix branch without `toleo-hotfix.yml` starts no run, whatever the default branch holds. Bringing it
-  in sync takes `pipeline.hotfix` in its own `.toleo.yaml` too, which is what renders the file. The change
-  can be part of the release pull request.
+- A hotfix branch without `toleo-hotfix.yml` starts no run, whatever the default branch holds. A branch cut
+  before hotfixes were turned on first gets `pipeline.hotfix` and the file `toleo repo sync` renders from it,
+  through a pull request of its own that merges before `toleo release` runs.
+- Hotfix runs wait in the release workflow's one concurrency group (0028), so releases never overlap. GitHub
+  keeps one waiting run per group and cancels it when another arrives, and a run for one branch does not
+  release another's. A hotfix whose waiting run was cancelled is started again by hand.
 - A repository that lints its workflows with actionlint needs an ignore rule for `cache-mode` until
   actionlint accepts the key, since the workflow is managed and cannot be edited.
 - A merge made with `GITHUB_TOKEN` starts no workflow, so a person merges the release pull request, or the
