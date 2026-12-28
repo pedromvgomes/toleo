@@ -134,6 +134,21 @@ pnpm workspace, and for Go and generic modules, nothing joins.
   in a number gets `.1`).
 - A workspace package that is not a module gets its range updated and is not released.
 
+## Stable versions and pre-releases
+
+A module planned at a stable version never requires a pre-release of a sibling. `toleo release`,
+`toleo check --release` and `toleo publish` refuse it with the guardrail `prerelease-dependency`,
+which names the module, the requirement and the fix: release the sibling as stable too, or, when
+it is already tagged at a stable version at or above that pre-release, move the requirement to it
+in an ordinary change first. A module planned at a pre-release may require pre-releases.
+
+- A Go requirement counts when the version it requires is a pre-release.
+- A TypeScript requirement, in any dependency section, on a TypeScript module of the same
+  workspace counts when every alternative of its range has a lower or exact bound on a
+  pre-release, so `>=1.0.0 || ^1.2.0-beta.1` does not. A bare `workspace:*`, `workspace:^` or
+  `workspace:~` counts when the `version` in the sibling's `package.json` is a pre-release. A
+  requirement on a workspace package that is not a module is not judged.
+
 ## First releases
 
 ([ADR 0009](adr/0009-initial-release.md).) A module with no tags has no previous release to measure

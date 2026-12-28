@@ -169,8 +169,10 @@ with `--release`. A
 `toleo repo sync` as the fix, or a scaffold that is outdated, with the contract version it must
 name; it is reported only on the release branch or with `--release`. A finding of
 `release-guardrails` is a release guardrail violation; the guardrail ids are `replace-directive`,
-`local-path`, `pseudo-version`, `unreleased-dependency`, `stale-dependency`, `go-directive-lower`
-and `major-path-mismatch`.
+`local-path`, `pseudo-version`, `unreleased-dependency`, `stale-dependency`, `go-directive-lower`,
+`major-path-mismatch`, `prerelease-dependency` (a module planned at a stable version
+[requires a sibling's pre-release](versioning.md#stable-versions-and-pre-releases), Go or
+TypeScript) and `workspace-unreadable` (the guardrails cannot read the workspace).
 
 ## `verify`
 

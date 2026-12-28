@@ -16,6 +16,7 @@ import (
 	"golang.org/x/mod/semver"
 
 	"github.com/pedromvgomes/toleo/internal/config"
+	"github.com/pedromvgomes/toleo/internal/language"
 	"github.com/pedromvgomes/toleo/internal/workspace"
 )
 
@@ -47,6 +48,9 @@ const (
 	// major of its module path: v0 and v1 belong to a path without a version
 	// suffix, and vN to one ending in /vN.
 	MajorPathMismatch = "major-path-mismatch"
+	// PrereleaseDependency is a require on a pre-release of a workspace
+	// module by a module releasing as a stable version.
+	PrereleaseDependency = language.ViolationPrereleaseDependency
 )
 
 // defaultGoVersion is the language version the go command assumes for a
@@ -74,12 +78,15 @@ type Violation struct {
 // Every replace directive fails, and so does every require or replace whose
 // target is a filesystem path, whatever module it names. Other requires are
 // judged only when they name a workspace module, and each such require
-// reports at most one of pseudo-version, unreleased-dependency and
-// stale-dependency, checked in that order: a pseudo-version is never a tag or
-// a planned version, and a version that was never tagged is unreleased even
+// reports at most one of pseudo-version, unreleased-dependency,
+// stale-dependency and prerelease-dependency: a pseudo-version is never a tag
+// or a planned version, and a version that was never tagged is unreleased even
 // when its module releases in this plan, so stale-dependency is reported only
 // for a version that exists as a tag but is not the planned one. A require on
-// the planned version, or on a tag of a module not releasing, passes.
+// the planned version, or on a tag of a module not releasing, passes, unless
+// that version is a pre-release and the requiring module releases as a stable
+// version, which is prerelease-dependency. A releasing module whose version is
+// empty, invalid or a pre-release may require pre-releases.
 //
 // A releasing module whose version has a major that disagrees with its module
 // path's reports major-path-mismatch. An empty or invalid version is not judged, and
@@ -154,10 +161,14 @@ func CheckUnpinned(ws workspace.Workspace, releasing map[string]string, tags map
 			switch {
 			case module.IsPseudoVersion(r.Version):
 				add(PseudoVersion, "require %s %s", r.Path, r.Version)
-			case releases && r.Version == planned:
+			case releases && r.Version == planned, tagged && (!releases || unpinned[r.Path]):
+				if language.Stable(releasing[m.Dir]) && semver.Prerelease(r.Version) != "" {
+					add(PrereleaseDependency, "%s", language.PrereleaseDetail(
+						fmt.Sprintf("require %s %s", r.Path, r.Version), r.Path, r.Version, tags[dep.Dir]))
+				}
 			case !tagged:
 				add(UnreleasedDependency, "require %s %s", r.Path, r.Version)
-			case releases && !unpinned[r.Path]:
+			default:
 				add(StaleDependency, "require %s %s, releasing as %s", r.Path, r.Version, planned)
 			}
 			own, theirs := goVersion(m), goVersion(dep)

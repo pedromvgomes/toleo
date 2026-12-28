@@ -189,7 +189,10 @@ toleo release --no-pr --yes
 | `--dry-run` | Report what would change without changing it. |
 | `--json` | Print the result as a JSON document. |
 
-A release whose `go.mod` files the guardrails reject fails with the code `guard`. A `--force` that
+A release whose `go.mod` files the guardrails reject fails with the code `guard`, and so does one
+that gives a module a stable version while it requires a sibling's pre-release, the guardrail
+`prerelease-dependency` of Go and TypeScript modules
+([versioning](versioning.md#stable-versions-and-pre-releases)). A `--force` that
 names a directory that is not a module of the workspace fails with the code `force`; one that
 names no module at all, or also names a skipped module, fails with the code `usage`. A file the
 release would write that is a symbolic link, or lies under a symlinked directory, fails with the code
@@ -262,7 +265,8 @@ HEAD, not at the release commit, so a later commit that brings it up to date let
 again. `--finalize`, `--verify-only` and `--cleanup` are never refused this way, nor is a repository
 without that file.
 
-A module whose tree moved since it was planned, or whose `go.mod` breaks a guardrail, refuses the
+A module whose tree moved since it was planned, or whose manifest breaks a guardrail
+(`prerelease-dependency` among them), refuses the
 whole release and nothing is tagged. A tag that cannot be created or pushed deletes the tags the run
 created, so nothing reaches `origin`. A failure after the push leaves tags without published
 Releases, which the next run finishes.

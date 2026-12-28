@@ -8,7 +8,7 @@ import (
 
 // IDWorkspace is the id of the violation reported when the tree the guardrails
 // are asked about cannot be loaded as a workspace.
-const IDWorkspace = "workspace-unreadable"
+const IDWorkspace = language.ViolationWorkspaceUnreadable
 
 // Check judges the go.mod of every Go unit of req against the release
 // guardrails. The units with a version release together as those versions in
