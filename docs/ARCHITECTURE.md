@@ -37,7 +37,7 @@ flowchart LR
 | `git` | the one way to reach a repository: an interface over the `git` binary | nothing internal |
 | `workspace` | the graph of **Module**s, their levels and requirements | `config`, `language` |
 | `history` | each **Module**'s latest tag and the commits since | `git`, `workspace` |
-| `commits`, `version`, `plan`, `notes` | the pure decisions: what changed, the next version, the notes | each other, and the types of `config`, `git`, `history` and `workspace` |
+| `commits`, `version`, `plan`, `notes` | the pure decisions: what changed, the next version, the notes | each other, and the types of `config`, `git`, `history` and `workspace`; `plan` also the plan file's name, from `planfile` |
 | `planfile` | reads, writes and validates `.toleo/release.yaml` | `workspace` |
 | `language` | the contract of a **Language adapter**, and its registry | `config`, `git`, `output` |
 | `language/gomod`, `language/golang`, `language/typescript`, `language/generic` | the adapters | `language`; `golang` also `gosum`, `modrewrite`, `guard`, `planfile`, `workspace` |
