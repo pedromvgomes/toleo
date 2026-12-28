@@ -34,7 +34,11 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   major, the default distribution, the Go-only `GoVersion` and `Replaces` and the `Toolchain{Name,
   Version}` its stages need (Go reports `go` at the go directive's version; TypeScript and generic
   report none, and `languagetest.Run` checks a loader's `Fixture.Toolchain`). `RegisterLoader`
-  replaces any loader of the same name. It imports only `config`, `git` and `output`. `internal/language/gomod` is the Go
+  replaces any loader of the same name. It imports only `config`, `git` and `output`. Two optional
+  interfaces of a loader, found by a type assertion, say what a new version leaves behind: `Admitter`
+  (whether a requirement admits a version, asked with `Admits`) and `Excluder` (the excluding
+  requirements of workspace packages that are no modules, `ExcludedRequires`). A loader with neither,
+  as Go and generic are, admits every version. `internal/language/gomod` is the Go
   loader (a leaf: it imports `language` and `x/mod`, so in-package tests of the stage packages can
   register it), and `internal/language/languagetest` has the loader contract suite (`Run`), `Use`,
   which registers loaders (and the stages of a loader that is also `Stages`) for one test, and a stub
@@ -68,11 +72,16 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   workspaces: `Load` reads a package's `package.json` (name required, `private` choosing the `tag`
   default over `registry`, requirements only on sibling packages, exact only for a bare version,
   major 0), finds the workspace root and identifies the manager by its single lockfile, and
-  `Discover` expands the root's workspace globs for `toleo init`. Its `Pin` edits the `version` and
-  the sibling specifiers textually (`edit.go` finds the byte spans of the JSON values), and its
+  `Discover` expands the root's workspace globs for `toleo init`. It is an `Admitter` and an
+  `Excluder` with npm's range rules (`semver_range.go`), except that yarn reads an empty specifier
+  and `*` as ranges, which exclude pre-releases, and everything admits in a pnpm workspace.
+  Its `Pin` edits the `version` and the sibling specifiers textually (`edit.go` finds the byte spans
+  of the JSON values), moving a range that excludes the sibling's version, in packages that are no
+  modules too, and its
   `Seal` runs once, at the first level with a package, editing the workspace's lockfile in place
-  (`lock_npm.go`, `lock_pnpm.go`, `lock_yarn.go`) with no package manager: ADR 0024. Resolve, Verify
-  and Check do nothing. A `config.Module` records `DistributionDeclared` so that a language whose
+  (`lock_npm.go`, `lock_pnpm.go`, `lock_yarn.go`) with no package manager: ADR 0024. Resolve does
+  nothing, Verify looks a `registry` package up on its registry, and Check (`check.go`) refuses a
+  stable version that requires a sibling's pre-release. A `config.Module` records `DistributionDeclared` so that a language whose
   default depends on the manifest supplies it only when the entry names none.
   `internal/app` registers the Go, generic and TypeScript loaders and stages.
 - `internal/workspace` builds the module graph from the configuration and each module's manifest:
@@ -105,8 +114,9 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   pre-release rules), `Initial` gives a never-released module its first version, `Validate` checks
   that a proposed version is valid semver and greater than the current one, and `NeedsMigration`
   reports whether it enters a major of 2 or higher, which changes the module path. `Channel` is
-  `Stable`, or `Beta` for a version with a pre-release suffix of any kind, and `StableAbove` reports
-  whether a module's tag names a stable version higher than a given one. It does no I/O.
+  `Stable`, or `Beta` for a version with a pre-release suffix of any kind, `NextBeta` gives the
+  pre-release of a version that follows the latest release, and `StableAbove` reports whether a
+  module's tag names a stable version higher than a given one. It does no I/O.
 - `internal/history` reads git through `git.Git`: `Collect` gives every workspace module its latest
   release tag within the major its name pins (a Go `/vN` path takes only vN tags; no suffix
   takes v0 and v1; major 0 takes any) and the commits since. A module with none within its major
@@ -120,8 +130,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
 - `internal/planfile` is the release plan a release pull request carries at `.toleo/release.yaml`
   (`FileName`, `SchemaVersion`): `Read` parses it from an `fs.FS` (`IsNoPlan` tells a missing file
   from a bad one), `Write` renders it in a stable order so equal plans give equal bytes, `Validate`
-  checks it against a `workspace.Workspace`, and `Pending` returns the releases whose tags are not
-  yet in a given tag list. It does no git I/O.
+  checks it against a `workspace.Workspace` (a release's reason is `changed`, `cascade`, `override`
+  or `joined`), and `Pending` returns the releases whose tags are not yet in a given tag list. It does no git I/O.
 - `internal/prompt` asks the release questions through the `Prompter` interface (`ConfirmVersion`,
   `EditNotes`, `Confirm`, `SelectModules`). `New` returns the `huh`-based `Interactive` prompter when
   stdin is a terminal and `--yes` is not set, drawing on stderr so stdout carries only the result,
@@ -149,7 +159,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
 - `internal/guard` is the release guardrails over each module's `go.mod`: `Check` is pure (values
   in, `Violation`s out) and flags replace directives, local paths, pseudo-versions, unreleased or
   stale workspace dependencies, a release whose major disagrees with its module path
-  (`major-path-mismatch`), and a lower `go` directive than a dependency's. It judges Go modules only
+  (`major-path-mismatch`), a lower `go` directive than a dependency's, and a stable version that
+  requires a sibling's pre-release (`prerelease-dependency`). It judges Go modules only
   and imports no command: `internal/language/golang` calls it from the Go `Check` stage, which the
   Writer, `publish`, `verify` and `check` reach through the stage registry. Each finding carries the
   violation's id.
@@ -246,7 +257,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   file-based module proxy (`GOPROXY=file://<dir>`) serving them. `ArchiveWithRunner` takes optional
   literal pathspecs to archive only part of the tree.
 - `internal/release` is `toleo release`: `Prepare` decides the release at HEAD (selection,
-  versions and notes, from flags or prompts) and hands it to a `Writer`, which applies it to the
+  versions and notes, from flags or prompts; a module whose requirement does not admit a sibling's
+  new version joins, in level order) and hands it to a `Writer`, which applies it to the
   working tree atomically (the manifests and lock data each language's `Prepare` session pins and
   seals, changelogs and `.toleo/release.yaml`). Its `compute` runs changelogs, migrations, each
   session's `Pin` (for Go this runs `go mod tidy`, restaging files whose staged content changes in the

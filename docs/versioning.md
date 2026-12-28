@@ -134,6 +134,35 @@ pnpm workspace, and for Go and generic modules, nothing joins.
   in a number gets `.1`).
 - A workspace package that is not a module gets its range updated and is not released.
 
+### How the range changes
+
+In an npm or yarn workspace the specifier changes in `package.json` and in the lockfile. A pnpm
+workspace moves single versions only.
+
+- A single version, such as `^1.1.0`, `~1.1.0` or `1.1.0`, takes the new version and keeps its
+  operator and its `workspace:` prefix.
+- Any other range that excludes the version gets ` || ^<version>` at the end: `>=1.0.0` becomes
+  `>=1.0.0 || ^1.2.0-beta.1`. One that admits it stays.
+- A last alternative that is a caret on a pre-release is replaced by the next pre-release the range
+  excludes. When the sibling is stable it is dropped, if the rest of the range admits the version,
+  and otherwise becomes `^<version>`.
+- A range that bounds nothing, such as `>=0.0.0`, excludes every pre-release. In an npm workspace
+  `*` and an empty specifier are the exception, admitting every version, and any other such range
+  that excludes the version becomes `*`. yarn links none of them to a pre-release, so in a yarn
+  workspace `*` and an empty specifier exclude it too, and each becomes `^<version>`: the `*` does
+  not return on promotion. Behind `workspace:`, `*` admits every version in both, and any other
+  such range that excludes the version becomes `workspace:*`.
+
+A package that toleo doesn't release gets the new range and nothing else, and only when its range
+excludes the version.
+
+A caret without a pre-release of its own excludes every pre-release, so one beta takes such
+dependents onto a beta. Their `^1.1.0` becomes `^1.2.0-beta.1`, and they can't release a stable
+version until the sibling is promoted. A range written like `^1.1.0 || ^1.2.0-beta.1` admits the
+beta and keeps a stable alternative: its module doesn't join and can release as stable. When that
+module releases together with the stable `1.2.0`, the last alternative is dropped and the remaining
+single version moves, giving `^1.2.0`.
+
 ## Stable versions and pre-releases
 
 A module planned at a stable version never requires a pre-release of a sibling. `toleo release`,
@@ -195,8 +224,9 @@ and neither does a `typescript` package, whose name pins no major.
 
 A release of a `typescript` package stamps its `version` in `package.json`, moves its requirements on
 the other released packages (`^1.2.0` to `^1.3.0`, an exact version to the new exact version, and
-`workspace:`, `file:`, `link:` and `*` untouched) and edits the workspace lockfile of npm, pnpm or
-yarn to match. See [configuration](config.md#language).
+`workspace:*`, `workspace:^`, `workspace:~`, `file:`, `link:` and, outside yarn, `*` untouched; see
+[how a range changes](#how-the-range-changes)) and edits the workspace lockfile of npm, pnpm or yarn
+to match. See [configuration](config.md#language).
 
 ## Floating major tags
 

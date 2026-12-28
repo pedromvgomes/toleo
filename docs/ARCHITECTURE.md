@@ -80,6 +80,11 @@ Outside the Go module, `.agentic-toolkit/catalog/` is the agent stack other repo
 - **Invariant:** toleo builds and tests no **Module** itself. Build, ship and validate are
   **Extension point**s. (ADR 0028)
 - **Invariant:** a TypeScript lockfile is edited in place. No package manager runs in a release. (ADR 0024)
+- **Invariant:** a **Module** whose requirement excludes a sibling's new version joins the release.
+  `release.Prepare` decides it, and only the language says whether a requirement admits a version, through
+  the optional `Admitter` and `Excluder` interfaces of `language`. (ADR 0034)
+- **Invariant:** a **Module** planned at a stable version requires no pre-release of a sibling. The `Check`
+  stage of the Go and TypeScript adapters refuses it. (ADR 0034)
 
 - **Invariant:** nobody makes a tag or a GitHub Release of this repository by hand. (ADR 0012)
 
