@@ -1003,17 +1003,709 @@
     }
   ],
   "created": "2026-12-28T08:32:31Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "bbd6f9352524f61462f1b9d4c5e4465bbd56a64d",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/language/typescript/lock_yarn.go:150-167",
+        "docs/config.md:266-267"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "The workspace package `a` is at 2.0.0. `b` requires `a` exactly as `1.0.0`, and an external package `z` requires `a@^1.0.0`. yarn.lock holds `\"a@npm:1.0.0, a@npm:^1.0.0\"` (registry) followed by `\"a@workspace:packages/a\"`. a releases as v2.1.0 and b joins, moving to `2.1.0`. The registry key becomes `a@npm:^1.0.0` and the workspace key `a@npm:2.1.0, a@workspace:packages/a`. `2` sorts before `^`, so yarn puts the workspace entry first, but sealBerry leaves it second. The next `yarn install --immutable` reports that the lockfile would be modified.",
+        "fingerprint": "522c318c5c83",
+        "issue": "sealBerry rewrites the key of the sibling's workspace entry in place and never moves the entry. yarn berry writes the lockfile's entries sorted by key, so when the new first descriptor sorts on the other side of a neighbouring registry entry of the same package, the file is in an order yarn would not write. `yarn install --immutable` compares the text and fails.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/language/typescript/lock_yarn.go",
+        "reviewed_head": "6497428e352976d454489acaedcbdc1d5b9f3264",
+        "roots": [
+          5071857956
+        ],
+        "severity": "RED",
+        "start_line": 156
+      },
+      "fingerprint": "522c318c5c83",
+      "fix_files": [
+        "source/toleo/internal/language/typescript/lock_yarn.go",
+        "source/toleo/internal/language/typescript/lock_test.go"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 156,
+      "loses": "The maintainers of a yarn berry workspace: the release pull request carries a yarn.lock that 'yarn install --immutable' rejects, so their CI fails on the release.",
+      "needs": [
+        {
+          "condition": "a registry package in the lockfile still depends on an old range of the sibling, so the registry entry stays beside the workspace entry",
+          "line": "source/toleo/internal/language/typescript/lock_yarn.go:154"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/toleo/internal/language/typescript/lock_yarn.go",
+      "reachable_by": "docs/versioning.md:122",
+      "reason": "sealBerry only replaces key text in place (berryReplace at lock_yarn.go:164) and never moves an entry. When another entry still names the old descriptor, the registry entry stays (line 154) next to the sibling's workspace entry. If the workspace key's new first descriptor sorts before the registry key (an exact version or '>=' against '^'), the entries are out of key order. yarn berry writes entries sorted by key and --immutable compares the text. That yarn behaviour is from my knowledge of yarn; I did not run it. docs/config.md:266-267 promises that 'yarn install --immutable' accepts the tree.",
+      "risk": null,
+      "severity": "RED",
+      "test": "TestSealYarnDropsTheRegistryCopyOfASiblingAsYarnDoes",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "bbd6f9352524f61462f1b9d4c5e4465bbd56a64d",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/language/typescript/lock_yarn.go:136-155",
+        "source/toleo/internal/language/typescript/lock_test.go:439-501"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "In a berry workspace, `a` is at 2.0.0 and `b` requires `a: ^1.0.0`, so yarn.lock holds `\"a@npm:^1.0.0\"` (version 1.0.0, dependencies `helper: \"npm:^1.0.0\"`) and `\"helper@npm:^1.0.0\"`. `toleo release` releases a as v2.1.0. b's range excludes it, so b joins (prepare.go:333) and session.Pin moves the range to ^2.1.0. sealBerry then deletes the `a@npm:^1.0.0` entry and leaves `helper@npm:^1.0.0`, which nothing requires. `yarn install --immutable` would drop that entry, sees a lockfile difference and exits with YN0028. The only berry removal tests use registry entries without dependencies, so they pass.",
+        "fingerprint": "7cdbaa1e2fb3",
+        "issue": "sealBerry removes the registry entry of a sibling once no descriptor is left on it, but keeps the entries that only that registry package depended on. It also collects `used` from every entry, including the one being removed, so descriptors needed only by the removed copy stay too. yarn berry writes only the packages reachable from the workspaces, so the edited yarn.lock is not what yarn would write and `yarn install --immutable` fails after the release merges. docs/config.md promises that the frozen install accepts the tree. The sealNPM comment justifies leaving such orphans by npm's own behaviour. Nothing equivalent is stated or tested for berry.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/language/typescript/lock_yarn.go",
+        "reviewed_head": "6497428e352976d454489acaedcbdc1d5b9f3264",
+        "roots": [
+          5071857971
+        ],
+        "severity": "RED",
+        "start_line": 160
+      },
+      "fingerprint": "7cdbaa1e2fb3",
+      "fix_files": [
+        "source/toleo/internal/language/typescript/lock_yarn.go",
+        "source/toleo/internal/language/typescript/lock_test.go"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 160,
+      "loses": "The maintainers of a yarn berry workspace: after a release that moves an excluding range, 'yarn install --immutable' fails on the release pull request, against the promise at docs/config.md:266-267.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/toleo/internal/language/typescript/lock_yarn.go",
+      "reachable_by": "docs/versioning.md:122",
+      "reason": "sealBerry fills 'used' from the dependencies of every entry, the entry it is about to drop included (lines 113-141). It only removes descriptors that are in 'moved' (lines 152-155), so whatever only the dropped registry copy required stays in the lockfile. yarn berry writes only what is reachable from the workspaces, so --immutable reports a difference. That yarn behaviour is from my knowledge of yarn; I did not run it. A registry copy with dependencies of its own is ordinary, and the test that drops an entry (lock_test.go:439-501) uses copies without dependencies.",
+      "risk": null,
+      "severity": "RED",
+      "test": "TestSealYarnDropsTheRegistryCopyOfASiblingAsYarnDoes",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "6bc45fafe1a74542b9bbdd76f88c9dc7e02186b3",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "docs/versioning.md:144-151",
+        "source/toleo/internal/language/typescript/lock_npm.go:113-118"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "libs/x is at 1.9.0, packages/web requires x ~1.5.0 (copy 1.5.x in packages/web/node_modules/x), and packages/web/node_modules/a requires x ^1.0.0. Releasing x as 2.0.0 stops and names a. The user follows the steps: web requires ^1.9.0, then npm install and npm dedupe. Because ^1.0.0 admits 1.9.0, a resolves to the workspace link and gets no copy, and `npm ls --all` is clean. The user reruns the release of x 2.0.0. sealNPM finds no copy at or above packages/web, strandedNPM reports nothing because copies is empty (lock_npm.go:117), and the lockfile leaves a on x 2.0.0, which ^1.0.0 excludes.",
+        "fingerprint": "38f5f5db3a3b",
+        "issue": "The documented fix does not give the other package a copy of its own when that package's range admits the workspace's current x. npm then resolves the package to the workspace link, and `npm ls` reports nothing invalid. The next `toleo release` no longer sees a copy, so the refusal disappears while the conflict remains, and the package silently gets the excluded version. Following the instructions turns a detected error into the undetected one the section warns about. The error text in lock_npm.go gives the same steps.",
+        "origin": "introduced",
+        "path": "docs/versioning.md",
+        "reviewed_head": "6497428e352976d454489acaedcbdc1d5b9f3264",
+        "roots": [
+          5071857979
+        ],
+        "severity": "AMBER",
+        "start_line": 148
+      },
+      "fingerprint": "38f5f5db3a3b",
+      "fix_files": [
+        "docs/versioning.md",
+        "source/toleo/internal/language/typescript/lock_npm.go",
+        "source/toleo/internal/language/typescript/lock_test.go"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 148,
+      "loses": "The maintainer who follows the documented steps, and everyone who installs the workspace: an installed package silently gets a version of x that its range excludes.",
+      "needs": [
+        {
+          "condition": "another installed package resolves to the same registry copy and excludes the new version, so the release stopped and the steps were followed",
+          "line": "source/toleo/internal/language/typescript/lock_npm.go:117"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "docs/versioning.md",
+      "reachable_by": "docs/versioning.md:146",
+      "reason": "Step 2 at docs/versioning.md:148 says npm dedupe gives the other package a copy of its own. That only holds when its range excludes the workspace's current version. When the range admits the current version, the package resolves to the workspace link and npm ls reports nothing. On the next release no copy is found, so 'copies' is empty and the condition at lock_npm.go:117 cannot report. The release then succeeds with the package on a version it excludes, which is the outcome lines 141-142 say the refusal prevents.",
+      "redesign": true,
+      "redesigned_chain": "f5ea383ca1c7",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestAReleaseReportsThePackagesOnTheWorkspaceLinkThatExcludeTheNewVersion",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "08ae825ddbd57851c7476eb43ad17c03f3a480fd",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/checkcmd/release.go:80-84",
+        "source/toleo/internal/checkcmd/release.go:124"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "`toleo release` plans only packages/a. A maintainer fixes a file in packages/b on the release branch with `git commit --amend`, or the pull request's commits are squashed into one that contains .toleo/release.yaml. `toleo check --release` reported `[changed-not-planned] packages/b` at the base. Now the commit is deleted from b's history, the check prints ok, and b's source change merges with a release that neither releases nor skips it.",
+        "fingerprint": "7ac86ff43608",
+        "issue": "The check now drops whole commits that touch .toleo/release.yaml, not just the files the release writes. This removes the behaviour the check exists for in one common case: a source change to an unplanned module in the same commit as the plan used to be an error under --release and is now silent. The comment documents the limit, but no other check covers it, since treeDrift looks at released modules only. The access needed is that of a contributor who can push to the release branch, and the change is still visible in the pull request's diff. The question is whether the gap should be closed at the filter itself.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/checkcmd/release.go",
+        "reviewed_head": "6497428e352976d454489acaedcbdc1d5b9f3264",
+        "roots": [
+          5071857988
+        ],
+        "severity": "AMBER",
+        "start_line": 80
+      },
+      "fingerprint": "7ac86ff43608",
+      "fix_files": [
+        "source/toleo/internal/checkcmd/release.go",
+        "source/toleo/internal/checkcmd/release_test.go",
+        "source/toleo/internal/plan/plan.go"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 80,
+      "loses": "The maintainers reviewing a release pull request: the check that should say an unplanned module changed prints ok, and the change merges without being released or skipped by the plan.",
+      "needs": [
+        {
+          "condition": "a source change to an unplanned module sits in the same commit as the plan file, by an amend or a squash of the release branch",
+          "line": "source/toleo/internal/checkcmd/release.go:82"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/toleo/internal/checkcmd/release.go",
+      "reachable_by": ".github/workflows/toleo.yml:70",
+      "reason": "changedNotPlanned deletes every commit whose Files hold the plan file (release.go:80-84), whatever else the commit changed. A source change to an unplanned module amended into the release commit is therefore not reported. treeDrift looks only at f.Releases (line 124), so no other check covers it, and the comment at lines 65-66 admits the limit.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestAReleaseCommitChangesAnUnplannedModuleOnlyThroughAnEditTheReleaseDidNotMake",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:check-bypass",
+      "commit": "08ae825ddbd57851c7476eb43ad17c03f3a480fd",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/checkcmd/release.go:80-84",
+        "docs/THREAT_MODEL.md:22",
+        "docs/THREAT_MODEL.md:32-33"
+      ],
+      "finding": {
+        "category": "security:check-bypass",
+        "failure_scenario": "Someone with push access to the release branch (or an author whose change is squashed with the plan) runs `git commit --amend` on the release commit after editing packages/a/index.ts, where a is neither released nor skipped. The release-pr job runs `toleo check --release` (docs/ci.md:32). `Log` uses --full-diff, so the commit's Files include .toleo/release.yaml. DeleteFunc removes the commit from a's history, plan.Compute sees a as unchanged, and the check prints `ok`. At the base the same commit was reported as an error, `[changed-not-planned] a`. The unplanned code merges under a green release check. A released TypeScript package that bundles a from the workspace at build time would publish that code without the plan naming a.",
+        "fingerprint": "85bc4037c1ce",
+        "issue": "`changed-not-planned` now drops every commit that touches `.toleo/release.yaml`, whatever else the commit changes. The release-branch gate `toleo check --release` therefore stops reporting source changes to an unplanned module when they share a commit with the plan. `treeDrift` does not cover this, because it only looks at modules the plan releases. The behaviour lost is detection of unplanned source changes on a release pull request, which supports the threat model's fourth protected asset ('the meaning of a release'). The code comment admits the limit, but docs/commands.md and docs/ci.md do not mention it. The writer needs push access to a same-repository branch, and review of the tree remains the trust boundary. The gate nevertheless fails silently, so the owner should confirm the gap is acceptable.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/checkcmd/release.go",
+        "reviewed_head": "6497428e352976d454489acaedcbdc1d5b9f3264",
+        "roots": [
+          5071857997
+        ],
+        "severity": "AMBER",
+        "start_line": 80
+      },
+      "fingerprint": "85bc4037c1ce",
+      "fix_files": [
+        "source/toleo/internal/checkcmd/release.go",
+        "source/toleo/internal/checkcmd/release_test.go",
+        "source/toleo/internal/plan/plan.go"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 80,
+      "loses": "The maintainers who rely on the release gate: a source change to a module the plan does not name passes a green 'check --release'.",
+      "needs": [
+        {
+          "condition": "the source change to the unplanned module is in the same commit as the plan file",
+          "line": "source/toleo/internal/checkcmd/release.go:82"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/toleo/internal/checkcmd/release.go",
+      "reachable_by": ".github/workflows/toleo.yml:70",
+      "reason": "Same code as 7ac86ff43608: release.go:80-84 drops the whole commit. A same-repository branch can therefore carry an unplanned source change past 'toleo check --release' by putting it in the commit that holds the plan. docs/THREAT_MODEL.md:32-33 treats the content of a change under review as untrusted, and line 22 lists the meaning of a release as protected. Review of the tree is the trust boundary (line 43), but no accepted risk covers a gate that reports ok here, and a small change at the filter closes the gap.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestAChangeToAnUnplannedModuleCountsWhicheverCommitHoldsIt",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "performance",
+      "commit": "e7d7ba37f165eb26117e2f5d824e858d9dedac48",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/language/typescript/load.go:208-252",
+        "source/toleo/internal/language/typescript/root.go:80-90",
+        "source/toleo/internal/release/prepare.go:522-531"
+      ],
+      "finding": {
+        "category": "performance",
+        "failure_scenario": "In a yarn monorepo with 200 modules, each requiring about 10 releasing siblings, and a 5 MB yarn.lock, one `toleo release` of a shared beta reads the lockfile about 2,000 times in joins and up to as many again in requiresPrerelease. That is 10 GB or more of reads and allocations before the prompts finish. The caller is prepare.go:519 and prepare.go:552.",
+        "fingerprint": "c9bfcea93226",
+        "issue": "Admits and RequiresPrerelease each call managerFor for every single requirement. managerFor walks up to the workspace root, parses the root package.json, stats six lockfile names and, for yarn, reads the whole yarn.lock just to look for its header. decider.joins runs this for every module's requirement on a releasing sibling, and decide runs it again through requiresPrerelease for pre-releases. The cost is requirements times lockfile size for a value that is constant per workspace.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/language/typescript/load.go",
+        "reviewed_head": "6497428e352976d454489acaedcbdc1d5b9f3264",
+        "roots": [
+          5071858002
+        ],
+        "severity": "AMBER",
+        "start_line": 241
+      },
+      "fingerprint": "c9bfcea93226",
+      "fix_files": [
+        "source/toleo/internal/language/typescript/root.go",
+        "source/toleo/internal/language/typescript/load_test.go"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 241,
+      "loses": "A maintainer of a large yarn monorepo: 'toleo release' rereads a multi-megabyte lockfile thousands of times and waits for it.",
+      "needs": [
+        {
+          "condition": "a yarn workspace large enough, in modules and in lockfile size, for the repeated reads to be noticed",
+          "line": "source/toleo/internal/language/typescript/root.go:81"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/toleo/internal/language/typescript/load.go",
+      "reachable_by": "source/toleo/internal/release/prepare.go:531",
+      "reason": "Admits and RequiresPrerelease call managerFor for each requirement (load.go:209 and 221). For a yarn workspace, managerOf reads the whole yarn.lock (root.go:81) only to look for its header. decider.joins calls Admits once per requirement on a releasing sibling (prepare.go:527-531), and requiresPrerelease repeats it for pre-releases (prepare.go:560-564). The cost is requirements times lockfile size for one constant value. At the finding's scale that is likely seconds, not a failure; I did not measure it. The fix is small.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestAYarnLockIsIdentifiedByItsStartAlone",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "6bc45fafe1a74542b9bbdd76f88c9dc7e02186b3",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/language/typescript/lock_npm.go:111-119",
+        "source/toleo/internal/language/typescript/lock_npm.go:33-41"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "The workspace package `x` is at 1.1.0. The registry package `z`, installed at node_modules/z, has `dependencies: {x: \"^1.0.0\"}` and resolves to the link node_modules/x. `toleo release` releases x as v2.0.0. For z, `at` is `node_modules/x`, which is not in `copies`, so no error is raised. The lockfile is written with x at 2.0.0, and `npm ci` links x 2.0.0 for z although z excludes it. The base did the same.",
+        "fingerprint": "bc80a98e2d13",
+        "issue": "strandedNPM refuses only when the requirement resolved to a registry copy being dropped. A registry package that resolves to the workspace link itself and whose range excludes the sibling's new version is not reported, although the outcome is the one this function exists to prevent: npm ci installs a version the package excludes without an error. The traversal already visits that requirement and has the new version at hand.",
+        "origin": "preexisting",
+        "path": "source/toleo/internal/language/typescript/lock_npm.go",
+        "reviewed_head": "6497428e352976d454489acaedcbdc1d5b9f3264",
+        "roots": [
+          5071858007
+        ],
+        "severity": "AMBER",
+        "start_line": 113
+      },
+      "fingerprint": "bc80a98e2d13",
+      "fix_files": [
+        "source/toleo/internal/language/typescript/lock_npm.go",
+        "source/toleo/internal/language/typescript/lock_test.go",
+        "source/toleo/internal/release/prepare.go",
+        "source/toleo/internal/release/prbody.go",
+        "docs/versioning.md",
+        "docs/json.md"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 113,
+      "loses": "Everyone who installs the npm workspace after a new major or a pre-release of x: a third-party package silently runs against a version of x it excludes.",
+      "needs": [
+        {
+          "condition": "an installed registry package depends on a package of the workspace itself and resolves to its link",
+          "line": "source/toleo/internal/language/typescript/lock_npm.go:114"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/toleo/internal/language/typescript/lock_npm.go",
+      "reachable_by": "source/toleo/internal/language/typescript/seal.go:84",
+      "reason": "strandedNPM reports a requirement only when copies[at] is true (lock_npm.go:117). A registry package that resolves to the workspace link at node_modules/x is followed (lines 114-116) but never judged, although versions[d.key] holds the version the link gets. Pin moves only the requirements of workspace packages, so nothing else covers it. The lockfile is written with an installed package on a version its range excludes, and nobody is told.",
+      "redesign": true,
+      "redesigned_chain": "f5ea383ca1c7",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestAReleaseReportsThePackagesOnTheWorkspaceLinkThatExcludeTheNewVersion",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:credential-in-error",
+      "commit": "6bc45fafe1a74542b9bbdd76f88c9dc7e02186b3",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/language/typescript/lock_npm.go:117-118",
+        "source/toleo/internal/language/typescript/lock_npm.go:143-146",
+        "docs/THREAT_MODEL.md:72-77"
+      ],
+      "finding": {
+        "category": "security:credential-in-error",
+        "failure_scenario": "In an npm workspace, p/web requires sibling x at `^1.0.0`, which excludes the workspace version. An installed package or non-module workspace package that resolves to the same p/web/node_modules/x requires x as `git+https://oauth2:TOKEN@git.example.com/org/x.git`. npm can place one git-sourced copy at version 1.5.0 that satisfies both. `toleo release` moves p/web's range, so the copy enters `copies` and Seal (seal.go:84) calls sealNPM. In strandedNPM `copies[at]` is true, the requirement is not moved, and parseRange rejects the URL, so holdsNPM returns false. The error then reads `... requires x \"git+https://oauth2:TOKEN@git.example.com/org/x.git\", which excludes ...`. command.go `classify` copies err.Error() into the printed and JSON error. The input is the committed package-lock.json, read at seal.go:80.",
+        "fingerprint": "5d699deb5455",
+        "issue": "The new `strandedNPM` refusal prints a dependency specifier from package-lock.json verbatim. `holdsNPM` is false for every specifier that is not a range, git and tarball URLs included, so those are exactly the ones that reach the message. A specifier such as `git+https://user:token@host/x.git` therefore lands in the `toleo release` error, on stderr, under `--json` and in any CI log. This breaks docs/THREAT_MODEL.md, 'Logs, errors and telemetry' ('Never: tokens, keys and other credentials') and 'Mechanisms to reuse' ('A URL that may hold credentials is redacted before it is printed'). Whoever writes the value already has write access to the manifest or lockfile, and the credential is already in the repository. The gap is that it spreads into logs with a different audience and retention, so the owner should decide whether to close it at this print.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/language/typescript/lock_npm.go",
+        "reviewed_head": "6497428e352976d454489acaedcbdc1d5b9f3264",
+        "roots": [
+          5071858015
+        ],
+        "severity": "AMBER",
+        "start_line": 117
+      },
+      "fingerprint": "5d699deb5455",
+      "fix_files": [
+        "source/toleo/internal/language/typescript/lock_npm.go",
+        "source/toleo/internal/language/typescript/lock_test.go"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 117,
+      "loses": "The owner of a token embedded in a dependency URL: it is printed to the terminal, to --json output and to any CI log of the release.",
+      "needs": [
+        {
+          "condition": "another package resolves to the registry copy the release drops",
+          "line": "source/toleo/internal/language/typescript/lock_npm.go:117"
+        },
+        {
+          "condition": "that package's specifier is a URL carrying credentials rather than a range",
+          "line": "source/toleo/internal/language/typescript/lock_npm.go:144"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/toleo/internal/language/typescript/lock_npm.go",
+      "reachable_by": "source/toleo/internal/language/typescript/seal.go:80",
+      "reason": "holdsNPM is false for any specifier parseRange rejects (lock_npm.go:143-146), so a git or tarball URL reaches the message at line 118 as written. seal.go:86 wraps the error and classify in release/command.go returns err.Error() as the printed message. docs/THREAT_MODEL.md:72 says credentials never appear in errors, and line 77 that a URL that may hold them is redacted before it is printed. Terminal and CI logs have a different audience from the repository, so this is a gain and not a no-gain case.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestReleaseReportsTheInstalledPackagesItLeavesOnAVersionTheyExclude",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "08ae825ddbd57851c7476eb43ad17c03f3a480fd",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/language/typescript/pin.go:320-326",
+        "source/toleo/internal/history/history.go:131-132",
+        "source/toleo/internal/plan/plan.go:112-117",
+        "source/toleo/internal/release/prepare.go:293-304"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "This is the repository of `nestedFiles` in join_test.go: module packages/ui contains the non-module package packages/ui/example, which requires `@acme/a: ^1.0.0`. Releasing packages/a as v2.0.0 writes packages/ui/example/package.json in the release commit, and ui does not release. On the next `toleo release --yes`, history.Collect returns that `chore(release)` commit for packages/ui. plan.ComputeForced marks it Changed, version.Suggest gives Patch, and ui, card and page (through bump_on) are all released with nothing but the previous release commit as their reason.",
+        "fingerprint": "d54e799ecc4e",
+        "issue": "The release now edits package.json files of packages that are no modules, and those files can lie inside a module that does not release. The `changed-not-planned` check was taught to ignore the commit that writes the plan, but the planning in Prepare was not. The next `toleo release` therefore counts the release commit itself as a change to that module and proposes a patch release for it and its bump_on dependents, which contradicts the statement that such a package only gets its range updated and is not released.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/release/prepare.go",
+        "reviewed_head": "6497428e352976d454489acaedcbdc1d5b9f3264",
+        "roots": [
+          5071858020
+        ],
+        "severity": "AMBER",
+        "start_line": 336
+      },
+      "fingerprint": "d54e799ecc4e",
+      "fix_files": [
+        "source/toleo/internal/plan/plan.go",
+        "source/toleo/internal/plan/plan_test.go",
+        "source/toleo/internal/checkcmd/release.go",
+        "source/toleo/internal/release/join_test.go",
+        "docs/versioning.md"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 336,
+      "loses": "The maintainers and consumers of the enclosing module and its bump_on dependents: 'toleo release --yes' publishes new versions of them with no change of their own.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/toleo/internal/release/prepare.go",
+      "reachable_by": "source/toleo/internal/release/join_test.go:581",
+      "reason": "A release edits the package.json of a package that is no module, which can lie inside a module that does not release (pin.go:320-326). The next Prepare collects that release commit for the enclosing module, because its history starts at its own older tag (history.go:131-132). ComputeForced then counts it as a change (plan.go:112-117) with no filter; only changedNotPlanned filters it. The module and its bump_on dependents are proposed as patches for nothing but the previous release commit.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestAReleaseCommitChangesAnUnplannedModuleOnlyThroughAnEditTheReleaseDidNotMake",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "bbd6f9352524f61462f1b9d4c5e4465bbd56a64d",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/language/typescript/lock_yarn.go:39-59"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "In a yarn v1 workspace `a` is at 2.0.0, `b` requires `a@^1.0.0`, and the external package `z` in yarn.lock also has `dependencies: a \"^1.0.0\"`. The lock holds `a@^1.0.0:` with version 1.5.0. Releasing a as v2.1.0 makes b join and move to ^2.1.0. sealYarn1 rewrites the key to `a@^2.1.0:`, still with version 1.5.0. No entry is left for z's `a@^1.0.0`, so `yarn install --frozen-lockfile` fails because the lockfile needs to be updated. The same input with b releasing for its own change failed this way at the base.",
+        "fingerprint": "c069e8bbb0b1",
+        "issue": "sealYarn1 replaces a moved descriptor wherever it appears in a key, without checking whether an installed registry package still requires the old one. It also leaves the old registry version recorded under the new range. The change gives npm and berry logic for registry copies but leaves yarn v1 as it was, while joining and range updates now move excluding ranges, the ones that have a registry copy, in many more packages.",
+        "origin": "preexisting",
+        "path": "source/toleo/internal/language/typescript/lock_yarn.go",
+        "reviewed_head": "6497428e352976d454489acaedcbdc1d5b9f3264",
+        "roots": [
+          5071858270
+        ],
+        "severity": "RED",
+        "start_line": 1
+      },
+      "fingerprint": "c069e8bbb0b1",
+      "fix_files": [
+        "source/toleo/internal/language/typescript/lock_yarn.go",
+        "source/toleo/internal/language/typescript/lock_test.go"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 1,
+      "loses": "The maintainers of a yarn v1 workspace: the release pull request carries a yarn.lock the frozen install rejects.",
+      "needs": [
+        {
+          "condition": "a registry package in the lockfile requires the sibling by the same old descriptor",
+          "line": "source/toleo/internal/language/typescript/lock_yarn.go:50"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/toleo/internal/language/typescript/lock_yarn.go",
+      "reachable_by": "docs/versioning.md:122",
+      "reason": "sealYarn1 rewrites a moved descriptor wherever it is a key (lock_yarn.go:49-52) and never looks at the entries' dependencies. When a registry package still requires the old descriptor, no key is left for it, and 'yarn install --frozen-lockfile' needs a pattern it cannot find. The old registry version also ends up recorded under the new range, although the requirement now resolves to the workspace package, which has no entry in a v1 lockfile (lines 34-38).",
+      "risk": null,
+      "severity": "RED",
+      "test": "TestSealYarn1DropsTheMovedDescriptorsNoEntryRequires",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "9bd1457aaa9f76ddf471d9803dc16d1185135a67",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/language/typescript/pin.go:217-234",
+        "docs/versioning.md:134",
+        "docs/adr/0034-releases-have-a-channel-and-a-base.md:40-41"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "A polyglot repository configures `path: .` with `language: go` and `path: packages/a` with `language: typescript`. The root package.json declares `workspaces: [\"packages/*\"]` and `devDependencies: {\"@acme/a\": \"^1.2.0\"}`. `toleo release --bump packages/a=v1.3.0-beta.1` (or v2.0.0) runs. The Go loader has no Admitter, so `.` does not join, and `listed[\".\"]` is true, so the root package.json is skipped here. The release commit has a at 1.3.0-beta.1 while the root still requires ^1.2.0, which excludes it, and nothing in the output says so. The workspace's frozen install breaks or resolves `a` from the registry. The user cannot also list `.` as TypeScript, because config refuses duplicate paths.",
+        "fingerprint": "889abb9249fe",
+        "issue": "`outsiders` skips every directory that is a configured module of any language, not only the TypeScript ones. A package.json that sits in the directory of a Go or generic module is therefore neither a joining TypeScript module nor an outsider whose range is updated. Its excluding range stays behind silently and is not listed in `updated_ranges`. ADR 0034 states that npm and yarn workspaces cannot be installed when a range excludes the sibling's version, and that a workspace package toleo does not release gets the new range.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/language/typescript/pin.go",
+        "reviewed_head": "6497428e352976d454489acaedcbdc1d5b9f3264",
+        "roots": [
+          5071858365
+        ],
+        "severity": "RED",
+        "start_line": 1
+      },
+      "fingerprint": "889abb9249fe",
+      "fix_files": [
+        "source/toleo/internal/language/typescript/pin.go",
+        "source/toleo/internal/language/typescript/pin_test.go"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 1,
+      "loses": "The maintainers of a repository that mixes languages: after a release the package.json beside the Go or generic module still excludes the sibling's version, so the frozen install fails or takes the package from the registry, and the release output does not say so.",
+      "needs": [
+        {
+          "condition": "a workspace package.json that requires a released sibling sits in the directory of a module of another language",
+          "line": "source/toleo/internal/language/typescript/pin.go:219"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/toleo/internal/language/typescript/pin.go",
+      "reachable_by": "docs/versioning.md:134",
+      "reason": "outsiders marks the directory of every configured module as listed, whatever its language (pin.go:217-220), and skips it at line 232. A package.json in a Go or generic module's directory belongs to no TypeScript module, so it neither joins nor gets its range updated, and updated_ranges does not name it. docs/versioning.md:134 and ADR 0034 (lines 40-41) say a workspace package toleo does not release gets the new range.",
+      "risk": null,
+      "severity": "RED",
+      "test": "TestAPackageInTheDirectoryOfAModuleOfAnotherLanguageHasItsRangeMovedAndListed",
+      "tracked": null
+    },
+    {
+      "category": "security:denial-of-service",
+      "commit": "6bc45fafe1a74542b9bbdd76f88c9dc7e02186b3",
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "bc3c78e99dd5",
+      "fix_files": [
+        "source/toleo/internal/language/typescript/lock_npm.go"
+      ],
+      "line": 129,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/toleo/internal/language/typescript/lock_npm.go",
+      "reason": "The walk ends at any directory that is its own parent, so a lockfile key starting with a slash ends it.",
+      "severity": "GREEN"
+    }
+  ],
   "max": 5,
-  "open": {
-    "head": "1ccbd27e4600dd747c784721a5773a81d81dfa4a",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-28T08:32:31Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "5b9156237ada75bb4fb695c519b72c43f8aef2e2",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [
+        "bbd6f9352524f61462f1b9d4c5e4465bbd56a64d",
+        "e7d7ba37f165eb26117e2f5d824e858d9dedac48",
+        "9bd1457aaa9f76ddf471d9803dc16d1185135a67",
+        "08ae825ddbd57851c7476eb43ad17c03f3a480fd",
+        "6bc45fafe1a74542b9bbdd76f88c9dc7e02186b3",
+        "ec4a5f264f61b52829246ab54fa5bd1099d509f5"
+      ],
+      "fingerprints": [
+        "38f5f5db3a3b",
+        "522c318c5c83",
+        "5d699deb5455",
+        "7ac86ff43608",
+        "7cdbaa1e2fb3",
+        "85bc4037c1ce",
+        "889abb9249fe",
+        "bc80a98e2d13",
+        "c069e8bbb0b1",
+        "c9bfcea93226",
+        "d54e799ecc4e"
+      ],
+      "head_after": "ec4a5f264f61b52829246ab54fa5bd1099d509f5",
+      "head_before": "1ccbd27e4600dd747c784721a5773a81d81dfa4a",
+      "other_commits": [
+        {
+          "commit": "ec4a5f264f61b52829246ab54fa5bd1099d509f5",
+          "reason": "The shipped toleo skill describes joining, updated_ranges and unmet_requirements, which it left out."
+        }
+      ],
+      "pass": 1,
+      "recorded": "2026-12-28T09:11:02Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
