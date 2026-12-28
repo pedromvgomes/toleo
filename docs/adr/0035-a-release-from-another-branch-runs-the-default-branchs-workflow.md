@@ -21,15 +21,18 @@ its secrets to whatever workflow file the branch carries.
   event, type `closed`, and when the pull request merged into `hotfix/*` and changes the release plan, it
   dispatches the release workflow on the default branch. It checks out nothing and holds no stored secret.
   A retry by hand is the same dispatch.
-- **GitHub runs the hotfix branch's copy of that file**, which the branch has from the commit it was cut
-  from. The copy is not trusted: whoever can change it can already dispatch the release workflow, so it
-  gives them nothing. The dispatched run checks the branch and its plan itself, and takes nothing but the
-  branch's name from the dispatch.
+- **GitHub runs the hotfix branch's copy of that file**, with the pull request's own changes to it. The copy
+  is not trusted, and changing it gains nothing: someone with write access can already dispatch the release
+  workflow, and a pull request from a fork gets a read-only token, which cannot. The dispatched run checks
+  the branch and its plan itself, and takes nothing but the branch's name from the dispatch.
 - **A hotfix branch is in sync, like any branch toleo releases.** `toleo repo check` fails when a managed
   file is missing or differs from its rendering, but it renders from the branch's own `.toleo.yaml`, so it
   passes on a branch that never turned hotfixes on. `toleo release --base hotfix/<name>`, and
   `toleo check --release` on a pull request into `hotfix/*`, therefore refuse a branch whose own
   configuration lacks `pipeline.hotfix`. Without that, its merge would start nothing and nobody would be told.
+- **Every release run waits its turn.** Hotfix runs share the release workflow's one concurrency group (0028),
+  so releases never overlap, and the group sets `queue: max`. By default GitHub keeps one waiting run and
+  cancels it when another arrives, and a run for one branch does not release another's.
 - **toleo needs no GitHub default relaxed**, and starts no hotfix run on a push.
 - **The run decides what kind of release it makes, never the branch.** With every run belonging to the
   default branch, the environment no longer separates branches, so this rule does. A run is stable or
@@ -80,11 +83,8 @@ its secrets to whatever workflow file the branch carries.
 - A hotfix branch without `toleo-hotfix.yml` starts no run, whatever the default branch holds. A branch cut
   before hotfixes were turned on first gets `pipeline.hotfix` and the file `toleo repo sync` renders from it,
   through a pull request of its own that merges before `toleo release` runs.
-- Hotfix runs wait in the release workflow's one concurrency group (0028), so releases never overlap. GitHub
-  keeps one waiting run per group and cancels it when another arrives, and a run for one branch does not
-  release another's. A hotfix whose waiting run was cancelled is started again by hand.
-- A repository that lints its workflows with actionlint needs an ignore rule for `cache-mode` until
-  actionlint accepts the key, since the workflow is managed and cannot be edited.
+- A repository that lints its workflows with actionlint needs an ignore rule for `cache-mode` and
+  for the concurrency group's `queue` until actionlint accepts those keys, since the workflow is managed and cannot be edited.
 - A merge made with `GITHUB_TOKEN` starts no workflow, so a person merges the release pull request, or the
   run is started by hand.
 - The default branch's build stage builds older code, so it has to stay able to.
