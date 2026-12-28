@@ -34,9 +34,10 @@ type lockEditor func(lock []byte, in sealInput) ([]byte, error)
 // when the first level holding a TypeScript package is sealed, and returns no
 // change after that. The entries of workspace packages change, in their
 // versions and the specifiers of their requirements on one another, and the
-// entry of a registry copy of a sibling goes from an npm or berry lockfile when
-// the requirement that resolved to it moves. In an npm one, a copy that another
-// package still needs is an error. No package manager runs and nothing is fetched.
+// entry of a registry copy of a sibling goes from an npm or yarn lockfile when
+// the requirement that resolved to it moves, from a berry one with what only the
+// copy needed. In an npm one, a copy that another package still needs is an
+// error. No package manager runs and nothing is fetched.
 func (s *session) Seal(level []language.Unit, _ language.Tree) ([]language.Change, error) {
 	if s.sealed || len(supported(level)) == 0 {
 		return nil, nil

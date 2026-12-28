@@ -1,0 +1,11 @@
+{
+  "name": "acme",
+  "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
+  "resolutions": {
+    "hasown": "2.0.4",
+    "path-parse": "1.0.7"
+  }
+}

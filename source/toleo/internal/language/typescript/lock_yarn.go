@@ -1,7 +1,8 @@
 package typescript
 
 import (
-	"bytes"
+	"maps"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -9,53 +10,48 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// descriptorMoves maps each descriptor "<name>@<old>" a release replaced to
-// the specifier move that replaced it.
-func descriptorMoves(renames []rename) map[string]rename {
-	moved := map[string]rename{}
-	for _, r := range renames {
-		moved[r.name+"@"+r.old] = r
-	}
-	return moved
-}
-
-// yarn1Plain matches a descriptor yarn v1 writes without quotes: it starts
-// with a letter and holds no character that needs them.
-var yarn1Plain = regexp.MustCompile(`^[a-zA-Z][^:\s\\",\[\]]*$`)
-
-// yarn1Key writes a descriptor as a key of yarn.lock v1.
-func yarn1Key(descriptor string) string {
-	if yarn1Plain.MatchString(descriptor) && !strings.HasPrefix(descriptor, "true") && !strings.HasPrefix(descriptor, "false") {
-		return descriptor
-	}
-	return `"` + descriptor + `"`
-}
-
 // sealYarn1 edits a yarn.lock of format v1. The workspace links a package to
-// its siblings and writes no entry for them, so the only entries to move are
-// the ones that exist because a sibling resolved from the registry: the
-// descriptors "<name>@<specifier>" in the key of an entry, where a release
-// replaced the specifier.
+// its siblings and writes no entry for them, so an entry of a sibling is a
+// registry copy. A descriptor "<name>@<specifier>" leaves the key of the entry
+// when a release replaces the specifier, unless an entry still requires it, and
+// an entry left without a descriptor goes.
+//
+// The packages only that entry required stay in the lockfile, which
+// "yarn install --frozen-lockfile" accepts and a plain install tidies. The
+// workspace's own requirements are not in the file, so it does not tell which
+// of them are needed.
 func sealYarn1(lock []byte, in sealInput) ([]byte, error) {
-	moved := descriptorMoves(in.renames)
-	lines := bytes.SplitAfter(lock, []byte("\n"))
-	for i, line := range lines {
-		head, ok := strings.CutSuffix(strings.TrimSuffix(string(line), "\n"), ":")
-		if !ok || strings.HasPrefix(head, " ") || strings.HasPrefix(head, "#") {
-			continue
-		}
-		keys := strings.Split(head, ", ")
-		changed := false
-		for j, k := range keys {
-			if r, ok := moved[strings.Trim(k, `"`)]; ok {
-				keys[j], changed = yarn1Key(r.name+"@"+r.new), true
-			}
-		}
-		if changed {
-			lines[i] = []byte(strings.Join(keys, ", ") + ":\n")
+	moved := map[string]bool{}
+	for _, r := range in.renames {
+		moved[r.name+"@"+r.old] = true
+	}
+	lines := strings.SplitAfter(string(lock), "\n")
+	for _, line := range lines {
+		// Only the requirements of an entry are indented this deep.
+		if requirement, ok := strings.CutPrefix(line, "    "); ok {
+			name, spec, _ := strings.Cut(strings.TrimSpace(requirement), " ")
+			delete(moved, strings.Trim(name, `"`)+"@"+strings.Trim(spec, `"`))
 		}
 	}
-	return bytes.Join(lines, nil), nil
+	var out strings.Builder
+	dropping, kept := false, false
+	for _, line := range lines {
+		if head, ok := strings.CutSuffix(line, ":\n"); ok && !strings.HasPrefix(head, " ") && !strings.HasPrefix(head, "#") {
+			keys := slices.DeleteFunc(strings.Split(head, ", "), func(k string) bool { return moved[strings.Trim(k, `"`)] })
+			dropping = len(keys) == 0
+			kept = kept || !dropping
+			line = strings.Join(keys, ", ") + ":\n"
+		}
+		if !dropping {
+			out.WriteString(line)
+		}
+	}
+	if dropping && kept {
+		// Yarn ends the file with the last entry, but one without entries with
+		// the blank lines below its header.
+		return []byte(strings.TrimSuffix(out.String(), "\n")), nil
+	}
+	return []byte(out.String()), nil
 }
 
 // berrySections are the sections of a workspace entry of yarn berry that list
@@ -84,9 +80,34 @@ func berryReplace(d *yamlDoc, n *yaml.Node, s string) edit {
 }
 
 // berryDescriptor is a descriptor without the npm: protocol, which berry
-// writes in some places of a lockfile and leaves out of others.
+// writes in some places of a lockfile and leaves out of others. The descriptor
+// of a patch is the one it patches: berry applies its built-in patches to a
+// plain requirement, whose descriptor then has an entry for each.
 func berryDescriptor(d string) string {
+	if _, patched, ok := strings.Cut(d, "@patch:"); ok {
+		patched, _, _ = strings.Cut(patched, "#")
+		// One that does not unescape matches no requirement, and stays.
+		patched, _ = url.PathUnescape(patched)
+		return berryDescriptor(patched)
+	}
 	return strings.Replace(d, "@npm:", "@", 1)
+}
+
+// berryName matches the package name a descriptor starts with.
+var berryName = regexp.MustCompile("^@?[^@]*")
+
+// berryEntry is an entry of a berry lockfile.
+type berryEntry struct {
+	key *yaml.Node
+	at  span
+	// workspace is the name of the workspace package the entry is of, if any.
+	workspace string
+	// tokens are the descriptors of the key, as the file writes them.
+	tokens []string
+	// requires are the [berryDescriptor]s the entry depends on. A workspace
+	// package is there whether required or not, so it requires itself.
+	requires []string
+	edits    []edit
 }
 
 // sealBerry edits a yarn.lock of berry. The entry of a workspace package is
@@ -96,26 +117,34 @@ func berryDescriptor(d string) string {
 // dependencies. The entry records "0.0.0-use.local" whatever version the
 // manifest names, so it does not move with a release.
 //
-// The key of an entry lists the descriptors that resolve to it, sorted. A
-// descriptor a release moves a requirement to joins the key of the sibling's
-// workspace entry, and the one it moves from stays for as long as another
-// entry depends on it. An entry left without a descriptor goes.
+// The key of an entry lists the descriptors that resolve to it, sorted, and the
+// entries are sorted by key. A descriptor a release moves a requirement to joins
+// the key of the sibling's workspace entry, the ones [berryOrphans] names leave
+// theirs, and an entry left without a descriptor goes.
 func sealBerry(lock []byte, in sealInput) ([]byte, error) {
 	d, err := parseYAML(lock)
 	if err != nil {
 		return nil, err
 	}
 	keys, vals := entries(d.top)
-	var edits []edit
+	if len(keys) < 2 {
+		return lock, nil
+	}
+	// The first entry is __metadata, which is no package and stays first.
+	list := make([]*berryEntry, 0, len(keys)-1)
 	moved := map[string]rename{}
-	used := map[string]bool{}
-	siblings := make([]string, len(keys))
-	for i := range keys {
-		dir, workspace := "", false
+	for i := 1; i < len(keys); i++ {
+		// An entry takes the blank line before it along.
+		e := &berryEntry{key: keys[i], at: span{d.lines[keys[i].Line-1] - 1, len(lock)}, tokens: strings.Split(keys[i].Value, ", ")}
+		if i+1 < len(keys) {
+			e.at.end = d.lines[keys[i+1].Line-1] - 1
+		}
+		list = append(list, e)
+		dir := ""
 		if resolution := get(vals[i], "resolution"); resolution != nil {
-			var name string
-			if name, dir, workspace = strings.Cut(resolution.Value, "@workspace:"); workspace {
-				siblings[i] = name
+			if name, at, ok := strings.Cut(resolution.Value, "@workspace:"); ok {
+				e.workspace, dir = name, at
+				e.requires = append(e.requires, resolution.Value)
 			}
 		}
 		for _, section := range berrySections {
@@ -123,7 +152,7 @@ func sealBerry(lock []byte, in sealInput) ([]byte, error) {
 			for j, name := range names {
 				value := specs[j].Value
 				n := slices.IndexFunc(in.renames, func(r rename) bool {
-					return workspace && r.dir == dir && r.name == name.Value && r.old == strings.TrimPrefix(value, "npm:")
+					return e.workspace != "" && r.dir == dir && r.name == name.Value && r.old == strings.TrimPrefix(value, "npm:")
 				})
 				if n >= 0 {
 					r := in.renames[n]
@@ -131,48 +160,105 @@ func sealBerry(lock []byte, in sealInput) ([]byte, error) {
 						moved[berryDescriptor(name.Value+"@"+value)] = r
 					}
 					value = strings.TrimSuffix(value, r.old) + r.new
-					edits = append(edits, berryReplace(d, specs[j], value))
+					e.edits = append(e.edits, berryReplace(d, specs[j], value))
 				}
 				if section == "dependencies" {
-					used[berryDescriptor(name.Value+"@"+value)] = true
+					e.requires = append(e.requires, berryDescriptor(name.Value+"@"+value))
 				}
 			}
 		}
 	}
 	added := map[string][]string{}
-	for _, key := range keys {
-		for _, t := range strings.Split(key.Value, ", ") {
-			if r, ok := moved[berryDescriptor(t)]; ok {
-				added[r.name] = append(added[r.name], strings.TrimSuffix(t, r.old)+r.new)
+	for _, e := range list {
+		for _, t := range e.tokens {
+			r, ok := moved[berryDescriptor(t)]
+			// The key of a patch ends in what patches the descriptor.
+			if protocol, plain := strings.CutSuffix(t, r.old); ok && plain {
+				added[r.name] = append(added[r.name], protocol+r.new)
 			}
 		}
 	}
-	for i, key := range keys {
-		old := strings.Split(key.Value, ", ")
-		tokens := slices.DeleteFunc(slices.Clone(old), func(t string) bool {
-			_, ok := moved[berryDescriptor(t)]
-			return ok && !used[berryDescriptor(t)]
-		})
-		tokens = append(tokens, added[siblings[i]]...)
+	for _, e := range list {
+		e.tokens = append(e.tokens, added[e.workspace]...)
+	}
+	orphans := berryOrphans(list, slices.Collect(maps.Keys(moved)))
+	type block struct{ key, text string }
+	var blocks []block
+	for _, e := range list {
+		tokens := slices.DeleteFunc(e.tokens, func(t string) bool { return orphans[berryDescriptor(t)] })
+		if len(tokens) == 0 {
+			continue
+		}
 		slices.Sort(tokens)
 		tokens = slices.Compact(tokens)
+		key, old := e.key.Value, strings.Split(e.key.Value, ", ")
 		slices.Sort(old)
-		switch {
-		case len(tokens) == 0:
-			edits = append(edits, edit{at: berryEntry(d, keys, i)})
-		case !slices.Equal(old, tokens):
-			edits = append(edits, berryReplace(d, key, strings.Join(tokens, ", ")))
+		if !slices.Equal(old, tokens) {
+			key = strings.Join(tokens, ", ")
+			e.edits = append(e.edits, berryReplace(d, e.key, key))
 		}
+		for i := range e.edits {
+			e.edits[i].at.start -= e.at.start
+			e.edits[i].at.end -= e.at.start
+		}
+		blocks = append(blocks, block{key, string(apply(lock[e.at.start:e.at.end], e.edits))})
 	}
-	return apply(lock, edits), nil
+	slices.SortStableFunc(blocks, func(a, b block) int { return strings.Compare(a.key, b.key) })
+	out := slices.Clone(lock[:list[0].at.start])
+	for _, b := range blocks {
+		out = append(out, b.text...)
+	}
+	return out, nil
 }
 
-// berryEntry is the span of the entry of the i-th key, the blank line before
-// it included. A first entry is __metadata, which no release empties.
-func berryEntry(d *yamlDoc, keys []*yaml.Node, i int) span {
-	end := len(d.data)
-	if i+1 < len(keys) {
-		end = d.lines[keys[i+1].Line-1] - 1
+// berryOrphans returns the descriptors that nothing requires once the
+// requirements on moved are gone: of moved and what they lead to, those that no
+// other entry leads to.
+//
+// It judges only those, since the file does not explain every entry: a
+// requirement that the root package's resolutions override keeps its own
+// specifier, which then is in no key. Such a requirement counts as one on every
+// descriptor of its package. One whose specifier is in a key all the same is
+// taken at its word.
+func berryOrphans(list []*berryEntry, moved []string) map[string]bool {
+	holders, named := map[string][]*berryEntry{}, map[string][]string{}
+	for _, e := range list {
+		for _, t := range e.tokens {
+			t = berryDescriptor(t)
+			holders[t] = append(holders[t], e)
+			named[berryName.FindString(t)] = append(named[berryName.FindString(t)], t)
+		}
 	}
-	return span{d.lines[keys[i].Line-1] - 1, end}
+	// reach returns the descriptors that from leads to, itself included. It
+	// stops at a workspace package, which stays with all it requires.
+	reach := func(from []string) map[string]bool {
+		seen := map[string]bool{}
+		for n := 0; n < len(from); n++ {
+			t := from[n]
+			if seen[t] {
+				continue
+			}
+			seen[t] = true
+			if holders[t] == nil {
+				from = append(from, named[berryName.FindString(t)]...)
+			}
+			for _, e := range holders[t] {
+				if e.workspace == "" {
+					from = append(from, e.requires...)
+				}
+			}
+		}
+		return seen
+	}
+	orphans := reach(moved)
+	var others []string
+	for _, e := range list {
+		if e.workspace != "" || slices.ContainsFunc(e.tokens, func(t string) bool { return !orphans[berryDescriptor(t)] }) {
+			others = append(others, e.requires...)
+		}
+	}
+	for t := range reach(others) {
+		delete(orphans, t)
+	}
+	return orphans
 }
