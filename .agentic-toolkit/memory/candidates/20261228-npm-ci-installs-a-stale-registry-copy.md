@@ -9,7 +9,10 @@ Measured with npm 10.9.9. When a workspace package's range excludes a sibling, n
 `<dir>/node_modules/<name>`. If the range then moves back onto the workspace's version and the entry stays, `npm ci` exits 0
 and installs the old copy. If the entry goes while another installed package resolved to it and excludes the new version,
 `npm ci` also exits 0; only `npm ls` reports it. `npm install --package-lock-only` itself drops the copy without nesting it for
-that other package.
+that other package. The same silence holds for an installed package that resolves to the workspace link itself when the release moves
+the version out of its range. A local `file:` directory is the exception: `npm ci` reads its `package.json` and fails with
+`Missing: <name>@<version> from lock file`.
 
-`sealNPM` (`lock_npm.go`) therefore drops the copy as npm does and `strandedNPM` refuses the release when a package reachable from
-the workspace still needs it. `TestSealNPMRefusesToDropACopyAnotherPackageNeeds` in `lock_test.go` holds the cases.
+`sealNPM` (`lock_npm.go`) therefore drops the copy as npm does, and `unmetByNPM` compares the lockfile before and after to list every
+reachable requirement that held before and does not after. `Loader.ExcludedRequires` hands them to `release.Prepare`, which reports
+them as `unmet_requirements` and blocks nothing. The cases are in `lock_test.go`, `TestAReleaseReports...`.

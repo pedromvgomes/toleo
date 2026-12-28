@@ -39,6 +39,7 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   (whether a requirement admits a version, asked with `Admits`), `PrereleaseRequirer`
   (whether a requirement needs a pre-release once pinned to one, asked with `RequiresPrerelease`) and
   `Excluder` (the excluding requirements of workspace packages that are no TypeScript modules,
+  and those of installed packages that the release leaves unmet, marked `Installed`,
   `ExcludedRequires`). A loader with none, as Go and generic are, admits every version and needs the
   pre-release it is pinned to. It also holds the violation ids that more than one `Check` stage
   reports, with `Stable` and `PrereleaseDetail` (`prerelease.go`). `internal/language/gomod` is the Go
@@ -84,8 +85,9 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   TypeScript modules too, and its
   `Seal` runs once, at the first level with a package, editing the workspace's lockfile in place
   (`lock_npm.go`, `lock_pnpm.go`, `lock_yarn.go`) with no package manager: ADR 0024. In an npm or
-  berry lockfile it also drops the registry copy of a sibling that a moved requirement leaves, and in
-  an npm one it refuses when another package still needs that copy. Resolve does
+  berry lockfile it also drops the registry copy of a sibling that a moved requirement leaves.
+  `ExcludedRequires` runs `Pin` and `Seal` without writing and compares the npm lockfile before and
+  after (`unmetByNPM`) to list the installed packages left on a version they exclude. Resolve does
   nothing, Verify looks a `registry` package up on its registry, and Check (`check.go`) refuses a
   stable version that requires a sibling's pre-release. A `config.Module` records `DistributionDeclared` so that a language whose
   default depends on the manifest supplies it only when the entry names none.
@@ -271,7 +273,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   versions and notes, from flags or prompts; a module whose requirement does not admit a sibling's
   new version joins, in level order, and cascades its `bump_on` dependents; the suggested version is a
   pre-release where the module will require one; `Result.UpdatedRanges` lists the ranges moved in
-  packages that are no TypeScript modules) and hands it to a `Writer`, which applies it to the
+  packages that are no TypeScript modules, and `Result.UnmetRequirements` the requirements of installed
+  packages left on a version they exclude) and hands it to a `Writer`, which applies it to the
   working tree atomically (the manifests and lock data each language's `Prepare` session pins and
   seals, changelogs and `.toleo/release.yaml`). Its `compute` runs changelogs, migrations, each
   session's `Pin` (for Go this runs `go mod tidy`, restaging files whose staged content changes in the

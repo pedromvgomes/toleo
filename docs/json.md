@@ -237,6 +237,7 @@ Error codes: `usage`, `guard`, `force` (`--force` names a module that is not in 
 | `skipped` | list of skip | The modules that changed or that a `bump_on` dependency's release cascades to, and that do not release, ordered by directory. |
 | `unreleased_dependents` | list of dependent | The direct dependents of a forced module that do not release with it, so they still require the version it replaces. Empty when there are none. |
 | `updated_ranges` | list of dependent | The requirements, of workspace packages that are not TypeScript modules and whose `package.json` git tracks, that exclude a released version: their ranges are updated and the packages are not released. Empty when there are none. |
+| `unmet_requirements` | list of dependent | The requirements, of installed packages and local `file:` directories of an npm workspace, that held what they resolved to and that the release leaves on a [version they exclude](versioning.md#installed-packages-that-exclude-the-new-version). Empty when there are none. |
 | `changes` | list of change | The files written, or that would be written in a dry run. |
 | `base` | string | The branch the pull request merges into. Absent with `--no-pr`. |
 | `branch` | string | The release branch. Absent with `--no-pr`. |
@@ -260,9 +261,10 @@ Each release:
 
 A skip has `path` and `reason`. A dependent has `path` (its directory), `requires` (the directory
 of the required module) and `version` (what it requires of it: the version of the forced module in
-`unreleased_dependents`, and the specifier as the manifest writes it in `joined` and
-`updated_ranges`). A change has `file` and `diff` (a unified diff, set in a dry run
-only). The pull request has `action` (`create` or `update`), `number` and `url` (both absent in a
+`unreleased_dependents`, and the specifier as the manifest writes it in `joined`, `updated_ranges` and
+`unmet_requirements`, where it is empty for one that is not a version range, such as a URL, and `path`
+is the package's place in the lockfile, such as `node_modules/foo`). A change has `file` and `diff`
+(a unified diff, set in a dry run only). The pull request has `action` (`create` or `update`), `number` and `url` (both absent in a
 dry run that would open it), `title` and `body`.
 
 ## `exec`

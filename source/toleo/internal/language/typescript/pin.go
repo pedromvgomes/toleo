@@ -25,10 +25,10 @@ func (Stages) Prepare(req language.PrepareRequest) (language.Session, error) {
 }
 
 // rename is one specifier a release moves: the requirement of the package in
-// dir, of the workspace at root, on the package name, from the specifier old
-// to new.
+// dir, of the workspace at root, on the package name in the directory requires,
+// from the specifier old to new.
 type rename struct {
-	root, dir, name, old, new string
+	root, dir, name, requires, old, new string
 }
 
 // session is one release of TypeScript packages. It remembers the specifiers
@@ -249,26 +249,37 @@ func outsiders(fsys fs.FS, modules []config.Module, versions map[string]string, 
 
 // ExcludedRequires lists the requirements that [session.Pin] moves in the
 // packages that are no TypeScript modules: those of npm and yarn workspaces that
-// exclude the version a TypeScript module of the same workspace releases as.
+// exclude the version a TypeScript module of the same workspace releases as. It
+// lists too, as installed, those that the release leaves in a package-lock.json
+// on a version they exclude, as [unmetByNPM] finds them.
 func (Loader) ExcludedRequires(fsys fs.FS, modules []config.Module, released map[string]string, tracked func(string) bool) ([]language.ExcludedRequire, error) {
-	versions := map[string]string{}
+	s := &session{fsys: fsys, modules: modules, tracked: tracked, renames: map[rename]bool{}}
 	for _, m := range modules {
 		if v, ok := released[m.Path]; ok && m.Language == config.LanguageTypeScript {
-			versions[m.Path] = strings.TrimPrefix(v, "v")
+			s.units = append(s.units, language.Unit{Dir: m.Path, Version: v})
 		}
 	}
-	workspaces, _, err := releasedWorkspaces(fsys, versions)
-	if err != nil {
-		return nil, err
-	}
-	others, err := outsiders(fsys, modules, versions, workspaces, tracked)
-	if err != nil {
+	// The stages return the files the release changes and write none.
+	if _, err := s.Pin(fsys); err != nil {
 		return nil, err
 	}
 	var out []language.ExcludedRequire
-	for _, o := range others {
-		for _, m := range o.moves {
-			out = append(out, language.ExcludedRequire{Dir: o.dir, Requires: m.requires, Version: m.dep.spec})
+	for r := range s.renames {
+		if !slices.ContainsFunc(s.units, func(u language.Unit) bool { return u.Dir == r.dir }) {
+			out = append(out, language.ExcludedRequire{Dir: r.dir, Requires: r.requires, Version: r.old})
+		}
+	}
+	locks, err := s.Seal(s.units, nil)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range locks {
+		if path.Base(c.File) != npmLockName {
+			continue
+		}
+		root := path.Dir(c.File)
+		for _, u := range unmetByNPM(c.Before, c.After) {
+			out = append(out, language.ExcludedRequire{Dir: path.Join(root, u.key), Requires: path.Join(root, u.dir), Version: u.spec, Installed: true})
 		}
 	}
 	slices.SortFunc(out, func(a, b language.ExcludedRequire) int {
@@ -283,7 +294,7 @@ func (s *session) edits(root, dir string, moves []move) []edit {
 	var out []edit
 	for _, m := range moves {
 		out = append(out, edit{at: m.dep.val, text: quote(m.spec)})
-		s.renames[rename{root: root, dir: dir, name: m.dep.name, old: m.dep.spec, new: m.spec}] = true
+		s.renames[rename{root: root, dir: dir, name: m.dep.name, requires: m.requires, old: m.dep.spec, new: m.spec}] = true
 	}
 	return out
 }

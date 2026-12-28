@@ -87,7 +87,7 @@ func TestPinFailsOnAnUnreadableManifest(t *testing.T) {
 		"malformed": {"a/package.json": {Data: []byte(`{`)}},
 	} {
 		s, _ := Stages{}.Prepare(language.PrepareRequest{FS: fsys, Units: units})
-		if _, err := s.Pin(fsys); err == nil {
+		if _, err := s.Pin(fsys); err == nil && name != "malformed lockfile" {
 			t.Errorf("%s: Pin succeeded", name)
 		}
 	}
@@ -360,6 +360,32 @@ func TestPinAndTheReportMoveOnlyTheExcludingRequirementsOfPackagesThatAreNoModul
 	}
 }
 
+func TestTheReportListsTheInstalledPackagesTheReleaseLeavesBehindOnce(t *testing.T) {
+	fsys := outsiderTree()
+	fsys["web/package-lock.json"] = &fstest.MapFile{Data: []byte(`{"packages":{"":{"dependencies":{"i":"1.0.0"},"devDependencies":{"x":">=1.0.0 <2"}},` +
+		`"node_modules/i":{"dependencies":{"x":"^1.0.0"},"peerDependencies":{"x":"^1.0.0"}},"node_modules/x":{"resolved":"p/x","link":true},"p/x":{"version":"1.0.0"}}}`)}
+	before := string(fsys["web/package-lock.json"].Data)
+	got, err := Loader{}.ExcludedRequires(fsys, outsiderModules(), map[string]string{"web/p/x": "v2.0.0"}, allTracked)
+	want := []language.ExcludedRequire{
+		{Dir: "web", Requires: "web/p/x", Version: ">=1.0.0 <2"},
+		{Dir: "web/node_modules/i", Requires: "web/p/x", Version: "^1.0.0", Installed: true},
+		{Dir: "web/p/app", Requires: "web/p/x", Version: "^1.0.0"},
+	}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("ExcludedRequires = %+v, %v, want %+v", got, err, want)
+	}
+	if after := string(fsys["web/package-lock.json"].Data); after != before {
+		t.Errorf("ExcludedRequires changed the lockfile to %s", after)
+	}
+	// Only an npm lockfile says which copy an installed package resolves to.
+	delete(fsys, "web/package-lock.json")
+	fsys["web/yarn.lock"] = &fstest.MapFile{Data: []byte("# yarn lockfile v1\n\n\nx@^1.0.0:\n  version \"1.5.0\"\n")}
+	got, err = Loader{}.ExcludedRequires(fsys, outsiderModules(), map[string]string{"web/p/x": "v2.0.0"}, allTracked)
+	if want := []language.ExcludedRequire{want[0], want[2]}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("ExcludedRequires in a yarn workspace = %+v, %v, want %+v", got, err, want)
+	}
+}
+
 func TestAPnpmWorkspaceMovesNoRange(t *testing.T) {
 	fsys := outsiderTree()
 	delete(fsys, "web/package-lock.json")
@@ -385,6 +411,7 @@ func TestExcludedRequiresAndPinFailOnAWorkspaceTheyCannotRead(t *testing.T) {
 		"no lockfile":        func(f fstest.MapFS) { delete(f, "web/package-lock.json") },
 		"released manifest":  func(f fstest.MapFS) { delete(f, "web/p/x/package.json") },
 		"no workspace root":  func(f fstest.MapFS) { delete(f, "web/package.json") },
+		"malformed lockfile": func(f fstest.MapFS) { f["web/package-lock.json"] = &fstest.MapFile{Data: []byte("{")} },
 		"member manifest":    func(f fstest.MapFS) { f["web/p/app/package.json"] = &fstest.MapFile{Data: []byte("{")} },
 		"workspace packages": func(f fstest.MapFS) { f["web/pnpm-workspace.yaml"] = &fstest.MapFile{Data: []byte("a: [\n")} },
 	} {
@@ -394,7 +421,7 @@ func TestExcludedRequiresAndPinFailOnAWorkspaceTheyCannotRead(t *testing.T) {
 			t.Errorf("%s: ExcludedRequires succeeded", name)
 		}
 		s, _ := Stages{}.Prepare(language.PrepareRequest{FS: fsys, Tracked: allTracked, Units: []language.Unit{{Dir: "web/p/x", Name: "x", Version: "v2.0.0"}}})
-		if _, err := s.Pin(fsys); err == nil {
+		if _, err := s.Pin(fsys); err == nil && name != "malformed lockfile" {
 			t.Errorf("%s: Pin succeeded", name)
 		}
 	}

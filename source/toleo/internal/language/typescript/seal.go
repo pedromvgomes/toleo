@@ -36,8 +36,9 @@ type lockEditor func(lock []byte, in sealInput) ([]byte, error)
 // versions and the specifiers of their requirements on one another, and the
 // entry of a registry copy of a sibling goes from an npm or yarn lockfile when
 // the requirement that resolved to it moves, from a berry one with what only the
-// copy needed. In an npm one, a copy that another package still needs is an
-// error. No package manager runs and nothing is fetched.
+// copy needed. [Loader.ExcludedRequires] lists the installed packages that an npm
+// lockfile then leaves on a version they exclude. No package manager runs and
+// nothing is fetched.
 func (s *session) Seal(level []language.Unit, _ language.Tree) ([]language.Change, error) {
 	if s.sealed || len(supported(level)) == 0 {
 		return nil, nil

@@ -64,8 +64,10 @@ type Excluder interface {
 	// each releasing module to its version, with or without a leading v. A
 	// package whose manifest tracked does not report, as
 	// [PrepareRequest.Tracked] does, is not part of the release and is left
-	// out; a nil tracked reports none. The list is sorted by Dir, Requires and
-	// Version and holds no duplicate.
+	// out; a nil tracked reports none. The requirements of installed packages
+	// that the release leaves on a version they exclude are listed too, unless
+	// they excluded what they resolved to before it. The list is sorted by Dir,
+	// Requires and Version and holds no duplicate.
 	ExcludedRequires(fsys fs.FS, modules []config.Module, released map[string]string, tracked func(path string) bool) ([]ExcludedRequire, error)
 }
 
@@ -76,8 +78,13 @@ type ExcludedRequire struct {
 	Dir string
 	// Requires is the directory of the released module.
 	Requires string
-	// Version is the specifier as the manifest writes it.
+	// Version is the specifier as the manifest writes it. For an Installed one
+	// it is empty when the specifier is no version range, which can hold a
+	// credential.
 	Version string
+	// Installed says that the lockfile holds the requirement and the release
+	// does not move it, as for a package of a registry.
+	Installed bool
 }
 
 // Loaded is what a [Loader] learned about one module.

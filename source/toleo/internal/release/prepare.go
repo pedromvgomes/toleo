@@ -160,6 +160,10 @@ type Result struct {
 	// packages that are no modules of their language: the release updates their ranges and does not release
 	// them. They are ordered by package, then by required module.
 	UpdatedRanges []Dependent
+	// UnmetRequirements are the requirements of installed packages that the release
+	// leaves on a version they exclude, ordered as UpdatedRanges. Version is empty for a
+	// specifier that is no version range.
+	UnmetRequirements []Dependent
 }
 
 // Dependent is a requirement of a package on a module of the workspace.
@@ -333,7 +337,7 @@ func Prepare(deps Deps, opts Options) (Result, error) {
 	}
 	slices.SortFunc(res.Skipped, func(a, b planfile.Skip) int { return cmp.Compare(a.Path, b.Path) })
 	res.Unreleased = d.unreleased(force)
-	if res.UpdatedRanges, err = d.updatedRanges(res.Head, res.Releases); err != nil {
+	if res.UpdatedRanges, res.UnmetRequirements, err = d.excludedRequires(res.Head, res.Releases); err != nil {
 		return Result{}, err
 	}
 	if err := checkShip(deps, d.ws, res.Releases); err != nil {
@@ -574,9 +578,10 @@ func (d *decider) requiresPrerelease(m *workspace.Module) (bool, error) {
 	return false, nil
 }
 
-// updatedRanges returns the requirements of packages that are no modules of their language which exclude a
-// version of releases. Only the packages whose manifest head tracks are listed.
-func (d *decider) updatedRanges(head string, releases []Release) ([]Dependent, error) {
+// excludedRequires returns the requirements which exclude a version of releases: updated are those of
+// packages that are no modules of their language, of which only the packages whose manifest head tracks are
+// listed, and unmet those of installed packages.
+func (d *decider) excludedRequires(head string, releases []Release) (updated, unmet []Dependent, err error) {
 	var languages []string
 	for _, r := range releases {
 		languages = append(languages, d.ws.Module(r.Dir).Language())
@@ -584,19 +589,23 @@ func (d *decider) updatedRanges(head string, releases []Release) ([]Dependent, e
 	slices.Sort(languages)
 	tracked, err := trackedAt(d.deps.Git, head)
 	if err != nil {
-		return nil, &Error{Step: StepGit, Err: err}
+		return nil, nil, &Error{Step: StepGit, Err: err}
 	}
-	var out []Dependent
 	for _, l := range slices.Compact(languages) {
 		excluded, err := language.ExcludedRequires(l, d.fsys, d.cfg.Modules, d.releasing, tracked)
 		if err != nil {
-			return nil, &Error{Step: StepWorkspace, Err: err}
+			return nil, nil, &Error{Step: StepWorkspace, Err: err}
 		}
 		for _, e := range excluded {
-			out = append(out, Dependent(e))
+			dep := Dependent{Dir: e.Dir, Requires: e.Requires, Version: e.Version}
+			if e.Installed {
+				unmet = append(unmet, dep)
+			} else {
+				updated = append(updated, dep)
+			}
 		}
 	}
-	return sortDependents(out), nil
+	return sortDependents(updated), sortDependents(unmet), nil
 }
 
 // sortDependents orders ds by package, required module and version, and drops duplicates.

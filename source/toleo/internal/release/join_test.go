@@ -732,3 +732,50 @@ modules:
 		t.Errorf("check exits %d:\n%s", code, out)
 	}
 }
+
+func TestReleaseReportsTheInstalledPackagesItLeavesOnAVersionTheyExclude(t *testing.T) {
+	const secret = "s3cret"
+	r := npmRepo(t)
+	r.Write("package-lock.json", `{
+  "packages": {
+    "": {"name": "root", "dependencies": {"i": "1.0.0"}, "devDependencies": {"@acme/a": ">=1.0.0"}},
+    "node_modules/@acme/a": {"resolved": "packages/a", "link": true},
+    "node_modules/i": {"dependencies": {"@acme/a": "^1.1.0"}},
+    "packages/a": {"name": "@acme/a", "version": "1.1.0"},
+    "packages/app": {"dependencies": {"@acme/a": "^1.0.0 || ^0.9.0", "u": "1.0.0"}},
+    "packages/app/node_modules/@acme/a": {"version": "1.0.0"},
+    "packages/app/node_modules/u": {"dependencies": {"@acme/a": "git+https://user:`+secret+`@example.com/a.git"}}
+  }
+}
+`)
+	r.Commit("chore: install", "package-lock.json")
+	r.AddBareRemote("origin")
+	r.Run("push", "-q", "origin", "main")
+	r.Run("remote", "set-head", "origin", "main")
+	_, _, gh := prRepo(t)
+	args := []string{"--yes", "--bump", "packages/a=v2.0.0"}
+	ranged := "`node_modules/i` requires `^1.1.0` of `packages/a`, which excludes 2.0.0\n"
+	other := "`packages/app/node_modules/u` requires `packages/a` by something other than a version range, and gets 2.0.0\n"
+
+	got := executeWith(t, prDeps(r, gh), r.Path(), append(args, "--dry-run")...)
+	for _, want := range []string{
+		"unmet requirement: " + ranged + "unmet requirement: " + other,
+		"\nInstalled packages left on a version they exclude:\n\n- " + ranged + "- " + other,
+	} {
+		if !strings.Contains(got.stdout, want) {
+			t.Errorf("exit %d: output lacks %q:\n%s%s", got.code, want, got.stdout, got.stderr)
+		}
+	}
+
+	got = executeWith(t, prDeps(r, gh), r.Path(), append(args, "--json")...)
+	want := []ReportDependent{
+		{Path: "node_modules/i", Requires: "packages/a", Version: "^1.1.0"},
+		{Path: "packages/app/node_modules/u", Requires: "packages/a"},
+	}
+	if rep := report(t, got.stdout); !reflect.DeepEqual(rep.UnmetRequirements, want) {
+		t.Errorf("unmet requirements %+v, want %+v", rep.UnmetRequirements, want)
+	}
+	if strings.Contains(got.stdout+got.stderr, secret) {
+		t.Errorf("the report or the pull request holds the credential:\n%s%s", got.stdout, got.stderr)
+	}
+}

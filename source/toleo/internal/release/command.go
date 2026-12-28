@@ -79,6 +79,10 @@ type Report struct {
 	// released version: their ranges are updated and the packages are not released. It is
 	// empty, never null, when there are none.
 	UpdatedRanges []ReportDependent `json:"updated_ranges"`
+	// UnmetRequirements are the requirements of installed packages that the release leaves
+	// on a version they exclude, with an empty version for a specifier that is no version
+	// range. It is empty, never null, when there are none.
+	UnmetRequirements []ReportDependent `json:"unmet_requirements"`
 	// Changes are the files written, or that would be written in a dry run.
 	Changes []ReportChange `json:"changes"`
 	// Base is the branch the release pull request merges into, and Branch the release
@@ -294,7 +298,7 @@ func run(d CommandDeps, inv *spec.Invocation) (Report, error) {
 // have.
 func reportOf(res Result, changes []Change, dry bool) Report {
 	rep := Report{Head: res.Head, DryRun: dry, Releases: []ReportRelease{}, Skipped: []ReportSkip{},
-		UnreleasedDependents: []ReportDependent{}, UpdatedRanges: []ReportDependent{}, Changes: []ReportChange{}}
+		UnreleasedDependents: []ReportDependent{}, UpdatedRanges: []ReportDependent{}, UnmetRequirements: []ReportDependent{}, Changes: []ReportChange{}}
 	for _, s := range res.Skipped {
 		rep.Skipped = append(rep.Skipped, ReportSkip(s))
 	}
@@ -303,6 +307,7 @@ func reportOf(res Result, changes []Change, dry bool) Report {
 	}
 	rep.UnreleasedDependents = reportDependents(res.Unreleased)
 	rep.UpdatedRanges = reportDependents(res.UpdatedRanges)
+	rep.UnmetRequirements = reportDependents(res.UnmetRequirements)
 	trees := treesOf(changes)
 	for _, r := range res.Releases {
 		rep.Releases = append(rep.Releases, ReportRelease{Path: r.Dir, Module: r.Module, MigratedFrom: r.MigratedFrom, Previous: r.Previous,
@@ -410,7 +415,8 @@ func treesOf(changes []Change) map[string]string {
 }
 
 // human prints the releases with why each joined module joins, the skipped modules, the
-// ranges updated without a release, and in a dry run the diff of every file.
+// ranges updated without a release, the requirements left unmet, and in a dry run the diff
+// of every file.
 // When a pull request is opened or updated it prints its URL, and in a dry run the commit
 // message and the pull request's title and body instead.
 func (r Report) human(w io.Writer) error {
@@ -443,6 +449,9 @@ func (r Report) human(w io.Writer) error {
 	}
 	for _, u := range r.UpdatedRanges {
 		fmt.Fprintf(&b, "updated range: %s\n", rangeSentence(u.Path, u.Requires, u.Version, released[u.Requires]))
+	}
+	for _, u := range r.UnmetRequirements {
+		fmt.Fprintf(&b, "unmet requirement: %s\n", unmetSentence(u.Path, u.Requires, u.Version, released[u.Requires]))
 	}
 	for _, c := range r.Changes {
 		b.WriteString(c.Diff)

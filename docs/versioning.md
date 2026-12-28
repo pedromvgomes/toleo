@@ -140,22 +140,27 @@ pnpm workspace, and for Go and generic modules, nothing joins.
 - A workspace package that is not a TypeScript module, including one in the directory of a module of
   another language, gets its range updated and is not released.
 
-### A registry copy another package needs
+### Installed packages that exclude the new version
 
-In an npm workspace, a range that excluded its sibling's version was installed from the registry, as
-in `packages/web/node_modules/x`. Once the range moves, the release drops that copy from
-`package-lock.json` and the package gets the workspace's `x`. When another package resolves to the
-same copy and its range excludes the new version, `toleo release` stops with the code `write`, names
-that package and changes nothing: npm could install a version the package excludes without an error.
+An installed package can require a package of the workspace, and a release cannot change what it
+requires. In an npm workspace such a package can end up on a version it excludes: it resolves to the
+workspace's `x`, which moves to a version outside its range, or it shared a registry copy of `x` that
+the release drops from `package-lock.json` because the workspace package that held the copy moves to
+the workspace's `x`. npm drops that copy too when the range changes.
 
-Fix it in a change of its own, before the release:
+The release goes ahead. The output, the pull request and `unmet_requirements` in the JSON list each
+such requirement, those of a local `file:` directory included. One that excluded the version it had
+before the release is not listed, although `npm ls --all` reports it as invalid.
 
-1. In the package that holds the copy, here `packages/web`, require the version `x` has in the
-   workspace now, and run `npm install`.
-2. Run `npm dedupe`. It gives a package that lists `x` in its `dependencies` a copy of its own.
-3. Run `npm ls --all`. What it reports as invalid, such as a package with a peer dependency on `x` or a
-   local `file:` directory, cannot have its own copy: update it to a version, or a range, that accepts
-   the workspace's `x`.
+- For an installed package `npm ci` succeeds and reports nothing, and the package runs with the
+  workspace's `x`. Update it to a version that accepts the new `x`, or hold the release of `x` until
+  there is one.
+- For a local directory `npm ci` fails with `Missing: x@<version> from lock file`. Change the range in
+  the directory's `package.json` to accept the new `x`, run `npm install`, and release again.
+
+Nothing is listed in a yarn workspace. With yarn v1, `yarn install --frozen-lockfile` links the
+workspace's `x` for the installed package without an error. With yarn berry, `yarn install --immutable`
+refuses the lockfile, and `yarn install` on the release branch adds the registry copy.
 
 ### Suggested pre-releases
 
