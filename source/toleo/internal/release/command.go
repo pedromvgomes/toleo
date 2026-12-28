@@ -556,60 +556,93 @@ func lines(data []byte) []string {
 	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
 }
 
-// diffOps returns the edit script from a to b along a longest common subsequence.
+// diffOps returns the edit script from a to b along a longest common subsequence. Where a
+// removal and an addition lead to equally long ones, it removes first.
 //
-// The subsequence table covers only the region between the lines a and b share at their
-// start and at their end, so a small edit to a large file costs memory in proportion to the
-// edit rather than to the square of the file.
+// The search leaves out the lines a and b share at their start. Without this, the rounds of a
+// large block that is only removed or only added grow with the square of its lines.
 func diffOps(a, b []string) []diffOp {
 	pre := 0
 	for pre < len(a) && pre < len(b) && a[pre] == b[pre] {
 		pre++
 	}
-	suf := 0
-	for suf < len(a)-pre && suf < len(b)-pre && a[len(a)-1-suf] == b[len(b)-1-suf] {
-		suf++
-	}
-	endA, endB := len(a)-suf, len(b)-suf
-	midA, midB := a[pre:endA], b[pre:endB]
+	rounds := diffRounds(a[pre:], b[pre:])
 
-	// mid[i][j] is the length of the longest common subsequence of midA[i:] and midB[j:].
-	mid := make([][]int, len(midA)+1)
-	for i := range mid {
-		mid[i] = make([]int, len(midB)+1)
-	}
-	for i := len(midA) - 1; i >= 0; i-- {
-		for j := len(midB) - 1; j >= 0; j-- {
-			if midA[i] == midB[j] {
-				mid[i][j] = mid[i+1][j+1] + 1
-			} else {
-				mid[i][j] = max(mid[i+1][j], mid[i][j+1])
-			}
-		}
-	}
-	// lcs is the length of the longest common subsequence of a[i:] and b[j:], for i and j at
-	// or past pre: the changed region's, from where i and j fall in it, plus the shared
-	// suffix's. Once either reaches the suffix, its row or column of mid is zero and the
-	// shorter remainder is wholly common, so the suffix adds that remainder's length.
-	lcs := func(i, j int) int {
-		return mid[min(i, endA)-pre][min(j, endB)-pre] + min(len(a)-i, len(b)-j, suf)
-	}
-
+	// The rest of a and b takes as many edits as there are rounds left. A removal is right
+	// when it leaves a rest that takes one edit less.
 	var ops []diffOp
 	i, j := 0, 0
 	for i < len(a) || j < len(b) {
-		switch {
-		case i < len(a) && j < len(b) && a[i] == b[j]:
+		if i < len(a) && j < len(b) && a[i] == b[j] {
 			ops = append(ops, diffOp{' ', a[i]})
 			i++
 			j++
-		case j == len(b) || (i < len(a) && lcs(i+1, j) >= lcs(i, j+1)):
+			continue
+		}
+		last := len(rounds) - 1
+		x := len(a) - i - 1
+		if rounds[last].reaches(x, x-(len(b)-j)) {
 			ops = append(ops, diffOp{'-', a[i]})
 			i++
-		default:
+		} else {
 			ops = append(ops, diffOp{'+', b[j]})
 			j++
 		}
+		rounds = rounds[:last]
 	}
 	return ops
+}
+
+// diffRound says which ends of two files d edits make equal, for the d that is its index in
+// the result of diffRounds. The last x lines of one and the last y of the other are on
+// diagonal x-y. far holds the greatest such x of every second diagonal from lo on: d edits
+// reach no diagonal between them, and every smaller x of a diagonal they do reach.
+type diffRound struct {
+	lo  int
+	far []int
+}
+
+// reaches reports whether the round's edits make the ends equal that have x lines of the
+// first file and are on the diagonal k. No path of diffOps asks about a diagonal above the
+// round's, or about one that diffRounds has dropped.
+func (r diffRound) reaches(x, k int) bool {
+	return k >= r.lo && x <= r.far[(k-r.lo)/2]
+}
+
+// diffRounds returns one round for each number of edits that is too small to turn a into b:
+// Myers' greedy algorithm, run from the ends of a and b.
+//
+// Its memory grows with the square of the number of edits, not with the lines between them.
+// A diagonal is dropped when it reaches the start of a or b, with those on its far side, as
+// only the diagonals towards the goal can still lead to a shorter script. Each round moves a
+// diagonal by a line or more, so the rounds hold at most one entry for each pair of a line of
+// a and a line of b (and one for each end), however little a and b share. The first round
+// passes the lines a and b share at their end, which cost no entry.
+func diffRounds(a, b []string) []diffRound {
+	goal := len(a) - len(b)
+	// far[zero+k] is the greatest x of diagonal k so far, -1 for none.
+	far, zero := slices.Repeat([]int{-1}, len(a)+len(b)+3), len(b)+1
+	var rounds []diffRound
+	for lo, hi := 0, 0; ; lo, hi = lo-1, hi+1 {
+		r := diffRound{lo: lo, far: make([]int, 0, (hi-lo)/2+1)}
+		for k := lo; k <= hi; k += 2 {
+			x := max(far[zero+k-1]+1, far[zero+k+1])
+			limit := min(len(a), len(b)+k)
+			for x < limit && a[len(a)-1-x] == b[len(b)-1-x+k] {
+				x++
+			}
+			far[zero+k] = x
+			r.far = append(r.far, x)
+			switch {
+			case x < limit:
+			case k < goal:
+				lo = k + 2
+			case k > goal:
+				hi = k - 2
+			default:
+				return rounds
+			}
+		}
+		rounds = append(rounds, r)
+	}
 }
