@@ -41,8 +41,9 @@ Below 1.0, a consumer can read a minor bump as "may break" and a patch bump as "
 
 A patch bump of a pre-release drops the suffix and yields the release core: `v1.2.0-rc.1` becomes
 `v1.2.0`. A minor or major bump is computed from the core, so `v1.2.0-rc.1` becomes `v1.3.0` or
-`v2.0.0`. A suggested version never carries a suffix. A pre-release is never given a floating major
-tag.
+`v2.0.0`. A version suggested from commits never carries a suffix; a module
+[joining a release](#joining-a-release) can be suggested one. A pre-release is never given a
+floating major tag.
 
 A version with a pre-release suffix of any kind is on the `beta` channel, any other on the `stable`
 channel, and `toleo publish` marks the GitHub Release of a beta as a pre-release.
@@ -83,7 +84,8 @@ message includes the body.
   this module an automatic patch bump. `bump_on: all` does the same for every workspace dependency.
   `toleo status` shows such a module as `cascade`.
 - Without `bump_on`, a module bumps only on its own changes. A module that only has a changed
-  dependency is shown as `affected` and does not release.
+  dependency is shown as `affected` and does not release, unless it
+  [joins the release](#joining-a-release).
 - Requires are always rewritten. When a module releases in the same plan as one of its dependencies,
   its `require` line for that dependency is rewritten to the planned version, whatever its `bump_on`
   says.
@@ -106,12 +108,31 @@ move to while the module has no changes. `toleo release --force libs/foo` releas
   reason `override`. A forced module that also changed or cascades keeps that reason.
 - A forced module counts as releasing, so the `bump_on` rules above apply: its `bump_on`
   dependents cascade, and a dependent that releases in the same plan has its `require` rewritten.
-  A dependent that only requires it does not release and keeps the broken version; `toleo release`
+  A dependent that only requires it, and does not [join](#joining-a-release), does not release and
+  keeps the broken version; `toleo release`
   lists it in `unreleased_dependents` and in the pull request, and force it too to move it.
 - `go mod tidy` resolves every module that does not release from the checksum database, so a
   releasing module that requires a broken version fails with the code `tidy`. Force every module
   whose version is broken, and the modules that require them, in one run.
 - `toleo status` shows an unchanged module as it is, forced or not: forcing is a choice of one run.
+
+## Joining a release
+
+([ADR 0034](adr/0034-releases-have-a-channel-and-a-base.md).) In an npm or yarn workspace a release can leave a sibling's range
+behind: `^1.1.0` holds neither `1.2.0-beta.1` nor `2.0.0`. A module whose requirement excludes the
+version a sibling releases as joins the release, with its range updated. This overrides `--skip`, a
+deselection and `bump_on`, and applies in turn to the modules that exclude its new version. In a
+pnpm workspace, and for Go and generic modules, nothing joins.
+
+- A joined module with no reason of its own releases with the reason `joined`, as the next patch of
+  its latest version, or as its initial version when it has none. `--bump` still chooses another
+  version.
+- When the sibling's version is a pre-release, the joined module's suggestion is one too, whether or
+  not it also changed: the version it would otherwise take with `-beta.1`, such as `v1.0.1-beta.1`,
+  or, when that is not above its latest release, the latest with its last number incremented
+  (`v1.0.1-beta.1` to `v1.0.1-beta.2`, `v1.2.0-rc.1` to `v1.2.0-rc.2`; a suffix that does not end
+  in a number gets `.1`).
+- A workspace package that is not a module gets its range updated and is not released.
 
 ## First releases
 

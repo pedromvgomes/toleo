@@ -1,0 +1,334 @@
+package release
+
+import (
+	"errors"
+	"io/fs"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/pedromvgomes/toleo/internal/config"
+	"github.com/pedromvgomes/toleo/internal/git/gittest"
+	"github.com/pedromvgomes/toleo/internal/language"
+	"github.com/pedromvgomes/toleo/internal/language/languagetest"
+	"github.com/pedromvgomes/toleo/internal/language/typescript"
+	"github.com/pedromvgomes/toleo/internal/planfile"
+	"github.com/pedromvgomes/toleo/internal/prompt"
+)
+
+// The npm workspace: b requires a, c requires b exactly and in two sections, and the root
+// and app, which are no modules, require a.
+const npmConfig = `version: 1
+modules:
+  - path: packages/a
+    language: typescript
+    tag_prefix: packages/a/
+  - path: packages/b
+    language: typescript
+    tag_prefix: packages/b/
+  - path: packages/c
+    language: typescript
+    tag_prefix: packages/c/
+`
+
+var npmFiles = map[string]string{
+	".toleo.yaml": npmConfig,
+	"package.json": `{"name": "root", "private": true, "workspaces": ["packages/*"],
+  "devDependencies": {"@acme/a": ">=1.0.0"}}`,
+	"package-lock.json":         "{}",
+	"packages/a/package.json":   `{"name": "@acme/a", "version": "1.1.0"}`,
+	"packages/b/package.json":   `{"name": "@acme/b", "version": "1.1.0", "dependencies": {"@acme/a": "^1.1.0"}}`,
+	"packages/c/package.json":   `{"name": "@acme/c", "version": "1.1.0", "dependencies": {"@acme/b": "1.1.0"}, "peerDependencies": {"@acme/b": "1.1.0"}}`,
+	"packages/app/package.json": `{"name": "app", "private": true, "dependencies": {"@acme/a": "^1.0.0 || ^0.9.0"}}`,
+}
+
+func npmFS() fstest.MapFS {
+	fsys := fstest.MapFS{}
+	for name, content := range npmFiles {
+		fsys[name] = &fstest.MapFile{Data: []byte(content)}
+	}
+	return fsys
+}
+
+// npmTagged returns a Fake whose packages are all tagged v1.1.0 at its first commit.
+func npmTagged() *gittest.Fake {
+	g := gittest.NewFake()
+	g.AddCommit("chore: start", "", "packages/a/package.json", "packages/b/package.json", "packages/c/package.json")
+	for _, p := range []string{"a", "b", "c"} {
+		g.AddTag("packages/"+p+"/v1.1.0", "HEAD")
+	}
+	return g
+}
+
+// versions answers the version question of the modules it names and accepts the suggestion
+// for the others.
+func versions(answers map[string]string) *fake {
+	return &fake{versionFn: func(module, _, suggested string) (string, error) {
+		if v, ok := answers[module]; ok {
+			return v, nil
+		}
+		return suggested, nil
+	}}
+}
+
+func TestAPreReleaseMakesTheChainOfDependentsThatExcludeItJoinAsPreReleases(t *testing.T) {
+	g := npmTagged()
+	g.AddCommit("feat: add x", "", "packages/a/a.ts")
+	p := versions(map[string]string{"packages/a": "v1.2.0-beta.1"})
+	w := &writes{}
+
+	res, err := Prepare(deps(npmFS(), g, p, w), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"packages/a@v1.2.0-beta.1/changed", "packages/b@v1.1.1-beta.1/joined", "packages/c@v1.1.1-beta.1/joined"}
+	if got := dirs(res.Releases); !slices.Equal(got, want) {
+		t.Fatalf("releases %v, want %v", got, want)
+	}
+	if got, want := res.Releases[1].Joined, []Dependent{{Dir: "packages/b", Requires: "packages/a", Version: "^1.1.0"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("b joined %+v, want %+v", got, want)
+	}
+	if got, want := res.Releases[2].Joined, []Dependent{{Dir: "packages/c", Requires: "packages/b", Version: "1.1.0"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("c joined %+v, want %+v", got, want)
+	}
+	wantRanges := []Dependent{
+		{Dir: ".", Requires: "packages/a", Version: ">=1.0.0"},
+		{Dir: "packages/app", Requires: "packages/a", Version: "^1.0.0 || ^0.9.0"},
+	}
+	if !reflect.DeepEqual(res.UpdatedRanges, wantRanges) {
+		t.Errorf("updated ranges %+v, want %+v", res.UpdatedRanges, wantRanges)
+	}
+	wantReason := []string{"joins because `packages/b` requires `^1.1.0` of `packages/a`, which excludes 1.2.0-beta.1"}
+	if got := p.reasons["packages/b"]; !slices.Equal(got, wantReason) {
+		t.Errorf("reasons %q, want %q", got, wantReason)
+	}
+	if err := planfile.Validate(withTrees(res.File()), w.calls[0].Workspace); err != nil {
+		t.Errorf("plan: %v", err)
+	}
+}
+
+// withTrees fills the tree hashes a writer computes.
+func withTrees(f planfile.File) planfile.File {
+	for i := range f.Releases {
+		f.Releases[i].Tree = "tree"
+	}
+	return f
+}
+
+func TestASkippedModuleThatExcludesAStableMajorJoins(t *testing.T) {
+	g := npmTagged()
+	g.AddCommit("feat!: drop x", "", "packages/a/a.ts")
+	g.AddCommit("fix: repair y", "", "packages/b/b.ts")
+	w := &writes{}
+
+	res, err := Prepare(deps(npmFS(), g, scripted(prompt.ScriptedAnswers{Yes: true, Skip: []string{"packages/b"}, Bump: map[string]string{"packages/a": "major"}}), w),
+		Options{SkipReasons: map[string]string{"packages/b": "not yet"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// a is at v1.1.0, so the scripted major is v2.0.0.
+	want := []string{"packages/a@v2.0.0/changed", "packages/b@v1.1.1/changed", "packages/c@v1.1.1/joined"}
+	if got := dirs(res.Releases); !slices.Equal(got, want) {
+		t.Errorf("releases %v, want %v", got, want)
+	}
+	if res.Skipped != nil {
+		t.Errorf("skipped %+v", res.Skipped)
+	}
+}
+
+func TestAChangedModuleThatJoinsAPreReleaseIsSuggestedAPreReleaseOfItsTarget(t *testing.T) {
+	g := npmTagged()
+	g.AddCommit("feat: add x", "", "packages/a/a.ts")
+	g.AddCommit("feat: add y", "", "packages/b/b.ts")
+
+	res, err := Prepare(deps(npmFS(), g, versions(map[string]string{"packages/a": "v1.2.0-beta.1"}), &writes{}), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := res.Releases[1]; got.Version != "v1.2.0-beta.1" || got.Reason != planfile.ReasonChanged || len(got.Joined) != 1 {
+		t.Errorf("release %+v", got)
+	}
+}
+
+func TestANeverReleasedModuleJoinsAtItsInitialVersion(t *testing.T) {
+	for bump, want := range map[string]string{"v1.2.0-beta.1": "v0.3.0-beta.1", "v2.0.0": "v0.3.0"} {
+		g := npmTagged()
+		// b's history starts at a commit that does not touch it, so it has no change.
+		start := g.AddCommit("feat: add x", "", "packages/a/a.ts")
+		fsys := npmFS()
+		fsys[".toleo.yaml"] = &fstest.MapFile{Data: []byte(strings.Replace(npmConfig, "tag_prefix: packages/b/\n",
+			"tag_prefix: packages/new/\n    initial_version: v0.3.0\n    bootstrap_sha: "+start+"\n", 1))}
+
+		res, err := Prepare(deps(fsys, g, versions(map[string]string{"packages/a": bump}), &writes{}), Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := res.Releases[1]; got.Previous != "" || got.Version != want || got.Reason != planfile.ReasonJoined {
+			t.Errorf("%s: release %+v, want %s", bump, got, want)
+		}
+	}
+}
+
+func TestNothingJoinsInAPnpmWorkspace(t *testing.T) {
+	g := npmTagged()
+	g.AddCommit("feat!: drop x", "", "packages/a/a.ts")
+	fsys := npmFS()
+	delete(fsys, "package-lock.json")
+	fsys["pnpm-lock.yaml"] = &fstest.MapFile{Data: []byte("lockfileVersion: '9.0'\n")}
+	fsys["pnpm-workspace.yaml"] = &fstest.MapFile{Data: []byte("packages:\n  - packages/*\n")}
+
+	res, err := Prepare(deps(fsys, g, versions(map[string]string{"packages/a": "v2.0.0"}), &writes{}), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := dirs(res.Releases); !slices.Equal(got, []string{"packages/a@v2.0.0/changed"}) || res.UpdatedRanges != nil {
+		t.Errorf("releases %v, updated ranges %+v", got, res.UpdatedRanges)
+	}
+}
+
+func TestNothingJoinsInAGoRepository(t *testing.T) {
+	g := tagged()
+	g.AddCommit("feat: add x", "", "libs/a/a.go")
+
+	res, err := Prepare(deps(workspaceFiles(), g, versions(map[string]string{"libs/a": "v0.2.0-beta.1"}), &writes{}), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range res.Releases {
+		if r.Joined != nil || r.Dir == "libs/d" {
+			t.Errorf("release %+v", r)
+		}
+	}
+	if res.UpdatedRanges != nil {
+		t.Errorf("updated ranges %+v", res.UpdatedRanges)
+	}
+}
+
+// failingRanges is the TypeScript loader whose range questions fail.
+type failingRanges struct {
+	typescript.Loader
+	admits, excluded error
+}
+
+func (f failingRanges) Admits(fsys fs.FS, dir string, r language.Require, version string) (bool, error) {
+	if f.admits != nil {
+		return false, f.admits
+	}
+	return f.Loader.Admits(fsys, dir, r, version)
+}
+
+func (f failingRanges) ExcludedRequires(fs.FS, []config.Module, map[string]string) ([]language.ExcludedRequire, error) {
+	return nil, f.excluded
+}
+
+func TestPrepareFailsAtTheWorkspaceStepWhenARangeCannotBeJudged(t *testing.T) {
+	boom := errors.New("boom")
+	for name, loader := range map[string]failingRanges{"admits": {admits: boom}, "excluded": {excluded: boom}} {
+		t.Run(name, func(t *testing.T) {
+			languagetest.Use(t, loader)
+			g := npmTagged()
+			g.AddCommit("feat: add x", "", "packages/a/a.ts")
+			w := &writes{}
+			_, err := Prepare(deps(npmFS(), g, &fake{}, w), Options{})
+			if stepOf(err) != StepWorkspace || !errors.Is(err, boom) || len(w.calls) != 0 {
+				t.Errorf("error %v, writes %d", err, len(w.calls))
+			}
+		})
+	}
+}
+
+// npmRepo returns a repository holding the npm workspace, its packages tagged v1.1.0 and a
+// with a feature since.
+func npmRepo(t *testing.T) *gittest.Repo {
+	t.Helper()
+	r := gittest.NewRepo(t)
+	for name, content := range npmFiles {
+		r.Write(name, content+"\n")
+	}
+	r.Write("package-lock.json", `{
+  "name": "root",
+  "lockfileVersion": 3,
+  "packages": {
+    "": {"name": "root", "devDependencies": {"@acme/a": ">=1.0.0"}},
+    "packages/a": {"name": "@acme/a", "version": "1.1.0"},
+    "packages/app": {"name": "app", "dependencies": {"@acme/a": "^1.0.0 || ^0.9.0"}},
+    "packages/b": {"name": "@acme/b", "version": "1.1.0", "dependencies": {"@acme/a": "^1.1.0"}},
+    "packages/c": {"name": "@acme/c", "version": "1.1.0", "dependencies": {"@acme/b": "1.1.0"}, "peerDependencies": {"@acme/b": "1.1.0"}}
+  }
+}
+`)
+	r.Commit("chore: start", ".")
+	for _, p := range []string{"a", "b", "c"} {
+		r.Tag("packages/" + p + "/v1.1.0")
+	}
+	r.Write("packages/a/a.ts", "export const x = 1\n")
+	r.Commit("feat: add x", "packages/a")
+	return r
+}
+
+func TestReleaseWritesAndReportsTheDependentsThatJoin(t *testing.T) {
+	const beta = "packages/a=v1.2.0-beta.1"
+	const sentence = "joins because `packages/b` requires `^1.1.0` of `packages/a`, which excludes 1.2.0-beta.1"
+	const ranged = "`packages/app` isn't released and only its range is updated, because it requires " +
+		"`^1.0.0 || ^0.9.0` of `packages/a`, which excludes 1.2.0-beta.1"
+
+	r := npmRepo(t)
+	got := executeIn(t, r.Path(), "--no-pr", "--yes", "--bump", beta)
+	if got.code != 0 {
+		t.Fatalf("exit %d: %s%s", got.code, got.stdout, got.stderr)
+	}
+	for _, line := range []string{
+		"release packages/b: v1.1.0 -> v1.1.1-beta.1 (joined)\njoined packages/b: " + sentence + "\n",
+		"updated range: " + ranged + "\n",
+	} {
+		if !strings.Contains(got.stdout, line) {
+			t.Errorf("output lacks %q:\n%s", line, got.stdout)
+		}
+	}
+	for file, wants := range map[string][]string{
+		"packages/b/package.json":   {`"version": "1.1.1-beta.1"`, `"@acme/a": "^1.2.0-beta.1"`},
+		"packages/c/package.json":   {`"version": "1.1.1-beta.1"`, `"@acme/b": "1.1.1-beta.1"`},
+		"packages/app/package.json": {`"@acme/a": "^1.0.0 || ^0.9.0 || ^1.2.0-beta.1"`},
+		"package-lock.json": {`">=1.0.0 || ^1.2.0-beta.1"`, `"^1.0.0 || ^0.9.0 || ^1.2.0-beta.1"`, `"^1.2.0-beta.1"`,
+			`"1.1.1-beta.1"`},
+		planfile.FileName: {"reason: joined", "version: v1.1.1-beta.1"},
+	} {
+		content := readFile(t, r, file)
+		for _, want := range wants {
+			if !strings.Contains(content, want) {
+				t.Errorf("%s lacks %q:\n%s", file, want, content)
+			}
+		}
+	}
+
+	r = npmRepo(t)
+	got = executeIn(t, r.Path(), "--no-pr", "--yes", "--bump", beta, "--json", "--dry-run")
+	rep := report(t, got.stdout)
+	if want := []ReportDependent{{Path: "packages/b", Requires: "packages/a", Version: "^1.1.0"}}; !reflect.DeepEqual(rep.Releases[1].Joined, want) {
+		t.Errorf("joined %+v, want %+v", rep.Releases[1].Joined, want)
+	}
+	if len(rep.UpdatedRanges) != 2 || !strings.Contains(got.stdout, `"joined": []`) {
+		t.Errorf("report:\n%s", got.stdout)
+	}
+
+	remote := r.AddBareRemote("origin")
+	r.Run("push", "-q", "origin", "main")
+	r.Run("remote", "set-head", "origin", "main")
+	_, _, gh := prRepo(t)
+	got = executeWith(t, prDeps(r, gh), r.Path(), "--yes", "--bump", beta, "--dry-run")
+	if got.code != 0 {
+		t.Fatalf("exit %d with %s: %s%s", got.code, remote, got.stdout, got.stderr)
+	}
+	for _, part := range []string{
+		"| packages/b | v1.1.0 | v1.1.1-beta.1 | 1 | joined |",
+		"## packages/b v1.1.1-beta.1\n\n" + sentence + "\n\n",
+		"Ranges updated without a release:\n\n- `.` isn't released",
+		"- " + ranged + "\n",
+	} {
+		if !strings.Contains(got.stdout, part) {
+			t.Errorf("pull request lacks %q:\n%s", part, got.stdout)
+		}
+	}
+}

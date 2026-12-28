@@ -99,9 +99,10 @@ type Session interface {
 	// Pin returns the changes that rewrite the manifests and the requirements
 	// between the language's modules to the planned versions, together with
 	// whatever the language's tool then rewrites to leave the manifests and
-	// lock data consistent with them. It runs before the workspace is
-	// reloaded from the staged tree, and calling it again on a tree that holds
-	// its changes returns none.
+	// lock data consistent with them. A package of the language that is no module
+	// may have its requirements that exclude a planned version moved too. It runs
+	// before the workspace is reloaded from the staged tree, and calling it
+	// again on a tree that holds its changes returns none.
 	Pin(staged fs.FS) ([]Change, error)
 	// Seal returns the changes that write the integrity and lock data of the
 	// units of one release level, after every lower level was sealed. tree

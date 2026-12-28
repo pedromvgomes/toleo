@@ -38,6 +38,9 @@ const (
 	ReasonCascade = "cascade"
 	// ReasonOverride marks a module released only because it was forced with --force.
 	ReasonOverride = "override"
+	// ReasonJoined marks a module released only because its requirement on a released
+	// module excludes the new version.
+	ReasonJoined = "joined"
 )
 
 // File is the content of a plan file.
@@ -63,7 +66,8 @@ type Release struct {
 	// Tree is the git tree hash of the module directory in the release
 	// commit's tree.
 	Tree string `yaml:"tree"`
-	// Reason is one of [ReasonChanged], [ReasonCascade] and [ReasonOverride].
+	// Reason is one of [ReasonChanged], [ReasonCascade], [ReasonOverride] and
+	// [ReasonJoined].
 	Reason string `yaml:"reason"`
 }
 
@@ -196,9 +200,9 @@ func Validate(f File, ws *workspace.Workspace) error {
 		}
 
 		switch r.Reason {
-		case ReasonChanged, ReasonCascade, ReasonOverride:
+		case ReasonChanged, ReasonCascade, ReasonOverride, ReasonJoined:
 		default:
-			errs = append(errs, fmt.Errorf("%s: reason %q is not one of changed, cascade, override", at, r.Reason))
+			errs = append(errs, fmt.Errorf("%s: reason %q is not one of changed, cascade, override, joined", at, r.Reason))
 		}
 	}
 

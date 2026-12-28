@@ -234,6 +234,7 @@ Error codes: `usage`, `guard`, `force` (`--force` names a module that is not in 
 | `releases` | list of release | Ordered by level, then directory. Empty when nothing releases. |
 | `skipped` | list of skip | The modules that changed or that a `bump_on` dependency's release cascades to, and that do not release, ordered by directory. |
 | `unreleased_dependents` | list of dependent | The direct dependents of a forced module that do not release with it, so they still require the version it replaces. Empty when there are none. |
+| `updated_ranges` | list of dependent | The requirements, of workspace packages that are not modules, that exclude a released version: their ranges are updated and the packages are not released. Empty when there are none. |
 | `changes` | list of change | The files written, or that would be written in a dry run. |
 | `base` | string | The branch the pull request merges into. Absent with `--no-pr`. |
 | `branch` | string | The release branch. Absent with `--no-pr`. |
@@ -251,11 +252,14 @@ Each release:
 | `version` | string | The version being released. |
 | `level` | integer | The dependency level. |
 | `tree` | string | The git tree hash of the module directory in the release commit. |
-| `reason` | string | `changed`, `cascade`, or `override` for a module released only because it was forced with `--force`. More values may appear without a `schema` bump. |
+| `reason` | string | `changed`, `cascade`, `override` for a module released only because it was forced with `--force`, or `joined` for a module released only because a requirement of its excludes a sibling's new version. More values may appear without a `schema` bump. |
 | `notes` | string | The release notes. |
+| `joined` | list of dependent | The requirements that make the module [join the release](versioning.md#joining-a-release). Empty when there are none. |
 
 A skip has `path` and `reason`. A dependent has `path` (its directory), `requires` (the directory
-of the forced module) and `version` (the version of it the dependent requires). A change has `file` and `diff` (a unified diff, set in a dry run
+of the required module) and `version` (what it requires of it: the version of the forced module in
+`unreleased_dependents`, and the specifier as the manifest writes it in `joined` and
+`updated_ranges`). A change has `file` and `diff` (a unified diff, set in a dry run
 only). The pull request has `action` (`create` or `update`), `number` and `url` (both absent in a
 dry run that would open it), `title` and `body`.
 

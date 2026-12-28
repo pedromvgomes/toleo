@@ -216,6 +216,7 @@ func TestValidateReportsProblems(t *testing.T) {
 		{"invalid reason", with(func(r *Release) { r.Reason = "because" }), []string{`reason "because" is not one of`}},
 		{"missing reason", with(func(r *Release) { r.Reason = "" }), []string{`reason "" is not one of`}},
 		{"override reason", with(func(r *Release) { r.Reason = ReasonOverride }), nil},
+		{"joined reason", with(func(r *Release) { r.Reason = ReasonJoined }), nil},
 		{
 			"duplicate path",
 			File{Version: 1, Releases: []Release{releaseA(), releaseA()}},

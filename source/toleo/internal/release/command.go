@@ -74,6 +74,10 @@ type Report struct {
 	// with it, so they still require the version it replaces. It is empty, never null, when
 	// there are none.
 	UnreleasedDependents []ReportDependent `json:"unreleased_dependents"`
+	// UpdatedRanges are the requirements, of packages that are no modules, that exclude a
+	// released version: their ranges are updated and the packages are not released. It is
+	// empty, never null, when there are none.
+	UpdatedRanges []ReportDependent `json:"updated_ranges"`
 	// Changes are the files written, or that would be written in a dry run.
 	Changes []ReportChange `json:"changes"`
 	// Base is the branch the release pull request merges into, and Branch the release
@@ -110,19 +114,23 @@ type ReportRelease struct {
 	Level        int    `json:"level"`
 	// Tree is the git tree hash of the module directory in the release commit.
 	Tree string `json:"tree"`
-	// Reason is "changed", "cascade" or "override", the reason of a module released only
-	// because it was forced.
+	// Reason is "changed", "cascade", "override", the reason of a module released only
+	// because it was forced, or "joined", the reason of a module released only because a
+	// requirement of its excludes a sibling's new version.
 	Reason string `json:"reason"`
 	Notes  string `json:"notes"`
+	// Joined are the requirements that make the module join the release. It is empty, never
+	// null, when there are none.
+	Joined []ReportDependent `json:"joined"`
 }
 
-// ReportDependent is a module that requires a forced module without releasing with it.
+// ReportDependent is a requirement of a package on a module.
 type ReportDependent struct {
 	// Path is the dependent's directory.
 	Path string `json:"path"`
-	// Requires is the directory of the forced module.
+	// Requires is the directory of the required module.
 	Requires string `json:"requires"`
-	// Version is the version of the forced module the dependent requires.
+	// Version is the required version, as [Dependent.Version].
 	Version string `json:"version"`
 }
 
@@ -187,6 +195,8 @@ func Command(d CommandDeps) *spec.Command {
 			"to the caller.\n" +
 			"--force releases the modules it names as a new patch version although they have\n" +
 			"no changes, which is the remedy for a released version that cannot be used.\n" +
+			"A module whose range excludes a sibling's new version joins the release, whatever\n" +
+			"--skip says.\n" +
 			"A version entering a new major version of 2 or higher moves the module to the\n" +
 			"path of that major and rewrites its dependents, once confirmed, or with --migrate.\n" +
 			"A pre-release, or a stable version of an older line, is refused while\n" +
@@ -283,20 +293,19 @@ func run(d CommandDeps, inv *spec.Invocation) (Report, error) {
 // have.
 func reportOf(res Result, changes []Change, dry bool) Report {
 	rep := Report{Head: res.Head, DryRun: dry, Releases: []ReportRelease{}, Skipped: []ReportSkip{},
-		UnreleasedDependents: []ReportDependent{}, Changes: []ReportChange{}}
+		UnreleasedDependents: []ReportDependent{}, UpdatedRanges: []ReportDependent{}, Changes: []ReportChange{}}
 	for _, s := range res.Skipped {
 		rep.Skipped = append(rep.Skipped, ReportSkip(s))
 	}
 	if len(res.Releases) == 0 {
 		return rep
 	}
-	for _, u := range res.Unreleased {
-		rep.UnreleasedDependents = append(rep.UnreleasedDependents, ReportDependent{Path: u.Dir, Requires: u.Requires, Version: u.Version})
-	}
+	rep.UnreleasedDependents = reportDependents(res.Unreleased)
+	rep.UpdatedRanges = reportDependents(res.UpdatedRanges)
 	trees := treesOf(changes)
 	for _, r := range res.Releases {
 		rep.Releases = append(rep.Releases, ReportRelease{Path: r.Dir, Module: r.Module, MigratedFrom: r.MigratedFrom, Previous: r.Previous,
-			Version: r.Version, Level: r.Level, Tree: trees[r.Dir], Reason: r.Reason, Notes: r.Notes})
+			Version: r.Version, Level: r.Level, Tree: trees[r.Dir], Reason: r.Reason, Notes: r.Notes, Joined: reportDependents(r.Joined)})
 	}
 	for _, c := range changes {
 		rc := ReportChange{File: c.File}
@@ -306,6 +315,15 @@ func reportOf(res Result, changes []Change, dry bool) Report {
 		rep.Changes = append(rep.Changes, rc)
 	}
 	return rep
+}
+
+// reportDependents returns ds as a report lists them: empty, never null, when there are none.
+func reportDependents(ds []Dependent) []ReportDependent {
+	out := []ReportDependent{}
+	for _, d := range ds {
+		out = append(out, ReportDependent{Path: d.Dir, Requires: d.Requires, Version: d.Version})
+	}
+	return out
 }
 
 // answersOf parses the scripted-answer flags of inv. Relative notes files are read from dir.
@@ -390,7 +408,8 @@ func treesOf(changes []Change) map[string]string {
 	return trees
 }
 
-// human prints the releases and the skipped modules, and in a dry run the diff of every file.
+// human prints the releases with why each joined module joins, the skipped modules, the
+// ranges updated without a release, and in a dry run the diff of every file.
 // When a pull request is opened or updated it prints its URL, and in a dry run the commit
 // message and the pull request's title and body instead.
 func (r Report) human(w io.Writer) error {
@@ -401,18 +420,28 @@ func (r Report) human(w io.Writer) error {
 	case len(r.Releases) == 0:
 		b.WriteString("no module released: every changed module was skipped\n")
 	}
+	released := map[string]string{}
+	for _, rel := range r.Releases {
+		released[rel.Path] = rel.Version
+	}
 	for _, rel := range r.Releases {
 		prev := rel.Previous
 		if prev == "" {
 			prev = "none"
 		}
 		fmt.Fprintf(&b, "release %s: %s -> %s (%s)\n", rel.Path, prev, rel.Version, rel.Reason)
+		for _, j := range rel.Joined {
+			fmt.Fprintf(&b, "joined %s: %s\n", rel.Path, joinSentence(j.Path, j.Requires, j.Version, released[j.Requires]))
+		}
 	}
 	for _, s := range r.Skipped {
 		fmt.Fprintf(&b, "skipped %s: %s\n", s.Path, s.Reason)
 	}
 	for _, u := range r.UnreleasedDependents {
 		fmt.Fprintf(&b, "not released: %s still requires %s %s\n", u.Path, u.Requires, u.Version)
+	}
+	for _, u := range r.UpdatedRanges {
+		fmt.Fprintf(&b, "updated range: %s\n", rangeSentence(u.Path, u.Requires, u.Version, released[u.Requires]))
 	}
 	for _, c := range r.Changes {
 		b.WriteString(c.Diff)

@@ -9,7 +9,8 @@ import (
 
 // PRBody returns the body of the release pull request of res: a table of the releasing
 // modules, the skipped modules, the dependents of a forced module that do not release with
-// it, each module's notes under a heading of its own, and what
+// it, the ranges updated in packages that do not release, each module's notes under a heading
+// of its own, which says why the module joined the release when it did, and what
 // merging does. A module that migrates to a new major version is marked under its heading
 // with its new import path, since consumers outside the repository must change their
 // imports to reach the release.
@@ -36,8 +37,21 @@ func PRBody(res Result) string {
 			fmt.Fprintf(&b, "- %s requires %s %s\n", u.Dir, u.Requires, u.Version)
 		}
 	}
+	released := map[string]string{}
+	for _, r := range res.Releases {
+		released[r.Dir] = r.Version
+	}
+	if len(res.UpdatedRanges) > 0 {
+		b.WriteString("\nRanges updated without a release:\n\n")
+		for _, u := range res.UpdatedRanges {
+			fmt.Fprintf(&b, "- %s\n", rangeSentence(u.Dir, u.Requires, u.Version, released[u.Requires]))
+		}
+	}
 	for _, r := range res.Releases {
 		fmt.Fprintf(&b, "\n## %s %s\n\n", r.Dir, r.Version)
+		for _, j := range r.Joined {
+			fmt.Fprintf(&b, "%s\n\n", joinSentence(j.Dir, j.Requires, j.Version, released[j.Requires]))
+		}
 		if r.MigratedFrom != "" {
 			fmt.Fprintf(&b, "> major migration: import path changed to `%s`. Consumers outside this repository "+
 				"must change their imports from `%s` to `%s`.\n\n", r.Module, r.MigratedFrom, r.Module)
@@ -48,6 +62,23 @@ func PRBody(res Result) string {
 		"in the CHANGELOG.md files on this branch before merging; running toleo release again " +
 		"rebuilds the branch and discards those edits.\n")
 	return b.String()
+}
+
+// joinSentence says why the package in dir joins a release: its requirement spec of the
+// module in requires excludes the version that module releases as.
+func joinSentence(dir, requires, spec, version string) string {
+	return "joins because " + excludes("`"+dir+"`", requires, spec, version)
+}
+
+// rangeSentence says that the package in dir, which is no module, only has its requirement
+// spec of the module in requires updated.
+func rangeSentence(dir, requires, spec, version string) string {
+	return fmt.Sprintf("`%s` isn't released and only its range is updated, because %s", dir, excludes("it", requires, spec, version))
+}
+
+// excludes says that subject requires spec of requires, which does not admit version.
+func excludes(subject, requires, spec, version string) string {
+	return fmt.Sprintf("%s requires `%s` of `%s`, which excludes %s", subject, spec, requires, strings.TrimPrefix(version, "v"))
 }
 
 // cell returns s escaped for a cell of a Markdown table, where a bare "|" ends the cell.

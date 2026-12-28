@@ -4,7 +4,8 @@
 //
 // [Prepare] computes the plan at HEAD, asks the [prompt.Prompter] to select the modules, to
 // confirm each version and to edit each module's notes, and recomputes the bump_on cascade
-// from what actually releases. A version that enters a new major version of 2 or higher
+// from what actually releases. A module whose requirement on a releasing sibling excludes the
+// new version joins the release. A version that enters a new major version of 2 or higher
 // migrates the module to the path of that major, with its dependents, once the prompter
 // confirms it. It reads the repository only through [Deps], so every
 // decision can be tested against a fake git and a scripted prompter.
@@ -29,6 +30,7 @@ import (
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/history"
+	"github.com/pedromvgomes/toleo/internal/language"
 	"github.com/pedromvgomes/toleo/internal/major"
 	"github.com/pedromvgomes/toleo/internal/notes"
 	"github.com/pedromvgomes/toleo/internal/plan"
@@ -152,15 +154,20 @@ type Result struct {
 	// so they still require the version it replaces, ordered by dependent, then by forced
 	// module.
 	Unreleased []Dependent
+	// UpdatedRanges are the requirements that exclude a released version and belong to
+	// packages that are no modules: the release updates their ranges and does not release
+	// them. They are ordered by package, then by required module.
+	UpdatedRanges []Dependent
 }
 
-// Dependent is a module that requires a forced module without releasing with it.
+// Dependent is a requirement of a package on a module of the workspace.
 type Dependent struct {
-	// Dir is the dependent's directory.
+	// Dir is the directory of the package that requires.
 	Dir string
-	// Requires is the directory of the forced module.
+	// Requires is the directory of the required module.
 	Requires string
-	// Version is the version of the forced module the dependent requires.
+	// Version is the required version: in [Result.Unreleased] the version of the forced
+	// module, and otherwise the specifier as the manifest writes it.
 	Version string
 }
 
@@ -183,9 +190,13 @@ type Release struct {
 	// Level is the module's release level in the workspace.
 	Level int
 	// Reason is [planfile.ReasonChanged] for a module with commits of its own,
-	// [planfile.ReasonCascade] for one released because a bump_on dependency releases and
-	// [planfile.ReasonOverride] for one released only because it was forced.
+	// [planfile.ReasonCascade] for one released because a bump_on dependency releases,
+	// [planfile.ReasonOverride] for one released only because it was forced, and
+	// [planfile.ReasonJoined] for one released only because it joined.
 	Reason string
+	// Joined are the module's requirements that exclude the version a sibling releases as,
+	// which make the module join the release, ordered by required module, then specifier.
+	Joined []Dependent
 	// Notes are the module's release notes as the prompter returned them.
 	Notes string
 }
@@ -219,7 +230,18 @@ func (r Result) File() planfile.File {
 // cascade module releases only when a module its bump_on names releases in this run, so
 // deselecting a dependency withdraws the cascade it caused, and the modules that cascade
 // does not reach are recorded as skipped, since the plan must cover every module that
-// changed or cascades at HEAD. Each releasing module's version is confirmed,
+// changed or cascades at HEAD.
+//
+// A module joins the release when a requirement of its on a releasing module does not admit
+// that module's version, as its language judges it through [language.Admits]. It releases
+// whether or not it changed, was selected or names the sibling in bump_on, and is never
+// recorded as skipped. Level order makes joining transitive. Its suggested version is the
+// plan's, else the next patch or its initial version, and a pre-release of that when a
+// sibling it joins releases as a pre-release. Packages that are no modules do not release:
+// the requirements of theirs that exclude a released version are listed in
+// [Result.UpdatedRanges].
+//
+// Each releasing module's version is confirmed,
 // starting from the plan's suggestion, and must exceed its previous version without
 // entering a new major version of 2 or higher unless the module migrates to it. Its notes are
 // then edited, starting from notes generated from its commits and the releasing workspace
@@ -298,8 +320,12 @@ func Prepare(deps Deps, opts Options) (Result, error) {
 	d := newDecider(deps, cfg, ws)
 	for _, c := range modules {
 		_, forced := d.forced[c.Dir]
+		joined, err := d.joins(c.Dir)
+		if err != nil {
+			return Result{}, err
+		}
 		switch {
-		case forced, c.Forced:
+		case len(joined) > 0, forced, c.Forced:
 		case c.Bump == version.None:
 			continue
 		case !slices.Contains(chosen, c.Dir):
@@ -308,7 +334,7 @@ func Prepare(deps Deps, opts Options) (Result, error) {
 			}
 			continue
 		}
-		rel, ok, err := d.decide(c)
+		rel, ok, err := d.decide(c, joined)
 		if err != nil {
 			return Result{}, err
 		}
@@ -321,6 +347,9 @@ func Prepare(deps Deps, opts Options) (Result, error) {
 	}
 	slices.SortFunc(res.Skipped, func(a, b planfile.Skip) int { return cmp.Compare(a.Path, b.Path) })
 	res.Unreleased = d.unreleased(force)
+	if res.UpdatedRanges, err = d.updatedRanges(res.Releases); err != nil {
+		return Result{}, err
+	}
 	if err := checkShip(deps, d.ws, res.Releases); err != nil {
 		return Result{}, err
 	}
@@ -452,21 +481,91 @@ func checkForce(ws *workspace.Workspace, force []string) ([]string, error) {
 	return out, nil
 }
 
-// decide confirms the version and notes of the selected module pm, and reports false when
-// it has no reason to release. A dependent of a migrated module always has one.
-func (d *decider) decide(pm plan.Module) (Release, bool, error) {
+// joins returns the requirements of the module in dir that exclude the version a module
+// decided to release releases as, ordered by required module, then specifier.
+func (d *decider) joins(dir string) ([]Dependent, error) {
+	m := d.ws.Module(dir)
+	var out []Dependent
+	for _, dep := range d.ws.Dependencies(m) {
+		v, ok := d.releasing[dep.Dir]
+		if !ok {
+			continue
+		}
+		for _, r := range m.Requires {
+			if r.Path != dep.Name {
+				continue
+			}
+			admits, err := language.Admits(m.Language(), d.fsys, dir,
+				language.Require{Name: r.Path, Version: r.Version, Indirect: r.Indirect, Exact: r.Exact}, v)
+			if err != nil {
+				return nil, &Error{Step: StepWorkspace, Err: err}
+			}
+			if admits {
+				continue
+			}
+			spec := r.Version
+			if r.Exact {
+				// A loader reports an exact version in tag form, and the manifest has no v.
+				spec = strings.TrimPrefix(spec, "v")
+			}
+			out = append(out, Dependent{Dir: dir, Requires: dep.Dir, Version: spec})
+		}
+	}
+	return sortDependents(out), nil
+}
+
+// updatedRanges returns the requirements of packages that are no modules which exclude a
+// version of releases.
+func (d *decider) updatedRanges(releases []Release) ([]Dependent, error) {
+	var languages []string
+	for _, r := range releases {
+		languages = append(languages, d.ws.Module(r.Dir).Language())
+	}
+	slices.Sort(languages)
+	var out []Dependent
+	for _, l := range slices.Compact(languages) {
+		excluded, err := language.ExcludedRequires(l, d.fsys, d.cfg.Modules, d.releasing)
+		if err != nil {
+			return nil, &Error{Step: StepWorkspace, Err: err}
+		}
+		for _, e := range excluded {
+			out = append(out, Dependent(e))
+		}
+	}
+	return sortDependents(out), nil
+}
+
+// sortDependents orders ds by package, required module and version, and drops duplicates.
+func sortDependents(ds []Dependent) []Dependent {
+	slices.SortFunc(ds, func(a, b Dependent) int {
+		return cmp.Or(cmp.Compare(a.Dir, b.Dir), cmp.Compare(a.Requires, b.Requires), cmp.Compare(a.Version, b.Version))
+	})
+	return slices.Compact(ds)
+}
+
+// decide confirms the version and notes of the module pm, which is selected, forced or
+// joined by the requirements of joined, and reports false when it has no reason to release.
+// A joined module and a dependent of a migrated module always have one.
+func (d *decider) decide(pm plan.Module, joined []Dependent) (Release, bool, error) {
 	m := d.ws.Module(pm.Dir)
 	cascadeFrom := d.cascadeFrom(m)
 	forced, isForced := d.forced[pm.Dir]
 	current := cmp.Or(pm.Current, untaggedBase)
 	suggested := pm.Next
-	if suggested == "" {
-		// A module released only because it requires a migrated module has no suggestion of
-		// its own. Its current version is a release tag or untaggedBase, both valid, so the
-		// patch bump cannot fail.
+	switch {
+	case suggested != "":
+	case pm.Current == "" && len(joined) > 0:
+		suggested = version.Initial(cmp.Or(m.Config.InitialVersion, d.cfg.Defaults.InitialVersion))
+	default:
+		// A module released only because of a dependency has no suggestion of its own. Its
+		// current version is a release tag or untaggedBase, both valid, so the patch bump
+		// cannot fail.
 		suggested, _ = version.Next(current, version.Patch)
 	}
-	rel := Release{Dir: pm.Dir, Module: m.Name, Previous: pm.Current, Suggested: suggested, Level: pm.Level}
+	if slices.ContainsFunc(joined, func(j Dependent) bool { return version.Channel(d.releasing[j.Requires]) == version.Beta }) {
+		suggested = version.NextBeta(pm.Current, suggested)
+	}
+	rel := Release{Dir: pm.Dir, Module: m.Name, Previous: pm.Current, Suggested: suggested, Level: pm.Level, Joined: joined}
 	switch {
 	case pm.Changed:
 		rel.Reason = planfile.ReasonChanged
@@ -474,6 +573,8 @@ func (d *decider) decide(pm plan.Module) (Release, bool, error) {
 		rel.Reason = planfile.ReasonCascade
 	case pm.Forced:
 		rel.Reason = planfile.ReasonOverride
+	case len(joined) > 0:
+		rel.Reason = planfile.ReasonJoined
 	default:
 		return Release{}, false, nil
 	}
@@ -488,6 +589,9 @@ func (d *decider) decide(pm plan.Module) (Release, bool, error) {
 	}
 	reasons = append(reasons, cascadeFrom...)
 	reasons = append(reasons, forced...)
+	for _, j := range joined {
+		reasons = append(reasons, joinSentence(j.Dir, j.Requires, j.Version, d.releasing[j.Requires]))
+	}
 	if pm.Forced {
 		reasons = append(reasons, "forced with --force")
 	}
@@ -550,10 +654,7 @@ func (d *decider) unreleased(forced []string) []Dependent {
 			}
 		}
 	}
-	slices.SortFunc(out, func(a, b Dependent) int {
-		return cmp.Or(cmp.Compare(a.Dir, b.Dir), cmp.Compare(a.Requires, b.Requires), cmp.Compare(a.Version, b.Version))
-	})
-	return slices.Compact(out)
+	return sortDependents(out)
 }
 
 // migrate confirms and applies the migration of m to major version to, which its release at
