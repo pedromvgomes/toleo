@@ -99,6 +99,42 @@ func TestCheckJudgesOnlyUnitsPlannedAtAStableVersion(t *testing.T) {
 	}
 }
 
+func TestPromotingAPackageAndItsDependentTogetherPassesCheck(t *testing.T) {
+	for _, spec := range []string{">=1.2.0-beta.1 <2.0.0", "workspace:>=1.2.0-beta.1 <2.0.0"} {
+		req := checkRequest("1.2.0-beta.1", `"dependencies": {"a": "`+spec+`"}`, "v1.2.0")
+		req.Units = append(req.Units, language.Unit{Dir: "packages/a", Name: "a", Version: "v1.2.0", Language: config.LanguageTypeScript})
+		fsys := req.FS.(fstest.MapFS)
+		fsys["package-lock.json"] = &fstest.MapFile{}
+		s, err := Stages{}.Prepare(language.PrepareRequest{FS: fsys, Config: req.Config, Units: req.Units})
+		if err != nil {
+			t.Fatal(err)
+		}
+		changes, err := s.Pin(fsys)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range changes {
+			fsys[c.File] = &fstest.MapFile{Data: c.After}
+		}
+		if got := (Stages{}).Check(req); got != nil {
+			t.Errorf("%s: violations = %+v", spec, got)
+		}
+	}
+}
+
+func TestCheckAsksForARangeEditWhenTheSiblingReleasesAsStable(t *testing.T) {
+	// A pnpm workspace moves no range, so the requirement reaches Check as written.
+	req := checkRequest("1.2.0", `"dependencies": {"a": ">=1.2.0-beta.1 <2.0.0"}`, "v1.2.0")
+	req.Units = append(req.Units, language.Unit{Dir: "packages/a", Version: "v1.2.0", Language: config.LanguageTypeScript})
+	want := []language.Violation{{
+		ID: language.ViolationPrereleaseDependency, Module: "packages/b",
+		Detail: "require a >=1.2.0-beta.1 <2.0.0 is on a pre-release, and a releases as v1.2.0: edit the range to accept it, such as by adding || ^1.2.0, in an ordinary change first",
+	}}
+	if got := (Stages{}).Check(req); !reflect.DeepEqual(got, want) {
+		t.Errorf("violations = %+v, want %+v", got, want)
+	}
+}
+
 func TestCheckReportsAWorkspaceItCannotRead(t *testing.T) {
 	for name, file := range map[string]*fstest.MapFile{"missing": nil, "invalid": {Data: []byte("{")}} {
 		req := checkRequest("1.0.0", `"dependencies": {}`, "v1.0.1")

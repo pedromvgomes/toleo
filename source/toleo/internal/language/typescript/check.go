@@ -27,7 +27,9 @@ type modulePackage struct {
 // Check reports, for every unit planned at a stable version, each requirement
 // that only a pre-release of a sibling satisfies. A sibling is a TypeScript
 // module of the unit's workspace: a package that is no module is never
-// released, so a requirement on it has no fix. A unit without a version, or
+// released, so a requirement on it has no fix. When the sibling is itself one
+// of the units judged, at a stable version no lower than the pre-release, the
+// fix is to edit the range. A unit without a version, or
 // planned at a pre-release, is not judged.
 func (Stages) Check(req language.CheckRequest) []language.Violation {
 	units := slices.DeleteFunc(supported(req.Units), func(u language.Unit) bool { return !language.Stable(u.Version) })
@@ -46,6 +48,10 @@ func (Stages) Check(req language.CheckRequest) []language.Violation {
 		}
 		byDir[p.dir], byID[p.id] = p, p
 	}
+	planned := map[string]string{}
+	for _, u := range units {
+		planned[u.Dir] = u.Version
+	}
 	var out []language.Violation
 	for _, u := range units {
 		p := byDir[u.Dir]
@@ -55,11 +61,13 @@ func (Stages) Check(req language.CheckRequest) []language.Violation {
 				continue
 			}
 			if required, ok := prereleaseRequired(d.spec, sibling.version); ok {
-				out = append(out, language.Violation{
-					ID:     language.ViolationPrereleaseDependency,
-					Module: u.Dir,
-					Detail: language.PrereleaseDetail(fmt.Sprintf("require %s %s", d.name, d.spec), d.name, required, req.Tags[sibling.dir]),
-				})
+				requirement := fmt.Sprintf("require %s %s", d.name, d.spec)
+				detail := language.PrereleaseDetail(requirement, d.name, required, req.Tags[sibling.dir])
+				if v, ok := planned[sibling.dir]; ok && semver.Compare(v, required) >= 0 {
+					detail = fmt.Sprintf("%s is on a pre-release, and %s releases as %s: edit the range to accept it, such as by adding || ^%s, in an ordinary change first",
+						requirement, d.name, v, strings.TrimPrefix(v, "v"))
+				}
+				out = append(out, language.Violation{ID: language.ViolationPrereleaseDependency, Module: u.Dir, Detail: detail})
 			}
 		}
 	}

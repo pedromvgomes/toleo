@@ -62,10 +62,12 @@ func pinSpecifier(spec, version string) string {
 // moveSpecifier returns spec changed so that it holds version, as manager, npm
 // or yarn, needs of a requirement on a sibling: a single version moves as in
 // [pinSpecifier], and a range that excludes version gets the alternative
-// ^version. A last alternative that is a caret on a pre-release is replaced
-// rather than followed, and a stable version drops it when the rest of the
-// range holds the version. Every other byte of the range stays, and a
-// specifier that is not a range, or that [linksAnything], is returned as it is.
+// ^version. So does a range that admits a stable version but, by
+// [prereleaseRequired], needs a pre-release in every alternative. A last
+// alternative that is a caret on a pre-release is replaced rather than
+// followed, and a stable version drops it when the rest of the range holds the
+// version. Every other byte of the range stays, and a specifier that is not a
+// range, or that [linksAnything], is returned as it is.
 func moveSpecifier(spec, version, manager string) string {
 	body := strings.TrimPrefix(spec, "workspace:")
 	prefix := strings.TrimSuffix(spec, body)
@@ -99,10 +101,10 @@ func moveSpecifier(spec, version, manager string) string {
 			return prefix + body[:strings.LastIndex(body, "^")] + "^" + version
 		}
 	}
-	if admits {
-		return spec
+	if _, needs := prereleaseRequired(spec, "v"+version); !admits || stable && needs {
+		return spec + " || ^" + version
 	}
-	return spec + " || ^" + version
+	return spec
 }
 
 // quote writes s as the JSON string npm and yarn write, which keeps <, > and &

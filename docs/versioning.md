@@ -142,7 +142,9 @@ workspace moves single versions only.
 - A single version, such as `^1.1.0`, `~1.1.0` or `1.1.0`, takes the new version and keeps its
   operator and its `workspace:` prefix.
 - Any other range that excludes the version gets ` || ^<version>` at the end: `>=1.0.0` becomes
-  `>=1.0.0 || ^1.2.0-beta.1`. One that admits it stays.
+  `>=1.0.0 || ^1.2.0-beta.1`. One that admits it stays, unless the version is stable and every
+  alternative of the range has a lower or exact bound on a pre-release: then
+  `>=1.2.0-beta.1 <2.0.0` becomes `>=1.2.0-beta.1 <2.0.0 || ^1.2.0`.
 - A last alternative that is a caret on a pre-release is replaced by the next pre-release the range
   excludes. When the sibling is stable it is dropped, if the rest of the range admits the version,
   and otherwise becomes `^<version>`.
@@ -169,7 +171,9 @@ A module planned at a stable version never requires a pre-release of a sibling. 
 `toleo check --release` and `toleo publish` refuse it with the guardrail `prerelease-dependency`,
 which names the module, the requirement and the fix: release the sibling as stable too, or, when
 it is already tagged at a stable version at or above that pre-release, move the requirement to it
-in an ordinary change first. A module planned at a pre-release may require pre-releases.
+in an ordinary change first. When the sibling releases as stable in the same plan and the range is
+one toleo leaves as it is, as in a pnpm workspace, edit the range to accept that version, such as
+by adding `|| ^1.2.0`. A module planned at a pre-release may require pre-releases.
 
 - A Go requirement counts when the version it requires is a pre-release.
 - A TypeScript requirement, in any dependency section, on a TypeScript module of the same
