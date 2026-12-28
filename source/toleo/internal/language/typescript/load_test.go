@@ -227,3 +227,58 @@ func TestScopedLoaderDoesNotRememberAFailure(t *testing.T) {
 		t.Errorf("Load after the repair = %+v, %v", got, err)
 	}
 }
+
+func TestSpecifierAdmits(t *testing.T) {
+	for _, c := range []struct {
+		spec, version string
+		want          bool
+	}{
+		{"*", "v2.0.0-rc.1", true},
+		{"", "v2.0.0-rc.1", true},
+		{"workspace:*", "v2.0.0-rc.1", true},
+		{"workspace:^", "v2.0.0-rc.1", true},
+		{"workspace:~", "v2.0.0-rc.1", true},
+		{"workspace:../a", "v2.0.0", true},
+		{"file:../a", "v2.0.0", true},
+		{"link:../a", "v2.0.0", true},
+		{"npm:@acme/other@^1.0.0", "v2.0.0", true},
+		{"git+https://example.com/a.git", "v2.0.0", true},
+		{"https://example.com/a.tgz", "v2.0.0", true},
+		{"latest", "v2.0.0", true},
+		{"^1.1.0", "v1.2.0", true},
+		{"^1.1.0", "1.2.0", true},
+		{"^1.1.0", "v2.0.0", false},
+		{"^1.1.0", "v1.2.0-beta.1", false},
+		{"workspace:^1.1.0", "v1.2.0", true},
+		{"workspace:^1.1.0", "v2.0.0", false},
+		{">=1.0.0 || ^1.2.0-beta.1", "v1.2.0-beta.1", true},
+		{"v1.1.0", "v1.1.0", true},
+		{"v1.1.0", "v1.1.1", false},
+	} {
+		if got := specifierAdmits(c.spec, c.version); got != c.want {
+			t.Errorf("specifierAdmits(%q, %q) = %v, want %v", c.spec, c.version, got, c.want)
+		}
+	}
+}
+
+func TestAdmitsEverythingOnlyInAPnpmWorkspace(t *testing.T) {
+	r := language.Require{Name: "@acme/a", Version: "v1.2.0", Exact: true}
+	for _, m := range managers {
+		got, err := Loader{}.Admits(fixture(t, m.dir+"/before"), "packages/b", r, "v2.0.0")
+		if err != nil || got != (m.manager == managerPNPM) {
+			t.Errorf("%s: Admits = %v, %v", m.dir, got, err)
+		}
+	}
+}
+
+func TestAdmitsNeedsAWorkspaceAndItsManager(t *testing.T) {
+	for want, fsys := range map[string]fstest.MapFS{
+		"no workspace root": {},
+		"no lockfile":       {"package.json": {Data: []byte(`{"workspaces":["packages/*"]}`)}},
+	} {
+		_, err := Loader{}.Admits(fsys, "packages/b", language.Require{}, "v1.0.0")
+		if err == nil || !strings.Contains(err.Error(), "module packages/b: "+want) {
+			t.Errorf("Admits error = %v, want %q for the module", err, want)
+		}
+	}
+}

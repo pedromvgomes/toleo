@@ -35,6 +35,15 @@ type Scoper interface {
 	Scope(fsys fs.FS) Loader
 }
 
+// Admitter is implemented by a loader of a language whose requirements can
+// exclude a sibling's new version. [Admits] asks it.
+type Admitter interface {
+	// Admits reports whether r, a requirement of the module in dir, holds
+	// version, with or without a leading v, of the module r names. It reads
+	// fsys because the answer can depend on the workspace dir sits in.
+	Admits(fsys fs.FS, dir string, r Require, version string) (bool, error)
+}
+
 // Loaded is what a [Loader] learned about one module.
 type Loaded struct {
 	// Name identifies the module among its siblings. For Go it is the module

@@ -1,6 +1,7 @@
 package language_test
 
 import (
+	"errors"
 	"io/fs"
 	"testing"
 
@@ -33,5 +34,38 @@ func TestRegisterReplacesAndUnregisterRemoves(t *testing.T) {
 	language.UnregisterLoader("fake")
 	if _, ok := language.LoaderFor("fake"); ok {
 		t.Error("loader still registered after UnregisterLoader")
+	}
+}
+
+type admitter struct {
+	fake
+	err error
+}
+
+func (a admitter) Admits(_ fs.FS, dir string, r language.Require, version string) (bool, error) {
+	return dir == "b" && r.Name == "a" && version == "v2.0.0", a.err
+}
+
+func TestAdmitsAsksOnlyALoaderThatAnswers(t *testing.T) {
+	t.Cleanup(func() { language.UnregisterLoader("fake") })
+	ask := func(version string) (bool, error) {
+		return language.Admits("fake", nil, "b", language.Require{Name: "a"}, version)
+	}
+	for name, register := range map[string]func(){
+		"no loader":   func() {},
+		"no Admitter": func() { language.RegisterLoader(fake{}) },
+	} {
+		register()
+		if ok, err := ask("v3.0.0"); !ok || err != nil {
+			t.Errorf("%s: Admits = %v, %v, want every version admitted", name, ok, err)
+		}
+	}
+	broken := errors.New("broken")
+	language.RegisterLoader(admitter{err: broken})
+	if ok, err := ask("v2.0.0"); !ok || !errors.Is(err, broken) {
+		t.Errorf("Admits = %v, %v, want the loader's answer and error", ok, err)
+	}
+	if ok, _ := ask("v3.0.0"); ok {
+		t.Error("Admits = true, want the loader's refusal")
 	}
 }

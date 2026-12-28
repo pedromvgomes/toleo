@@ -10,6 +10,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/language"
@@ -197,4 +198,35 @@ func load(fsys fs.FS, m config.Module, packageNames func(fs.FS, string) ([]strin
 		loaded.Requires = append(loaded.Requires, r)
 	}
 	return loaded, nil
+}
+
+// Admits reports whether the requirement r of the package in dir holds version
+// of its sibling, as [specifierAdmits] reads the specifier. pnpm links a
+// sibling whatever its specifier says, so a pnpm workspace admits every
+// version. A dir without a workspace root or one lockfile of a manager toleo
+// edits is an error.
+func (Loader) Admits(fsys fs.FS, dir string, r language.Require, version string) (bool, error) {
+	root, err := workspaceRoot(fsys, dir)
+	if err != nil {
+		return false, fmt.Errorf("module %s: %w", dir, err)
+	}
+	manager, err := managerOf(fsys, root)
+	if err != nil {
+		return false, fmt.Errorf("module %s: %w", dir, err)
+	}
+	return manager == managerPNPM || specifierAdmits(r.Version, version), nil
+}
+
+// specifierAdmits reports whether a dependency specifier holds version of the
+// sibling it names. An empty specifier or *, with or without workspace:, links
+// any version, pre-releases included. A specifier that is not a range, such as
+// workspace:^, a path, a URL or a tag, names no version to exclude. Any other
+// is read by npm's rules.
+func specifierAdmits(spec, version string) bool {
+	spec = strings.TrimPrefix(spec, "workspace:")
+	if spec == "" || spec == "*" {
+		return true
+	}
+	r, ok := parseRange(spec)
+	return !ok || r.admits(version)
 }

@@ -1,6 +1,9 @@
 package language
 
-import "sync"
+import (
+	"io/fs"
+	"sync"
+)
 
 var (
 	mu      sync.RWMutex
@@ -21,6 +24,18 @@ func LoaderFor(name string) (Loader, bool) {
 	defer mu.RUnlock()
 	l, ok := loaders[name]
 	return l, ok
+}
+
+// Admits asks the loader of a language whether r, a requirement of the module
+// in dir, holds version. A language whose loader is no [Admitter], or that has
+// no loader, admits every version.
+func Admits(name string, fsys fs.FS, dir string, r Require, version string) (bool, error) {
+	l, _ := LoaderFor(name)
+	a, ok := l.(Admitter)
+	if !ok {
+		return true, nil
+	}
+	return a.Admits(fsys, dir, r, version)
 }
 
 // UnregisterLoader removes the loader of a language, if there is one.
