@@ -1,6 +1,10 @@
 package language
 
-import "golang.org/x/mod/semver"
+import (
+	"slices"
+
+	"golang.org/x/mod/semver"
+)
 
 // The violation ids that more than one language's Check stage reports.
 const (
@@ -24,14 +28,10 @@ func Stable(version string) bool {
 // requirement to the highest stable one at or above required, or, when there is
 // none, to release sibling as stable.
 func PrereleaseDetail(requirement, sibling, required string, tags []string) string {
-	stable := ""
-	for _, v := range tags {
-		if Stable(v) && semver.Compare(v, required) >= 0 && (stable == "" || semver.Compare(v, stable) > 0) {
-			stable = v
-		}
-	}
-	if stable == "" {
+	stable := slices.DeleteFunc(slices.Clone(tags), func(v string) bool { return !Stable(v) })
+	highest := slices.MaxFunc(append(stable, required), semver.Compare)
+	if highest == required {
 		return requirement + " is on a pre-release: release " + sibling + " as stable too"
 	}
-	return requirement + " is on a pre-release: move the requirement to " + stable + " in an ordinary change first"
+	return requirement + " is on a pre-release: move the requirement to " + highest + " in an ordinary change first"
 }

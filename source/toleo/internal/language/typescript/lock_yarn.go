@@ -127,11 +127,8 @@ func sealBerry(lock []byte, in sealInput) ([]byte, error) {
 		return nil, err
 	}
 	keys, vals := entries(d.top)
-	if len(keys) < 2 {
-		return lock, nil
-	}
 	// The first entry is __metadata, which is no package and stays first.
-	list := make([]*berryEntry, 0, len(keys)-1)
+	var list []*berryEntry
 	moved := map[string]rename{}
 	for i := 1; i < len(keys); i++ {
 		// An entry takes the blank line before it along.
@@ -167,6 +164,9 @@ func sealBerry(lock []byte, in sealInput) ([]byte, error) {
 				}
 			}
 		}
+	}
+	if len(list) == 0 {
+		return lock, nil
 	}
 	added := map[string][]string{}
 	for _, e := range list {

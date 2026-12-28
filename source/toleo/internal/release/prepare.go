@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path"
 	"slices"
 	"strconv"
@@ -568,7 +569,7 @@ func (d *decider) requiresPrerelease(m *workspace.Module) (bool, error) {
 			needs, err := language.RequiresPrerelease(m.Language(), d.fsys, m.Dir,
 				language.Require{Name: r.Path, Version: r.Version, Indirect: r.Indirect, Exact: r.Exact}, v)
 			if err != nil {
-				return false, &Error{Step: StepWorkspace, Err: err}
+				return needs, &Error{Step: StepWorkspace, Err: err}
 			}
 			if needs {
 				return true, nil
@@ -582,16 +583,15 @@ func (d *decider) requiresPrerelease(m *workspace.Module) (bool, error) {
 // packages that are no modules of their language, of which only the packages whose manifest head tracks are
 // listed, and unmet those of installed packages.
 func (d *decider) excludedRequires(head string, releases []Release) (updated, unmet []Dependent, err error) {
-	var languages []string
+	languages := map[string]bool{}
 	for _, r := range releases {
-		languages = append(languages, d.ws.Module(r.Dir).Language())
+		languages[d.ws.Module(r.Dir).Language()] = true
 	}
-	slices.Sort(languages)
 	tracked, err := trackedAt(d.deps.Git, head)
 	if err != nil {
 		return nil, nil, &Error{Step: StepGit, Err: err}
 	}
-	for _, l := range slices.Compact(languages) {
+	for _, l := range slices.Sorted(maps.Keys(languages)) {
 		excluded, err := language.ExcludedRequires(l, d.fsys, d.cfg.Modules, d.releasing, tracked)
 		if err != nil {
 			return nil, nil, &Error{Step: StepWorkspace, Err: err}
@@ -716,16 +716,14 @@ func (d *decider) suggest(pm plan.Module, m *workspace.Module, joined []Dependen
 		suggested, _ = version.Next(cmp.Or(pm.Current, untaggedBase), version.Patch)
 	}
 	beta := slices.ContainsFunc(joined, func(j Dependent) bool { return version.Channel(d.releasing[j.Requires]) == version.Beta })
+	var err error
 	if !beta {
-		var err error
-		if beta, err = d.requiresPrerelease(m); err != nil {
-			return "", err
-		}
+		beta, err = d.requiresPrerelease(m)
 	}
 	if beta {
 		suggested = version.NextBeta(pm.Current, suggested)
 	}
-	return suggested, nil
+	return suggested, err
 }
 
 // unreleased returns the direct dependents of the forced modules, which always release, that

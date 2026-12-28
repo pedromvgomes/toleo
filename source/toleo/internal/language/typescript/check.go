@@ -63,7 +63,7 @@ func (Stages) Check(req language.CheckRequest) []language.Violation {
 			if required, ok := prereleaseRequired(d.spec, sibling.version); ok {
 				requirement := fmt.Sprintf("require %s %s", d.name, d.spec)
 				detail := language.PrereleaseDetail(requirement, d.name, required, req.Tags[sibling.dir])
-				if v, ok := planned[sibling.dir]; ok && semver.Compare(v, required) >= 0 {
+				if v := planned[sibling.dir]; semver.Compare(v, required) == 1 {
 					detail = fmt.Sprintf("%s is on a pre-release, and %s releases as %s: edit the range to accept it, such as by adding || ^%s, in an ordinary change first",
 						requirement, d.name, v, strings.TrimPrefix(v, "v"))
 				}
@@ -106,7 +106,7 @@ func prereleaseRequired(spec, own string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	lowest := ""
+	var needed []string
 	for _, set := range r {
 		i := slices.IndexFunc(set, func(c comparator) bool {
 			return c.op != "<" && c.op != "<=" && semver.Prerelease(c.version) != ""
@@ -114,9 +114,7 @@ func prereleaseRequired(spec, own string) (string, bool) {
 		if i < 0 {
 			return "", false
 		}
-		if lowest == "" || semver.Compare(set[i].version, lowest) < 0 {
-			lowest = set[i].version
-		}
+		needed = append(needed, set[i].version)
 	}
-	return lowest, true
+	return slices.MinFunc(needed, semver.Compare), true
 }

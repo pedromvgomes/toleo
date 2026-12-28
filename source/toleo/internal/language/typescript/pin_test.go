@@ -1,6 +1,7 @@
 package typescript
 
 import (
+	"maps"
 	"path"
 	"slices"
 	"testing"
@@ -140,6 +141,7 @@ func TestMoveSpecifierHoldsTheVersionItMovesTo(t *testing.T) {
 		{">=1.3.0-alpha.1 <2.0.0", pre, ">=1.3.0-alpha.1 <2.0.0"},
 		{">=1.3.0-alpha.1 <2.0.0 || ^1.3.0-alpha.1", stable, ">=1.3.0-alpha.1 <2.0.0 || ^1.3.0"},
 		{" || ^1.2.0-beta.1", stable, "*"},
+		{"|| ^1.2.0-beta.1", stable, "*"},
 		{"* || ^1.2.0-beta.1", stable, "*"},
 		{">=0.0.0", pre, "*"},
 		{"workspace:x", pre, "workspace:*"},
@@ -376,6 +378,14 @@ func TestTheReportListsTheInstalledPackagesTheReleaseLeavesBehindOnce(t *testing
 	}
 	if after := string(fsys["web/package-lock.json"].Data); after != before {
 		t.Errorf("ExcludedRequires changed the lockfile to %s", after)
+	}
+	// A yarn workspace that releases beside it, whose lockfile changes too, hides none of them.
+	mixed := maps.Clone(fsys)
+	delete(mixed, "api/package-lock.json")
+	mixed["api/yarn.lock"] = &fstest.MapFile{Data: []byte("# yarn lockfile v1\n\n\nx@^1.0.0:\n  version \"1.5.0\"\n")}
+	both := map[string]string{"web/p/x": "v2.0.0", "api/p/x": "v2.0.0"}
+	if got, err := (Loader{}).ExcludedRequires(mixed, outsiderModules(), both, allTracked); err != nil || !slices.Contains(got, want[1]) {
+		t.Errorf("ExcludedRequires beside a yarn workspace = %+v, %v, want %+v among them", got, err, want[1])
 	}
 	// Only an npm lockfile says which copy an installed package resolves to.
 	delete(fsys, "web/package-lock.json")

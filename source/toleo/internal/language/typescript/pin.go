@@ -209,11 +209,12 @@ type outsider struct {
 }
 
 // outsiders finds, in the workspaces of the released packages, the packages
-// that are neither TypeScript modules nor released and whose requirements
-// exclude a released version. The workspace root's package.json is one of them,
-// as is one in the directory of a module of another language. A package
-// whose package.json tracked does not report, and every package when tracked is
-// nil, is left out: the release commit cannot hold a change to an ignored file.
+// that are neither TypeScript modules nor released, each with its requirements
+// that exclude a released version, if any. The workspace root's package.json is
+// one of them, as is one in the directory of a module of another language. A
+// package whose package.json tracked does not report, and every package when
+// tracked is nil, is left out: the release commit cannot hold a change to an
+// ignored file.
 func outsiders(fsys fs.FS, modules []config.Module, versions map[string]string, workspaces map[string]releasedWorkspace, tracked func(string) bool) ([]outsider, error) {
 	listed := map[string]bool{}
 	for _, m := range modules {
@@ -239,9 +240,7 @@ func outsiders(fsys fs.FS, modules []config.Module, versions map[string]string, 
 			if err != nil {
 				return nil, err
 			}
-			if moves := w.moves(pkg, false); len(moves) > 0 {
-				out = append(out, outsider{root: root, dir: dir, manifest: pkg, moves: moves})
-			}
+			out = append(out, outsider{root: root, dir: dir, manifest: pkg, moves: w.moves(pkg, false)})
 		}
 	}
 	return out, nil

@@ -282,6 +282,23 @@ func TestADependentOfAMigratedModuleCascadesAlongBumpOn(t *testing.T) {
 	}
 }
 
+func TestANeverReleasedDependentOfAMigratedModuleWithoutAReasonOfItsOwnIsSuggestedAPatch(t *testing.T) {
+	g := tagged()
+	// d's history starts at a commit that does not touch it, so it has no change.
+	start := g.AddCommit("feat: add x", "", "libs/a/a.go")
+	fsys := workspaceFiles()
+	fsys[".toleo.yaml"].Data = []byte(strings.Replace(toleoYAML, "tag_prefix: libs/d/\n",
+		"tag_prefix: libs/new/\n    initial_version: v0.3.0\n    bootstrap_sha: "+start+"\n", 1))
+
+	res, err := Prepare(deps(fsys, g, versions(map[string]string{"libs/a": "v2.0.0"}), &writes{}), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := dirs(res.Releases); !slices.Contains(got, "libs/d@v0.0.1/cascade") {
+		t.Errorf("releases %v", got)
+	}
+}
+
 func TestPrepareFailsAtThePromptStepWhenADependentOfAJoinedModuleCannotBeSelected(t *testing.T) {
 	boom := errors.New("boom")
 	p := versions(map[string]string{"packages/a": "v2.0.0"})

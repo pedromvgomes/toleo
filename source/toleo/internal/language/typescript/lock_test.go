@@ -299,6 +299,13 @@ __metadata:
 	}
 }
 
+func TestSealBerryLeavesAKeyThatNoDescriptorJoinsOrLeavesInItsOrder(t *testing.T) {
+	const lock = "__metadata:\n  version: 8\n\n\"a@npm:^1.1.0, a@npm:^1.0.0\":\n  version: 1.2.0\n"
+	if got, err := sealBerry([]byte(lock), sealInput{}); err != nil || string(got) != lock {
+		t.Errorf("sealBerry = %q, %v, want it unchanged", got, err)
+	}
+}
+
 func TestSealNPMLeavesALockfileWithoutPackagesOrEntriesAlone(t *testing.T) {
 	in := sealInput{
 		units:   []sealUnit{{dir: "a", name: "a", version: "1.1.0"}},
@@ -454,6 +461,16 @@ func TestAReleaseEndsForAnNPMLockfileKeyOutsideTheWorkspace(t *testing.T) {
 		"../../out", needs("dependencies", "2.0.0"),
 	}
 	checkWebRelease(t, entries, entries, nil)
+}
+
+func TestAnNPMLockfileResolvesNothingToAnEntryItLacks(t *testing.T) {
+	l := readNPM([]byte(`{"packages":{"":{"version":"1.0.0"},"p/a":{},"node_modules/x":{"link":true}}}`))
+	if at := l.resolve("p/a", "y"); at != "" {
+		t.Errorf("resolve = %q, want no entry", at)
+	}
+	if dir, _ := l.installed("node_modules/x"); dir != "" {
+		t.Errorf("a link without a target is installed from %q", dir)
+	}
 }
 
 func TestSealNPMDropsTheCopyAboveANestedWorkspacePackage(t *testing.T) {

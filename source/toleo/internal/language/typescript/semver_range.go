@@ -104,7 +104,7 @@ func numbers(parts []string) (nums []uint64, gap, ok bool) {
 		default:
 			n, err := strconv.ParseUint(p, 10, 53)
 			if err != nil {
-				return nil, false, false
+				return nil, gap, false
 			}
 			if wild {
 				gap = true

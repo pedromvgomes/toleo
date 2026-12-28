@@ -317,13 +317,16 @@ func TestAdmitsNeedsAWorkspaceAndItsManager(t *testing.T) {
 		"no workspace root": {},
 		"no lockfile":       {"package.json": {Data: []byte(`{"workspaces":["packages/*"]}`)}},
 	} {
-		_, err := Loader{}.Admits(fsys, "packages/b", language.Require{}, "v1.0.0")
-		if err == nil || !strings.Contains(err.Error(), "module packages/b: "+want) {
-			t.Errorf("Admits error = %v, want %q for the module", err, want)
+		admits, err := Loader{}.Admits(fsys, "packages/b", language.Require{}, "v1.0.0")
+		if admits || err == nil || !strings.Contains(err.Error(), "module packages/b: "+want) {
+			t.Errorf("Admits = %v, %v, want an error with %q for the module", admits, err, want)
 		}
-		_, err = Loader{}.RequiresPrerelease(fsys, "packages/b", language.Require{}, "v1.0.0-beta.1")
-		if err == nil || !strings.Contains(err.Error(), "module packages/b: "+want) {
-			t.Errorf("RequiresPrerelease error = %v, want %q for the module", err, want)
+		needs, err := Loader{}.RequiresPrerelease(fsys, "packages/b", language.Require{}, "v1.0.0-beta.1")
+		if needs || err == nil || !strings.Contains(err.Error(), "module packages/b: "+want) {
+			t.Errorf("RequiresPrerelease = %v, %v, want an error with %q for the module", needs, err, want)
+		}
+		if manager, err := managerFor(fsys, "packages/b"); manager != "" || err == nil {
+			t.Errorf("managerFor = %q, %v, want an empty manager and an error", manager, err)
 		}
 	}
 }

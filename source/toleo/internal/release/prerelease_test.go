@@ -8,10 +8,14 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
+	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/git/gittest"
 	"github.com/pedromvgomes/toleo/internal/language/languagetest"
+	"github.com/pedromvgomes/toleo/internal/plan"
 	"github.com/pedromvgomes/toleo/internal/planfile"
+	"github.com/pedromvgomes/toleo/internal/workspace"
 )
 
 // refused runs a release in r and fails unless the guardrails reject it with
@@ -176,5 +180,19 @@ func TestPrepareFailsAtTheWorkspaceStepWhenAnUpdatedRangeCannotBeJudged(t *testi
 	_, err := Prepare(deps(fsys, g, versions(map[string]string{"packages/a": "v1.2.0-beta.1"}), w), Options{})
 	if stepOf(err) != StepWorkspace || !errors.Is(err, boom) || len(w.calls) != 0 {
 		t.Errorf("error %v, writes %d", err, len(w.calls))
+	}
+
+	cfg, err := config.Load(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := workspace.Load(fsys, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := newDecider(Deps{FS: fsys, Now: time.Now}, cfg, ws)
+	d.releasing["packages/a"] = "v1.2.0-beta.1"
+	if rel, ok, err := d.decide(plan.Module{Dir: "packages/b", Current: "v1.1.0", Changed: true}, nil); ok || !errors.Is(err, boom) {
+		t.Errorf("decide = %+v, %v, %v, want no release", rel, ok, err)
 	}
 }

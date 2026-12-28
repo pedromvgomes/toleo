@@ -33,6 +33,7 @@ func TestRootAndManagerAreEmptyWhenTheyFail(t *testing.T) {
 		{"two lockfiles", fstest.MapFS{"package-lock.json": {}, "yarn.lock": {}}},
 		{"unreadable yarn.lock", fstest.MapFS{"yarn.lock": {Mode: fs.ModeDir}}},
 		{"unrecognised yarn.lock", fstest.MapFS{"yarn.lock": {Data: []byte("x\n")}}},
+		{"yarn.lock with a header below its first entry", fstest.MapFS{"yarn.lock": {Data: []byte("x\n__metadata:\n")}}},
 		{"unrecognised lockfile", fstest.MapFS{"bun.lockb": {}}},
 	}
 	for _, tt := range managers {

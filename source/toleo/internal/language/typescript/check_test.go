@@ -68,6 +68,19 @@ func TestCheckRefusesAStableVersionThatNeedsAPreRelease(t *testing.T) {
 	}
 }
 
+func TestPrereleaseRequiredNamesTheLowestOrNone(t *testing.T) {
+	for spec, want := range map[string]string{
+		"^1.2.0-beta.1 || ~2.0.0-rc.1": "v1.2.0-beta.1",
+		"~2.0.0-rc.1 || ^1.2.0-beta.1": "v1.2.0-beta.1",
+		"^1.2.0-beta.1 || >=1.0.0":     "",
+		"file:../a":                    "",
+	} {
+		if got, needs := prereleaseRequired(spec, "v1.2.0-beta.1"); got != want || needs != (want != "") {
+			t.Errorf("prereleaseRequired(%q) = %q, %v, want %q", spec, got, needs, want)
+		}
+	}
+}
+
 func TestCheckNamesEachRequirementOnceInEverySection(t *testing.T) {
 	req := checkRequest("1.2.0-beta.1", `"dependencies": {"a": "^1.2.0-beta.1", "app": "0.0.0-dev", "b": "1.0.0-rc.1", "other": "1.0.0-rc.1"},
 		"devDependencies": {"a": "^1.2.0-beta.1"}, "peerDependencies": {"a": "workspace:*"},
@@ -130,6 +143,13 @@ func TestCheckAsksForARangeEditWhenTheSiblingReleasesAsStable(t *testing.T) {
 		ID: language.ViolationPrereleaseDependency, Module: "packages/b",
 		Detail: "require a >=1.2.0-beta.1 <2.0.0 is on a pre-release, and a releases as v1.2.0: edit the range to accept it, such as by adding || ^1.2.0, in an ordinary change first",
 	}}
+	if got := (Stages{}).Check(req); !reflect.DeepEqual(got, want) {
+		t.Errorf("violations = %+v, want %+v", got, want)
+	}
+	// A release below the pre-release does not satisfy the requirement.
+	req = checkRequest("1.2.0", `"dependencies": {"a": "^2.0.0-beta.1"}`, "v1.2.0")
+	req.Units = append(req.Units, language.Unit{Dir: "packages/a", Version: "v1.2.0", Language: config.LanguageTypeScript})
+	want[0].Detail = "require a ^2.0.0-beta.1 is on a pre-release: release a as stable too"
 	if got := (Stages{}).Check(req); !reflect.DeepEqual(got, want) {
 		t.Errorf("violations = %+v, want %+v", got, want)
 	}

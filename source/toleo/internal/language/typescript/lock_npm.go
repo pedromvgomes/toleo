@@ -103,9 +103,6 @@ func unmetByNPM(before, after []byte) []unmetNPM {
 		for _, section := range dependencySections {
 			for _, d := range child(now.lock, now.entries[key], section) {
 				at := now.resolve(key, d.key)
-				if at == "" {
-					continue
-				}
 				needed = append(needed, at)
 				spec, _ := stringValue(now.lock, d.val)
 				dir, version := now.installed(at)
@@ -155,7 +152,7 @@ func (l npmLock) resolve(key, name string) string {
 }
 
 // installed returns the version of the package at key, and the directory it is
-// linked from, empty for a package that is no link.
+// linked from, empty for a package that is no link and for a key without an entry.
 func (l npmLock) installed(key string) (dir, version string) {
 	str := func(key, field string) string {
 		e, ok := lookup(l.entries[key], field)
