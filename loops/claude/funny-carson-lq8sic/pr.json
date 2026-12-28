@@ -1841,9 +1841,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:weakened-release-check",
+      "check_reason": "Judged at HEAD, where the file-name rule is gone. history.releaseWrites (source/toleo/internal/history/history.go:158-171) leaves out only paths the plan lists under `written`, and a hashed entry counts again when its blob differs (162-169). So the scenario's postinstall or dependency edit to web/package.json is now reported, unless the author also forges the plan entry. What remains is a hand edit to a lockfile the plan lists, or a forged entry. Either one must be pushed to a branch of this repository (.github/workflows/toleo.yml:57 keeps forks out of the check) and must pass review to be merged. The same push can already change the check itself, which is installed from the pull request's tree (toleo.yml:62-70), and ADR 0028:39-41 makes review of that tree the boundary. The same pull request can also plan the module with notes that omit the edit. No other user, credential or scope is gained. Lockfiles carry no hash on purpose, because a package manager may rewrite them on the release branch (source/toleo/internal/release/write.go:275-295), so no small change removes the gap. The dismissal also cites docs/THREAT_MODEL.md:43, a file this change edits. I gave that citation no weight; the workflow and the ADR, which the change does not touch, carry the reason alone.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "docs/THREAT_MODEL.md:43",
@@ -1892,9 +1893,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "`toleo release` cannot reach the message. Writer.compute runs every Pin (source/toleo/internal/release/write.go:203-211) before any Check (221-227). The Go Pin calls tidy (source/toleo/internal/language/golang/prepare.go:80), whose first loop refuses a releasing unit that requires an assets module (tidy.go:73-83). That loop runs before the `untidyable` early return, so the scenario's libs/b ends with the accurate `tidy` error. I checked every other caller of the Check stage. verifycmd/verify.go:238 and checkcmd/guardrails.go:60-62 pass an empty version, which is never stable. checkcmd/guardrails.go:45-52 and publish/publish.go:360-371 judge the plan's versions, and `toleo release` cannot write a plan that releases such a module. Only a hand-written plan would show the message, and nothing ships or documents one.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/toleo/internal/release/write.go:201-205",
@@ -2231,9 +2233,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "The behaviour is real, but no ordinary run produces the input. writtenOutside omits the blob only for files first staged by a Seal (source/toleo/internal/release/write.go:239-246, 284-296), and outside the releasing modules those are lockfiles. A source path without a hash has to be typed into the plan by someone who can push to this repository (.github/workflows/toleo.yml:57). That push already lets them change the check, which is installed from the pull request's tree (toleo.yml:62-70; ADR 0028:39-41). They can also plan the module with their own tree hash and changelog text (source/toleo/internal/publish/publish.go:327-341, tag.go:266-276). The effect after merge needs a reviewed diff that shows both the edit and the entry. The harm is a bypassed check on content the writer chose, not lost data or a production failure. A lockfile-name rule would not remove the gap, since the author can add the file's own blob hash and get the same result.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         ".github/workflows/toleo.yml:57",
@@ -2291,9 +2294,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:trust-boundary",
+      "check_reason": "Judged on both passes' threads. `written` is self-declared, and either form of entry removes the path (source/toleo/internal/history/history.go:158-171). The writer needs push access to a branch of this repository (.github/workflows/toleo.yml:57), and a reviewed merge for any effect after the check. With that access they can already make the check pass, because the workflow and install action run from the pull request's own tree (toleo.yml:62-70), which ADR 0028:39-41 leaves to review. They can also release the same change with notes that omit it, since the plan's tree hash and the changelog are their own text (publish.go:327-341, tag.go:266-276). That also covers the later pass's point that `written` lasts longer than `skipped`. The job has only `contents: read`, so no secret, token or other scope is gained. Name or hash rules are guards the author can satisfy; closing the gap means recomputing the release inside the check. None of the cited evidence is in a file the change edits.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         ".github/workflows/toleo.yml:57",
@@ -2351,9 +2355,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:secret-exposure",
+      "check_reason": "RedactURLs does miss `:\\/\\/`, but nothing supplies it. My own search of the repository's code, fixtures, lockfiles and docs for a JSON-escaped `://` or `\\u002f` found none. The two callers are the go command's message (source/toleo/internal/language/golang/tidy.go:282), which is not JSON, and the dry-run diff of the repository's own files (source/toleo/internal/release/command.go:319-326). The redaction runs on the diff text before any JSON encoding of the output, and toleo's own quoting (language/typescript/pin.go:113-120) does not escape slashes. A credentialed URL with escaped slashes in a package.json is a spelling the parser accepts, but nobody ships or documents it.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/toleo/internal/release/command.go:319-326",
@@ -2408,9 +2413,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "The duplicate needs one package.json listed under two released roots: a nested directory with its own `workspaces` key and lockfile that an outer root's globs also match. outsiders (source/toleo/internal/language/typescript/pin.go:226-245) cannot list a directory twice within one root, because workspacePackages walks each directory once (discover.go:78-100) and never returns the root itself. I checked every `workspaces` declaration in the tree. All the multi-root fixtures (web and api in pin_test.go, join_test.go and workspace_test.go, and the roots in seal_test.go and verify_test.go) are disjoint. docs/config.md:257-261 gives each package one root, the nearest one, with the lockfile there. No document shows a workspace root that is also a member of another workspace.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/toleo/internal/language/typescript/pin.go:226-245",
@@ -2476,9 +2482,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "performance",
+      "check_reason": "Fewer than two of the listed conditions hold. (1) The condition at history.go:189, that the window restarts at each module's tag, is not a condition on every path. The documented `toleo status --since <rev>` (docs/commands.md:92, 97) replaces every module's start in source/toleo/internal/statuscmd/status.go:184-197 and then calls LeaveOutReleaseWrites again at line 196. Every release commit after that revision is then read, however recently each module was tagged. The dismissal's evidence does not account for this caller. (2) The condition at history.go:146, tens of thousands of tracked files, is a standing property of an ordinary large monorepo, which is what this tool is for. Every run in such a repository meets it, so it is normal use and not an unlikely event. That leaves at most one unlikely condition, a window with hundreds of release commits, and one condition alone is fixed. What to close: releaseWrites (source/toleo/internal/history/history.go:144-174) lists the whole tree for each plan-touching commit (Exec.ListTree, source/toleo/internal/git/exec.go:299-315), even when the plan records nothing under `written`, and then runs one rev-parse per hashed entry. Read the plan first, return early when it records nothing, and look up only the recorded paths.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "overturn",
       "escalation": null,
       "evidence": [
         "source/toleo/internal/history/history.go:127-133",
@@ -2529,7 +2536,7 @@
       "not_worth_because": null,
       "not_worth_fixing": true,
       "origin": "introduced",
-      "outcome": "dismissed",
+      "outcome": "asked",
       "pass": 5,
       "path": "source/toleo/internal/history/history.go",
       "reachable_by": null,
@@ -2543,9 +2550,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Same act and same code as d112071d5f51 and b130a1c1a9dc. An entry without a hash only has to exist (source/toleo/internal/history/history.go:158-171), but toleo writes one only for files first staged by a Seal (source/toleo/internal/release/write.go:239-246, 284-296), so a source path there is deliberately typed by hand. The writer needs push access to a branch of this repository (.github/workflows/toleo.yml:57). That already lets them change the check that runs from the same tree (toleo.yml:62-70), which ADR 0028:39-41 leaves to review. The edit and the entry reach the default branch only through one reviewed diff. The finding calls the failure silent, but what is bypassed is a check on the writer's own content; no production failure or data loss follows. A lockfile-name rule would not remove the gap, since listing the source file with its correct blob gives the same result.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         ".github/workflows/toleo.yml:57",
@@ -2600,9 +2608,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:trust-boundary",
+      "check_reason": "Judged on both passes' threads. `written` is self-declared, and either form of entry removes the path (source/toleo/internal/history/history.go:158-171). The writer needs push access to a branch of this repository (.github/workflows/toleo.yml:57), and a reviewed merge for any effect after the check. With that access they can already make the check pass, because the workflow and install action run from the pull request's own tree (toleo.yml:62-70), which ADR 0028:39-41 leaves to review. They can also release the same change with notes that omit it, since the plan's tree hash and the changelog are their own text (publish.go:327-341, tag.go:266-276). That also covers the later pass's point that `written` lasts longer than `skipped`. The job has only `contents: read`, so no secret, token or other scope is gained. Name or hash rules are guards the author can satisfy; closing the gap means recomputing the release inside the check. None of the cited evidence is in a file the change edits.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         ".github/workflows/toleo.yml:57",
@@ -2788,13 +2797,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "590e876a72331637e64602563bea8f3a96008560",
-    "pass": 5,
-    "review_base": null,
-    "started": "2026-12-28T11:11:26Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "5b9156237ada75bb4fb695c519b72c43f8aef2e2",
   "phase": "pr",
   "steps": [
@@ -2923,6 +2926,26 @@
       "pass": 5,
       "recorded": "2026-12-28T11:11:16Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "1350a73aa187",
+        "2df0028452bd",
+        "47baadb61509",
+        "5f4c70222e65",
+        "b130a1c1a9dc",
+        "b1f74e1b3a0c",
+        "d112071d5f51",
+        "d5f4b6b26443"
+      ],
+      "head_after": "590e876a72331637e64602563bea8f3a96008560",
+      "head_before": "590e876a72331637e64602563bea8f3a96008560",
+      "pass": 5,
+      "recorded": "2026-12-28T11:13:41Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
