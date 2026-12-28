@@ -1002,10 +1002,16 @@
       ]
     }
   ],
-  "created": "2026-12-28T08:31:05Z",
+  "created": "2026-12-28T08:32:31Z",
   "entries": [],
   "max": 5,
-  "open": null,
+  "open": {
+    "head": "1ccbd27e4600dd747c784721a5773a81d81dfa4a",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-28T08:32:31Z",
+    "step": "pass"
+  },
   "phase": "pr",
   "steps": [],
   "unreliable": null,
