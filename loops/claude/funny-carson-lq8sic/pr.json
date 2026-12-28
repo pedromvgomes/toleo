@@ -2800,6 +2800,19 @@
   "open": null,
   "origin_base": "5b9156237ada75bb4fb695c519b72c43f8aef2e2",
   "phase": "pr",
+  "questions": [
+    {
+      "closed": false,
+      "finding": "2df0028452bd",
+      "id": "kwqebkt3d4lp",
+      "options": [
+        "defer",
+        "direct",
+        "stop"
+      ],
+      "pass": 5
+    }
+  ],
   "steps": [
     {
       "commits": [
