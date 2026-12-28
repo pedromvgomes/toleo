@@ -16,6 +16,8 @@ var (
 // host, and every percent-encoded URL to its scheme, so that no credential a URL
 // carries is printed.
 func RedactURLs(s string) string {
-	s = encodedURL.ReplaceAllString(s, "${1}[redacted]")
-	return urlWithHost.ReplaceAllString(s, "${1}${2}/[redacted]")
+	// Plain URLs go first: a password can hold an encoded "://", and cutting there first
+	// removes the "@" that tells the userinfo from the host, so the password is printed as one.
+	s = urlWithHost.ReplaceAllString(s, "${1}${2}/[redacted]")
+	return encodedURL.ReplaceAllString(s, "${1}[redacted]")
 }
