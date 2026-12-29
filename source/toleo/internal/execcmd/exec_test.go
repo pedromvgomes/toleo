@@ -305,6 +305,24 @@ func TestChangedRunsTheChangedAndCascadingModules(t *testing.T) {
 	}
 }
 
+func TestChangedDoesNotCascadeFromABetaWithNoCommitsSince(t *testing.T) {
+	dir := writeTree(t, with(map[string]string{
+		".toleo.yaml": strings.Replace(toleoYAML, "tag_prefix: libs/b/\n", "tag_prefix: libs/b/\n    bump_on: [libs/a]\n", 1),
+	}))
+	rec := &recorder{root: dir}
+	g := changedRepo()
+	g.AddTag("libs/b/v0.1.1", "HEAD")
+	g.AddCommit("feat: extend a", "", "libs/a/a.go")
+	g.AddTag("libs/a/v0.2.0-beta.1", "HEAD")
+	r := execute(t, dir, Deps{Runner: rec.run, Git: func(string) git.Git { return g }}, "--changed", "--", "true")
+	if r.code != 0 {
+		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
+	}
+	if len(rec.dirs) != 0 {
+		t.Errorf("ran in %v, want no module", rec.dirs)
+	}
+}
+
 func TestChangedReportsAHistoryGitCannotGive(t *testing.T) {
 	for _, method := range []string{"ResolveRev", "Tags"} {
 		t.Run(method, func(t *testing.T) {

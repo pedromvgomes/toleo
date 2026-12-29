@@ -28,6 +28,7 @@ import (
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/plan"
 	"github.com/pedromvgomes/toleo/internal/planfile"
+	"github.com/pedromvgomes/toleo/internal/version"
 	"github.com/pedromvgomes/toleo/internal/workspace"
 )
 
@@ -344,7 +345,8 @@ func chosen(fsys fs.FS, ws *workspace.Workspace, cfg config.Config, newGit func(
 		if err != nil {
 			return nil, &output.Error{Code: CodeGit, Message: err.Error()}
 		}
-		for _, pm := range plan.Compute(*ws, cfg, hist).Modules {
+		// The beta plan promotes nothing: a promotion cascades to dependents where nothing changed.
+		for _, pm := range plan.ComputeForced(*ws, cfg, hist, version.Beta, nil).Modules {
 			if pm.Changed || pm.Cascade {
 				keep[pm.Dir] = true
 			}
