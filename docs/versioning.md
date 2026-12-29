@@ -166,7 +166,9 @@ move to while the module has no changes. `toleo release --force libs/foo` releas
   another version. A forced module is not offered in the
   selection.
 - Its changelog section says `Forced release; no changes since vX.Y.Z`, and the plan records the
-  reason `override`. A forced module that also changed or cascades keeps that reason.
+  reason `override`. A forced module that also changed or cascades keeps that reason, and one on a
+  beta that a plain release makes stable is a [promotion](#betas-and-promotion), with that reason and
+  its notes.
 - A forced module counts as releasing, so the `bump_on` rules above apply: its `bump_on`
   dependents cascade, and a dependent that releases in the same plan has its `require` rewritten.
   A dependent that only requires it, and does not [join](#joining-a-release), does not release and
