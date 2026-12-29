@@ -84,8 +84,10 @@ type Module struct {
 	// a module nested inside Dir is among them too: telling a nested module's commits
 	// apart is left to the caller, which knows every module's directory. Each commit's
 	// Files lists every file the commit touched, in any module, so a commit that touches
-	// several modules appears, with the same Files, in each of their histories. Only what
-	// [LeaveOutReleaseWrites] leaves out is missing from it.
+	// several modules appears, with the same Files, in each of their histories. A commit
+	// that both touches the plan file and carries one of the module's pre-release tags is a
+	// beta's own release commit and is not among them. Of the Files, only what
+	// [LeaveOutReleaseWrites] leaves out is missing.
 	Commits []git.Commit
 	// Stable and StableVersion are the module's last stable release. A module is on a
 	// beta when Version has a pre-release suffix, and then they name the highest tag
@@ -95,9 +97,7 @@ type Module struct {
 	StableVersion string
 	// SinceStable are the commits made since the last stable release, in the form of
 	// Commits, which they equal for a module that is not on a beta. For one on a beta
-	// with no stable release they start where an untagged module's history does, and a
-	// commit that both touches the plan file and carries one of the module's pre-release
-	// tags, which is a beta's own release commit, is not among them.
+	// with no stable release they start where an untagged module's history does.
 	SinceStable []git.Commit
 }
 
@@ -215,7 +215,21 @@ func collectModule(g git.Git, m *workspace.Module, head string) (Module, error) 
 	if hm.Start, hm.StartKind, err = start(g, m, tag, tagged); err != nil {
 		return Module{}, err
 	}
-	if hm.Commits, err = commitsFrom(g, m, hm.Start, hm.StartKind, head); err != nil {
+	stable := func(v string) bool { return version.Channel(v) == version.Stable }
+	betas := map[string]bool{}
+	for _, t := range tags {
+		if _, v := latest([]git.Tag{t}, hm.TagPrefix, func(v string) bool { return !stable(v) }); v != "" {
+			betas[t.Commit] = true
+		}
+	}
+	// commits is commitsFrom without the betas' own release commits, which are not changes.
+	commits := func(from string, kind StartKind) ([]git.Commit, error) {
+		list, err := commitsFrom(g, m, from, kind, head)
+		return slices.DeleteFunc(list, func(c git.Commit) bool {
+			return betas[c.SHA] && slices.Contains(c.Files, planfile.FileName)
+		}), err
+	}
+	if hm.Commits, err = commits(hm.Start, hm.StartKind); err != nil {
 		return Module{}, err
 	}
 
@@ -223,7 +237,6 @@ func collectModule(g git.Git, m *workspace.Module, head string) (Module, error) 
 		hm.Stable, hm.StableVersion, hm.SinceStable = hm.Latest, hm.Version, slices.Clone(hm.Commits)
 		return hm, nil
 	}
-	stable := func(v string) bool { return version.Channel(v) == version.Stable }
 	// The versions of the pinned major order above those of the earlier ones.
 	hm.Stable, hm.StableVersion = latest(tags, hm.TagPrefix, func(v string) bool {
 		return stable(v) && (pinned == 0 || semver.Compare(semver.Major(v), major) <= 0)
@@ -232,18 +245,9 @@ func collectModule(g git.Git, m *workspace.Module, head string) (Module, error) 
 	if err != nil {
 		return Module{}, err
 	}
-	if hm.SinceStable, err = commitsFrom(g, m, from, kind, head); err != nil {
+	if hm.SinceStable, err = commits(from, kind); err != nil {
 		return Module{}, err
 	}
-	betas := map[string]bool{}
-	for _, t := range tags {
-		if _, v := latest([]git.Tag{t}, hm.TagPrefix, func(v string) bool { return !stable(v) }); v != "" {
-			betas[t.Commit] = true
-		}
-	}
-	hm.SinceStable = slices.DeleteFunc(hm.SinceStable, func(c git.Commit) bool {
-		return betas[c.SHA] && slices.Contains(c.Files, planfile.FileName)
-	})
 	return hm, nil
 }
 

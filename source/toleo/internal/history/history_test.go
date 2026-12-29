@@ -874,6 +874,36 @@ func TestCollectLeavesABetaReleaseCommitOutOnlyForTheModuleItReleases(t *testing
 	}
 }
 
+func TestCollectLeavesABetaReleaseCommitOutUnderAHigherStableTagOutsideHead(t *testing.T) {
+	r := gittest.NewRepo(t)
+	r.Write("a/go.mod", "module example.com/r/a\n")
+	r.Commit("chore: start", ".")
+	r.Tag("a/v1.0.0")
+	r.Run("branch", "release/1.0")
+	r.Write("a/a.go", "package a\n")
+	feat := r.Commit("feat(a): more", "a")
+	r.Write("a/CHANGELOG.md", "beta\n")
+	r.Write(planfile.FileName, planWith(t, planfile.Written{Path: "a/CHANGELOG.md"}))
+	r.Commit("chore: release", ".")
+	r.Tag("a/v1.0.1-beta.1")
+	r.Run("checkout", "-q", "release/1.0")
+	r.Write("a/fix.go", "package a\n")
+	r.Commit("fix(a): fix", "a")
+	r.Tag("a/v1.0.1")
+
+	h, err := Collect(r.Git(), workspace.Workspace{Modules: []*workspace.Module{module("a", "a/", "")}}, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := h.Modules[0]
+	if m.Version != "v1.0.1" {
+		t.Fatalf("Version = %q, want v1.0.1", m.Version)
+	}
+	if !reflect.DeepEqual(shas(m.Commits), []string{feat}) || !reflect.DeepEqual(shas(m.SinceStable), []string{feat}) {
+		t.Errorf("Commits = %v, SinceStable = %v, want %v", shas(m.Commits), shas(m.SinceStable), []string{feat})
+	}
+}
+
 func TestCollectPropagatesGitFailuresSinceTheLastStableTag(t *testing.T) {
 	boom := errors.New("boom")
 	ws := workspace.Workspace{Modules: []*workspace.Module{module("a", "a/", "")}}
