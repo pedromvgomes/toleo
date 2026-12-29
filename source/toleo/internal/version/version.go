@@ -100,10 +100,8 @@ func Next(current string, b Bump) (string, error) {
 	if b < Patch || b > Major {
 		return "", fmt.Errorf("cannot apply bump %s to %s", b, current)
 	}
-	canonical := semver.Canonical(current)
-	pre := semver.Prerelease(canonical)
-	core := strings.TrimSuffix(canonical, pre)
-	if b == Patch && pre != "" {
+	core := Core(current)
+	if b == Patch && Channel(current) == Beta {
 		return core, nil
 	}
 	parts := strings.Split(strings.TrimPrefix(core, "v"), ".")
@@ -124,6 +122,23 @@ func Next(current string, b Bump) (string, error) {
 		patch++
 	}
 	return fmt.Sprintf("v%d.%d.%d", major, minor, patch), nil
+}
+
+// Core returns the release core of v, a valid version: vMAJOR.MINOR.PATCH without the
+// pre-release and build suffixes. It is empty for any other v.
+func Core(v string) string {
+	return strings.TrimSuffix(semver.Canonical(v), semver.Prerelease(v))
+}
+
+// Target returns the stable version that b leads to from stable, the last stable version, but
+// never one below floor, the core of the latest release: a pre-release leads at least to its
+// own core, which exceeds what b gives when its version was typed or came from a migration.
+func Target(stable, floor string, b Bump) (string, error) {
+	next, err := Next(stable, b)
+	if err == nil && semver.Compare(floor, next) > 0 {
+		return floor, nil
+	}
+	return next, err
 }
 
 // NextBeta returns the pre-release of target, a valid version, that follows latest, the latest

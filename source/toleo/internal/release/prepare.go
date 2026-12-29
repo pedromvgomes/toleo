@@ -306,7 +306,7 @@ func Prepare(deps Deps, opts Options) (Result, error) {
 		return Result{}, err
 	}
 
-	p := plan.ComputeForced(*ws, cfg, hist, force)
+	p := plan.ComputeForced(*ws, cfg, hist, version.Stable, force)
 	res := Result{Head: p.Head}
 	modules := byLevel(p)
 	var candidates []plan.Module
