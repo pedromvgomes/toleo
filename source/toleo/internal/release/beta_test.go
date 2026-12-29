@@ -9,7 +9,6 @@ import (
 
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/git/gittest"
-	"github.com/pedromvgomes/toleo/internal/notes"
 	"github.com/pedromvgomes/toleo/internal/planfile"
 	"github.com/pedromvgomes/toleo/internal/platform/githubactions"
 	"github.com/pedromvgomes/toleo/internal/workspace"
@@ -172,12 +171,28 @@ func TestAPromotionWithNothingToListSaysWhatItPromotes(t *testing.T) {
 }
 
 func TestAPromotionKeepsTheBetaSectionsOfTheChangelog(t *testing.T) {
-	log := notes.Prepend(nil, notes.Section{Version: "v1.2.0-beta.1", Date: "2026-10-01"})
-	log = notes.Prepend(log, notes.Section{Version: "v1.2.0-beta.2", Date: "2026-11-01"})
-	log = notes.Prepend(log, notes.Section{Version: "v1.2.0", Date: "2026-12-01"})
-	want := "# Changelog\n\n## v1.2.0 - 2026-12-01\n\n## v1.2.0-beta.2 - 2026-11-01\n\n## v1.2.0-beta.1 - 2026-10-01\n"
-	if string(log) != want {
-		t.Errorf("changelog %q, want %q", log, want)
+	r, _, gh := prRepo(t)
+	got := executeWith(t, prDeps(r, gh), r.Path(), "--beta", "--no-pr", "--yes", "--json")
+	if got.code != 0 {
+		t.Fatalf("beta: %+v", got)
+	}
+	betas := report(t, got.stdout).Releases
+	r.Commit("chore(release): release", ".")
+	for _, rel := range betas {
+		r.Tag(rel.Path + "/" + rel.Version)
+	}
+	beta := readFile(t, r, "libs/a/CHANGELOG.md")
+
+	got = executeWith(t, prDeps(r, gh), r.Path(), "--no-pr", "--yes", "--json")
+	if got.code != 0 {
+		t.Fatalf("promotion: %+v", got)
+	}
+	log := readFile(t, r, "libs/a/CHANGELOG.md")
+	_, section, _ := strings.Cut(beta, "## v0.2.0-beta.1 ")
+	stable := strings.Index(log, "## v0.2.0 ")
+	kept := strings.Index(log, "## v0.2.0-beta.1 "+section)
+	if section == "" || stable < 0 || kept < stable {
+		t.Errorf("changelog %q, want the v0.2.0 section above the sections of %q", log, beta)
 	}
 }
 
