@@ -116,7 +116,7 @@
       "category": "correctness",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "superseded",
       "escalation": null,
       "evidence": [
         "source/toleo/internal/release/command.go:284-290",
@@ -236,16 +236,296 @@
       "path": "docs/versioning.md",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "e4fca56ad176f99d2cf64f5553b5312d6ba7a50a",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/history/history.go:218-234",
+        "docs/versioning.md:71-72"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 223,
+        "failure_scenario": "main releases libs/b as v1.0.1-beta.1 through a cascade, so the only commit touching libs/b since v1.0.0 is the tagged beta release commit, which holds its CHANGELOG and go.mod. A stable libs/b v1.0.1 is then released from another --base branch. On main, latestAt picks the off-history v1.0.1, because a stable tag counts wherever its commit is. Log(v1.0.1..main) returns the beta release commit, and the early return keeps it in both Commits and SinceStable. LeaveOutReleaseWrites leaves the files inside libs/b, so libs/b is Changed and a plain `toleo release` proposes v1.0.2 with only the release commit in its notes.",
+        "fingerprint": "b2f6775fe4f6",
+        "issue": "The filter that leaves a beta's own release commit out of SinceStable runs only when the latest release is a pre-release. When the latest release is a stable tag made on another branch, this early return copies Commits unfiltered. The beta release commits on the current branch then count as changes, against docs/versioning.md: a beta's own release commit \"is not among the commits since the last stable version\". The result is a spurious stable release whose notes list the `chore(release)` commit.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/history/history.go",
+        "reviewed_head": "04caff884c4e64b976c09cd12d47ed4b9ce4e602",
+        "roots": [
+          5080676260
+        ],
+        "severity": "AMBER",
+        "start_line": 223,
+        "suggestion": "Apply the beta-release-commit filter to Commits and SinceStable in both branches, so it does not depend on the channel of the latest tag."
+      },
+      "fingerprint": "b2f6775fe4f6",
+      "fix_files": [
+        "source/toleo/internal/history/history.go",
+        "source/toleo/internal/history/history_test.go"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 223,
+      "loses": "The maintainer and the module's consumers: an empty stable release is proposed, or a chore(release) commit is listed in its notes",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/toleo/internal/history/history.go",
+      "reachable_by": "docs/commands.md:203",
+      "reason": "the filter that drops a beta's own release commit depended on the channel of the latest tag; one rule now covers every commit list",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestCollectLeavesABetaReleaseCommitOutUnderAHigherStableTagOutsideHead",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "performance",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/history/history.go:300-315",
+        "source/toleo/internal/history/history.go:197"
+      ],
+      "finding": {
+        "category": "performance",
+        "end_line": 303,
+        "failure_scenario": "main has accumulated 100 betas above v1.2.x for each of 20 modules. On release/1.2, `toleo check` calls history.Collect, and for each module latestAt picks the highest beta, runs `git rev-list --count` through IsAncestor, gets false, removes that one tag and repeats. That is about 2,000 sequential git processes before the command does any work.",
+        "fingerprint": "76c997876e8f",
+        "issue": "latestAt starts one git process for each off-branch pre-release tag it rejects, and rescans and clones the whole tag list each time. The cost is one subprocess per beta per module, plus quadratic tag scanning, on every status, check, verify, exec --changed and release run from a branch that lacks those betas. Those commands become slower with every beta ever tagged.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/history/history.go",
+        "reviewed_head": "04caff884c4e64b976c09cd12d47ed4b9ce4e602",
+        "roots": [
+          5080676274
+        ],
+        "severity": "AMBER",
+        "start_line": 303,
+        "suggestion": "Ask git once for the tags reachable from head (for example `git tag --merged <head>` behind the git interface) and filter the pre-releases against that set."
+      },
+      "fingerprint": "76c997876e8f",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "lands_on": {
+        "commit": "5c543bd49d902a1aefd8d14a2df6fdc16dd7a2bb",
+        "fingerprints": [
+          "8b320059ac28"
+        ]
+      },
+      "line": 303,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Every caller of history.Collect reaches latestAt once per module, twice for one with no release in its major. The 2,000 processes need 20 modules that each have 100 betas above their highest stable version and no promotion. With a handful of betas a few short git calls are added to the several each module already costs, and the result is the same, so nobody loses anything. Judged from the code, not measured.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 2,
+      "path": "source/toleo/internal/history/history.go",
+      "reachable_by": null,
+      "reason": "latestAt stops at the first stable version, so it asks git only about pre-releases above the module's highest stable tag that head does not hold. Each promotion to stable resets the cost, so it does not grow with every beta ever tagged; on the branch that holds the latest beta it is one process per module on a beta",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "19229a1d18658c1b62b5906923dfa9a4bb8c0b65",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/publish/publish.go:307-323",
+        "source/toleo/internal/release/prepare.go:763-775"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 307,
+        "failure_scenario": "libs/a is at v1.2.0. On release/1.2, a plain `toleo release --base release/1.2 --bump libs/a=v1.2.1-beta.1` (a typed pre-release is accepted without --beta) is merged and tagged libs/a/v1.2.1-beta.1. On main, a `fix:` lands and `toleo release --beta` runs. latestAt discards the off-branch beta, Current is v1.2.0, Target is v1.2.1 and NextBeta gives v1.2.1-beta.1 again. version.Validate only compares with Current, and checkShip and the guardrails do not look for the tag, so the pull request opens and merges. publish.Determine then finds the tag at another commit and conflicts() returns CodeTagConflict, so nothing in that plan is tagged. Counting every tag, as the origin base does, would have moved past the existing version.",
+        "fingerprint": "16979824a467",
+        "issue": "latestAt drops pre-release tags that are not in head's history, and nothing downstream checks that the version then chosen is still free. A release can therefore suggest, accept and merge a pre-release version whose tag already exists on another branch. The clash only surfaces in publish, after the release pull request is merged, where the tag conflict refuses the whole release, including unrelated modules in the same plan.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/history/history.go",
+        "reviewed_head": "04caff884c4e64b976c09cd12d47ed4b9ce4e602",
+        "roots": [
+          5080676285
+        ],
+        "severity": "AMBER",
+        "start_line": 307,
+        "suggestion": "Keep ignoring off-branch pre-releases as the starting point, but refuse in release.Prepare a confirmed version whose tag already exists, and have the beta suggestion skip versions already tagged."
+      },
+      "fingerprint": "16979824a467",
+      "fix_files": [
+        "source/toleo/internal/release/prepare.go",
+        "source/toleo/internal/release/beta_test.go",
+        "source/toleo/internal/release/prepare_test.go",
+        "docs/versioning.md"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "lands_on": {
+        "commit": "5c543bd49d902a1aefd8d14a2df6fdc16dd7a2bb",
+        "fingerprints": [
+          "8b320059ac28"
+        ]
+      },
+      "line": 307,
+      "loses": "The maintainers of every module in the plan: publish refuses it as a whole after the merge",
+      "needs": [
+        {
+          "condition": "A pre-release was released from a branch other than the default one, although the documentation says betas come from the default branch only",
+          "line": "docs/versioning.md:95"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/toleo/internal/history/history.go",
+      "reachable_by": "docs/commands.md:204",
+      "reason": "history leaves out a pre-release of another branch, so a release could plan a version whose tag exists, which only publish noticed; the confirmed version's tag is now looked up before anything is written",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestAVersionTaggedOnAnotherBranchIsRefusedUntilAFreeOneIsTyped",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "5e5616abad452cdff7481e03cb201eb1e8112e3b",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/release/command.go:282-286",
+        "source/toleo/internal/release/open.go:221-242",
+        "docs/versioning.md:95"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 280,
+        "failure_scenario": "A maintainer has release/1.2 checked out and runs `toleo release --beta --no-pr --yes`. base is empty, so checkBetaBase is skipped. NoPRFlag sends the run to Prepare, which has no branch check, and the beta changelogs and plan are written to the release/1.2 tree without an error. `--beta --base main --no-pr` on release/1.2 passes too, because only the flag's text is compared with the default branch. The caller commits a beta made from the wrong branch, and main ignores it because its commit is not in main's history.",
+        "fingerprint": "f3a3900febfe",
+        "issue": "The rule that betas are released from the default branch only is enforced only when --base is given. With --no-pr, Prepare runs directly and never checks which branch is checked out, so a beta can be prepared from any branch. This breaks docs/versioning.md (\"Betas are released from the default branch only\") and ADR 0034.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/release/command.go",
+        "reviewed_head": "04caff884c4e64b976c09cd12d47ed4b9ce4e602",
+        "roots": [
+          5080676295
+        ],
+        "severity": "AMBER",
+        "start_line": 280,
+        "suggestion": "Under --beta with --no-pr, also compare the checked-out branch (CurrentBranch) with the default branch, and refuse with CodeUsage when they differ."
+      },
+      "fingerprint": "f3a3900febfe",
+      "fix_files": [
+        "source/toleo/internal/release/command.go",
+        "source/toleo/internal/release/open.go",
+        "source/toleo/internal/release/beta_test.go",
+        "source/toleo/internal/release/open_test.go",
+        "docs/versioning.md",
+        "docs/commands.md",
+        ".agentic-toolkit/catalog/skills/toleo/SKILL.md"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 280,
+      "loses": "The maintainer with the wrong branch checked out: betas, changelogs and a plan the documentation says are refused",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/toleo/internal/release/command.go",
+      "reachable_by": "docs/commands.md:210",
+      "reason": "the documentation and ADR 0034 state the rule without an exception, and --beta --no-pr broke it silently; the checked-out branch is now compared with the default branch",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestReleaseBetaInPlaceIsRefusedOnABranchOtherThanTheDefaultBranch",
+      "tracked": null
+    },
+    {
+      "category": "correctness",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "c923842c578e",
+      "fix_files": [],
+      "line": 245,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 2,
+      "path": "source/toleo/internal/history/history.go",
+      "reason": "",
+      "severity": "GREEN"
+    },
+    {
+      "category": "correctness",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "410a62e636c3",
+      "fix_files": [],
+      "line": 221,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 2,
+      "path": "source/toleo/internal/release/open.go",
+      "reason": "",
+      "severity": "GREEN"
+    },
+    {
+      "category": "correctness",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "b8ae4270b417",
+      "fix_files": [],
+      "line": 276,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 2,
+      "path": "source/toleo/internal/statuscmd/status.go",
+      "reason": "",
+      "severity": "GREEN"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "04caff884c4e64b976c09cd12d47ed4b9ce4e602",
-    "pass": 2,
-    "review_base": "8b2b67e9896233480717a3b3130d350e72f4621c",
-    "started": "2026-12-29T01:09:42Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "931241a060dae7d766b72c1b089dd58e3af2f3ba",
   "phase": "pr",
   "steps": [
@@ -272,6 +552,33 @@
       ],
       "pass": 1,
       "recorded": "2026-12-29T01:09:05Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "e4fca56ad176f99d2cf64f5553b5312d6ba7a50a",
+        "19229a1d18658c1b62b5906923dfa9a4bb8c0b65",
+        "5e5616abad452cdff7481e03cb201eb1e8112e3b",
+        "b349c5179e3b137eb74e798eaaca6f243a073748"
+      ],
+      "fingerprints": [
+        "16979824a467",
+        "76c997876e8f",
+        "b2f6775fe4f6",
+        "f3a3900febfe"
+      ],
+      "head_after": "b349c5179e3b137eb74e798eaaca6f243a073748",
+      "head_before": "04caff884c4e64b976c09cd12d47ed4b9ce4e602",
+      "other_commits": [
+        {
+          "commit": "b349c5179e3b137eb74e798eaaca6f243a073748",
+          "reason": "brings decide under the complexity limit lydite gates"
+        }
+      ],
+      "pass": 2,
+      "recorded": "2026-12-29T01:36:29Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
