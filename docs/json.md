@@ -138,7 +138,7 @@ Each module:
 | `level` | integer | The dependency level, `-1` when a dependency cycle leaves the workspace without levels. |
 | `changed` | boolean | The module has commits of its own since its latest release. |
 | `cascade` | boolean | A `bump_on` dependency's release forces a release. |
-| `affected_by` | list of string | The changed modules the module reaches through requires. It is empty for a `cascade` that only a promotion causes. |
+| `affected_by` | list of string | The changed modules the module reaches through requires. It names every changed one, whether or not it causes a `cascade`: a `cascade` that a promotion causes has the promoted module's name only when that module changed too. |
 | `commits` | list of commit | The module's own commits since its latest release, newest first. |
 
 Each commit: `sha`, `subject`, `type` (the Conventional Commit type, empty when the subject is not
