@@ -69,7 +69,7 @@ const (
 	StepShipContract = githubactions.CodeShipContract
 )
 
-// DefaultSkipReason is the reason recorded for a deselected changed module that
+// DefaultSkipReason is the reason recorded for a deselected changed, cascading or promoting module that
 // [Options.SkipReasons] gives none.
 const DefaultSkipReason = "deselected when preparing the release"
 
@@ -119,10 +119,13 @@ type Deps struct {
 
 // Options are the answers Prepare needs that the prompter does not ask for.
 type Options struct {
-	// SkipReasons maps the directory of a changed module to why it is left out of the
+	// SkipReasons maps the directory of a module to why it is left out of the
 	// release when it is deselected. A deselected module without an entry is recorded with
 	// [DefaultSkipReason].
 	SkipReasons map[string]string
+	// Beta releases in the beta channel: every releasing module gets a pre-release version,
+	// and a confirmed stable one is refused with the step [CodeUsage].
+	Beta bool
 	// Force lists the directories of the modules that release whether or not they changed.
 	// A forced module is always part of the release: the prompter is not asked whether to
 	// select it.
@@ -150,8 +153,8 @@ type Result struct {
 	// Releases are the modules that release, ordered by level, then directory. It is empty
 	// when nothing releases.
 	Releases []Release
-	// Skipped are the modules that do not release although they changed or cascade, ordered by
-	// directory.
+	// Skipped are the modules that do not release although they changed, cascade or are
+	// promoted, ordered by directory.
 	Skipped []planfile.Skip
 	// Unreleased are the direct dependents of a forced module that do not release with it,
 	// so they still require the version it replaces, ordered by dependent, then by forced
@@ -198,6 +201,7 @@ type Release struct {
 	Level int
 	// Reason is [planfile.ReasonChanged] for a module with commits of its own,
 	// [planfile.ReasonCascade] for one released because a bump_on dependency releases,
+	// [planfile.ReasonPromotion] for one released to make its beta stable,
 	// [planfile.ReasonOverride] for one released only because it was forced, and
 	// [planfile.ReasonJoined] for one released only because it joined.
 	Reason string
@@ -230,14 +234,19 @@ func (r Result) File() planfile.File {
 // The candidates are the modules the plan releases: those with commits of their own and
 // those a bump_on dependency cascades to. With no candidate, Prepare returns a Result
 // without releases and asks nothing. Otherwise the prompter selects among the candidates,
-// and every module that changed, or that a bump_on dependency's release cascades to, and
-// that does not release is recorded as skipped, whether it was deselected or lost its cascade.
+// and every module that changed, is promoted, or that a bump_on dependency's release cascades
+// to, and that does not release is recorded as skipped, whether it was deselected or lost its cascade.
+//
+// In the beta channel, [Options.Beta], every module that releases does so as a pre-release, and
+// the ship workflow check of [StepShipContract] runs on the suggested versions before the first
+// question. In the stable channel every module on a beta is a candidate too, which releases it as
+// stable, and is recorded as skipped when it is deselected.
 //
 // The selected modules are then visited in level order. A changed module releases. A
 // cascade module releases only when a module its bump_on names releases in this run, so
 // deselecting a dependency withdraws the cascade it caused, and the modules that cascade
 // does not reach are recorded as skipped, since the plan must cover every module that
-// changed or cascades at HEAD.
+// changed, cascades or is promoted at HEAD.
 //
 // A module the plan does not release, whose bump_on names one that releases only because it
 // joins or requires a migrated module, cascades too. The prompter is asked to select it alone,
@@ -246,18 +255,17 @@ func (r Result) File() planfile.File {
 // A module joins the release when a requirement of its on a releasing module does not admit
 // that module's version, as its language judges it through [language.Admits]. It releases
 // whether or not it changed, was selected or names the sibling in bump_on, and is never
-// recorded as skipped. Level order makes joining transitive. Its suggested version is the
-// plan's, else the next patch or its initial version. Packages that are no modules of their language do not release:
+// recorded as skipped. Level order makes joining transitive. Packages that are no modules of their language do not release:
 // the requirements of theirs that exclude a released version are listed in
 // [Result.UpdatedRanges].
 //
-// The suggested version of a releasing module becomes a pre-release when a sibling it joins
-// releases as one, or when a requirement of its, once pinned to a sibling's pre-release, needs
+// The suggested version of a releasing module is the plan's target. It becomes a pre-release in
+// the beta channel, when a sibling it joins releases as one, or when a requirement of its, once pinned to a sibling's pre-release, needs
 // one, as its language judges it through [language.RequiresPrerelease]: the guardrails refuse a
 // stable version there.
 //
 // Each releasing module's version is confirmed,
-// starting from the plan's suggestion, and must exceed its previous version without
+// starting from the suggestion, and must exceed its previous version without
 // entering a new major version of 2 or higher unless the module migrates to it. Its notes are
 // then edited, starting from notes generated from its commits and the releasing workspace
 // modules it requires.
@@ -306,7 +314,11 @@ func Prepare(deps Deps, opts Options) (Result, error) {
 		return Result{}, err
 	}
 
-	p := plan.ComputeForced(*ws, cfg, hist, version.Stable, force)
+	channel := version.Stable
+	if opts.Beta {
+		channel = version.Beta
+	}
+	p := plan.ComputeForced(*ws, cfg, hist, channel, force)
 	res := Result{Head: p.Head}
 	modules := byLevel(p)
 	var candidates []plan.Module
@@ -317,6 +329,16 @@ func Prepare(deps Deps, opts Options) (Result, error) {
 	}
 	if len(candidates) == 0 {
 		return res, nil
+	}
+	if opts.Beta {
+		// A ship workflow that cannot take the pre-releases makes every answer wasted.
+		suggestions := make([]Release, len(candidates))
+		for i, c := range candidates {
+			suggestions[i] = Release{Dir: c.Dir, Version: c.Next}
+		}
+		if err := checkShip(deps, ws, suggestions); err != nil {
+			return Result{}, err
+		}
 	}
 
 	var dirs []string
@@ -333,6 +355,7 @@ func Prepare(deps Deps, opts Options) (Result, error) {
 	}
 
 	d := newDecider(deps, cfg, ws)
+	d.beta = opts.Beta
 	if res.Releases, res.Skipped, err = d.decideAll(modules, chosen, opts.SkipReasons); err != nil {
 		return Result{}, err
 	}
@@ -419,6 +442,8 @@ type migrationConfirmer interface {
 type decider struct {
 	deps Deps
 	cfg  config.Config
+	// beta is [Options.Beta].
+	beta bool
 	// ws is the workspace as the migrations decided so far leave it, read from fsys.
 	ws *workspace.Workspace
 	// fsys is the working tree with the migrations decided so far applied.
@@ -447,7 +472,8 @@ func newDecider(deps Deps, cfg config.Config, ws *workspace.Workspace) *decider 
 }
 
 // decideAll visits modules, which are ordered by level, and returns the releases of those that
-// are selected, forced or joined, and the modules that changed or cascade and do not release.
+// are selected, forced or joined, and the modules that changed, cascade or are promoted and do
+// not release.
 // chosen are the directories the prompter selected, and skipReasons is [Options.SkipReasons].
 func (d *decider) decideAll(modules []plan.Module, chosen []string, skipReasons map[string]string) ([]Release, []planfile.Skip, error) {
 	var releases []Release
@@ -474,7 +500,7 @@ func (d *decider) decideAll(modules []plan.Module, chosen []string, skipReasons 
 		switch {
 		case len(joined) > 0, forced, c.Forced:
 		case !slices.Contains(chosen, c.Dir):
-			if c.Changed || c.Cascade {
+			if c.Changed || c.Cascade || c.Promotes {
 				skipped = append(skipped, planfile.Skip{Path: c.Dir, Reason: cmp.Or(skipReasons[c.Dir], DefaultSkipReason)})
 			}
 			continue
@@ -634,6 +660,8 @@ func (d *decider) decide(pm plan.Module, joined []Dependent) (Release, bool, err
 		rel.Reason = planfile.ReasonChanged
 	case len(cascadeFrom) > 0 || isForced:
 		rel.Reason = planfile.ReasonCascade
+	case pm.Promotes:
+		rel.Reason = planfile.ReasonPromotion
 	case pm.Forced:
 		rel.Reason = planfile.ReasonOverride
 	case len(joined) > 0:
@@ -642,11 +670,22 @@ func (d *decider) decide(pm plan.Module, joined []Dependent) (Release, bool, err
 		return Release{}, false, nil
 	}
 
-	reasons := make([]string, 0, len(pm.Commits)+len(cascadeFrom)+len(forced))
+	// A promotion releases everything since the last stable version, not only what changed
+	// since the beta.
+	listed := pm.Commits
+	if pm.Promotes {
+		listed = pm.SinceStable
+	}
+	reasons := make([]string, 0, len(listed)+len(cascadeFrom)+len(forced))
+	for _, c := range listed {
+		reasons = append(reasons, c.Subject)
+	}
+	if pm.Promotes {
+		reasons = append(reasons, "promotes "+pm.Current)
+	}
 	msgs := make([]commits.Message, len(pm.Commits))
 	shas := make([]string, len(pm.Commits))
 	for i, c := range pm.Commits {
-		reasons = append(reasons, c.Subject)
 		msgs[i] = commits.Parse(c.Subject, c.Body)
 		shas[i] = c.SHA
 	}
@@ -659,12 +698,23 @@ func (d *decider) decide(pm plan.Module, joined []Dependent) (Release, bool, err
 		reasons = append(reasons, "forced with --force")
 	}
 
-	v, err := d.deps.Prompter.ConfirmVersion(pm.Dir, current, suggested, reasons)
+	v, err := d.deps.Prompter.ConfirmVersion(pm.Dir, prompt.Version{
+		Current:   current,
+		Stable:    cmp.Or(pm.Stable, untaggedBase),
+		Floor:     version.Core(pm.Current),
+		Suggested: suggested,
+		Beta:      d.beta,
+	}, reasons)
 	if err != nil {
 		return Release{}, false, &Error{Step: StepPrompt, Err: err}
 	}
 	if err := version.Validate(current, v); err != nil {
 		return Release{}, false, &Error{Step: StepVersion, Err: fmt.Errorf("version of %s: %w", pm.Dir, err)}
+	}
+	if d.beta && version.Channel(v) != version.Beta {
+		return Release{}, false, &Error{Step: CodeUsage, Err: fmt.Errorf(
+			"version of %s: %s is stable and --beta releases pre-releases only: pass one such as %s, or release without --beta",
+			pm.Dir, v, suggested)}
 	}
 	// A valid version's major is "v" followed by digits.
 	to, _ := strconv.Atoi(strings.TrimPrefix(semver.Major(v), "v"))
@@ -682,7 +732,7 @@ func (d *decider) decide(pm plan.Module, joined []Dependent) (Release, bool, err
 	d.releasing[pm.Dir] = v
 
 	section := notes.Generate(v, d.date, msgs, shas)
-	if pm.Forced && !pm.Changed {
+	if pm.Forced && !pm.Changed && !pm.Promotes {
 		line := "- Forced release"
 		if pm.Current != "" {
 			line += "; no changes since " + pm.Current
@@ -700,30 +750,25 @@ func (d *decider) decide(pm plan.Module, joined []Dependent) (Release, bool, err
 	return rel, true, nil
 }
 
-// suggest returns the version proposed for pm, whose module is m, which the requirements of
+// suggest returns the version proposed for pm, whose module is m and which the requirements of
 // joined make join the release and which cascaded reports a bump_on dependency's release
-// cascades to.
+// cascades to: the plan's target, or its next pre-release.
 func (d *decider) suggest(pm plan.Module, m *workspace.Module, joined []Dependent, cascaded bool) (string, error) {
-	suggested := pm.Next
-	switch {
-	case suggested != "":
-	case pm.Current == "" && (len(joined) > 0 || cascaded):
-		suggested = version.Initial(cmp.Or(m.Config.InitialVersion, d.cfg.Defaults.InitialVersion))
-	default:
-		// A module released only because of a dependency has no suggestion of its own. Its
-		// current version is a release tag or untaggedBase, both valid, so the patch bump
-		// cannot fail.
-		suggested, _ = version.Next(cmp.Or(pm.Current, untaggedBase), version.Patch)
+	target := pm.Target
+	// A module never released that only a migration makes release is suggested a patch of
+	// nothing rather than its initial version.
+	if pm.Current == "" && pm.Next == "" && len(joined) == 0 && !cascaded {
+		target = "v0.0.1"
 	}
-	beta := slices.ContainsFunc(joined, func(j Dependent) bool { return version.Channel(d.releasing[j.Requires]) == version.Beta })
+	beta := d.beta || slices.ContainsFunc(joined, func(j Dependent) bool { return version.Channel(d.releasing[j.Requires]) == version.Beta })
 	var err error
 	if !beta {
 		beta, err = d.requiresPrerelease(m)
 	}
 	if beta {
-		suggested = version.NextBeta(pm.Current, suggested)
+		return version.NextBeta(pm.Current, target), err
 	}
-	return suggested, err
+	return target, err
 }
 
 // unreleased returns the direct dependents of the forced modules, which always release, that

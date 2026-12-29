@@ -42,7 +42,7 @@ func TestInteractiveConfirmVersion(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			p, out := scripted(tc.input)
-			got, err := p.ConfirmVersion("libs/a", "v1.2.3", "v1.3.0", []string{"feat: a", "fix: b"})
+			got, err := p.ConfirmVersion("libs/a", released, []string{"feat: a", "fix: b"})
 			checkErr(t, err, tc.errHas)
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("error = %v, want %v", err, tc.wantErr)
@@ -56,6 +56,20 @@ func TestInteractiveConfirmVersion(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestInteractiveConfirmVersionOfABeta(t *testing.T) {
+	p, out := scripted("v1.2.0\nv1.2.0-rc.1\n")
+	v := Version{Current: "v1.2.0-beta.2", Stable: "v1.1.0", Floor: "v1.2.0", Suggested: "v1.2.0-beta.3", Beta: true}
+	got, err := p.ConfirmVersion("libs/a", v, nil)
+	if err != nil || got != "v1.2.0-rc.1" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	for _, s := range []string{"(current v1.2.0-beta.2, last stable v1.1.0)", "v1.2.0 is stable"} {
+		if !strings.Contains(out.String(), s) {
+			t.Errorf("output %q does not contain %q", out.String(), s)
+		}
 	}
 }
 
@@ -146,7 +160,7 @@ func TestInteractiveAnswersSuccessiveQuestionsFromOneInput(t *testing.T) {
 	if ok, err := p.Confirm("go?"); err != nil || !ok {
 		t.Fatalf("Confirm = %v, %v", ok, err)
 	}
-	if v, err := p.ConfirmVersion("libs/a", "v1.2.3", "v1.3.0", nil); err != nil || v != "v2.0.0" {
+	if v, err := p.ConfirmVersion("libs/a", released, nil); err != nil || v != "v2.0.0" {
 		t.Fatalf("ConfirmVersion = %q, %v", v, err)
 	}
 	mods, err := p.SelectModules("modules", []string{"libs/a", "libs/b"}, []string{"libs/a"})

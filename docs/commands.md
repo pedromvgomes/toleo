@@ -150,6 +150,14 @@ the one already open. With `--no-pr` it writes the release to the working tree i
 the commit to the caller. With `--dry-run` it prints the plan, the diff of every file, the commit and
 the pull request instead of changing anything.
 
+With `--beta` every releasing module gets the next beta, such as `1.2.0-beta.1` and then
+`1.2.0-beta.2`, computed from every commit since its last stable version. The modules that release
+are those changed since their latest release, and the ones cascading, joining or forced. A release
+without `--beta` also promotes every module on a beta to stable, changed or not, with the reason
+`promotion`. A `--bump` keyword counts from the last stable version, and never leads below the
+version the latest beta leads to. A stable version given to a `--beta` run is refused with the code
+`usage`, and so is `--beta` with a `--base` other than the default branch of `origin`.
+
 A version entering a major version of 2 or higher moves the module to the path of that major and
 rewrites its dependents once confirmed, or with `--migrate` ([versioning](versioning.md#major-migrations)).
 
@@ -180,6 +188,7 @@ toleo release --no-pr --yes
 
 | Flag | Meaning |
 |---|---|
+| `--beta` | Release the next beta of each module instead of a stable version. |
 | `--base` | The branch the release pull request merges into. The default branch of `origin` when unset. |
 | `--bump` | Versions as `module=major\|minor\|patch\|vX.Y.Z`, comma-separated. |
 | `--skip` | Modules to leave out of the release, comma-separated. |

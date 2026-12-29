@@ -170,10 +170,9 @@ func checkWorkspace(fsys fs.FS, cfg config.Config, force []string) error {
 // empty, once it is checked out and matches its remote-tracking branch.
 func checkBase(g git.Git, base string) (string, error) {
 	if base == "" {
-		b, err := g.DefaultBranch(Remote)
+		b, err := defaultBranch(g)
 		if err != nil {
-			return "", &Error{Step: StepBase, Err: fmt.Errorf(
-				"the default branch of %s is unknown: pass --base, or run `git remote set-head %s --auto`: %w", Remote, Remote, err)}
+			return "", err
 		}
 		base = b
 	}
@@ -205,6 +204,28 @@ func checkBase(g git.Git, base string) (string, error) {
 			"%s has commits %s does not: push them before releasing", base, upstream)}
 	}
 	return base, nil
+}
+
+// defaultBranch returns the default branch of [Remote].
+func defaultBranch(g git.Git) (string, error) {
+	b, err := g.DefaultBranch(Remote)
+	if err != nil {
+		return "", &Error{Step: StepBase, Err: fmt.Errorf(
+			"the default branch of %s is unknown: pass --base, or run `git remote set-head %s --auto`: %w", Remote, Remote, err)}
+	}
+	return b, nil
+}
+
+// checkBetaBase refuses a beta release from a base other than the default branch of [Remote].
+func checkBetaBase(g git.Git, base string) error {
+	def, err := defaultBranch(g)
+	if err != nil {
+		return err
+	}
+	if base != def {
+		return &Error{Step: CodeUsage, Err: fmt.Errorf("--beta releases from the default branch %s only, not from --base %s", def, base)}
+	}
+	return nil
 }
 
 // commitAndPush commits the written files on the release branch and force-pushes it.

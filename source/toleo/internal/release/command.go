@@ -40,6 +40,8 @@ const (
 // The flags of the command. --bump, --skip, --force, --migrate and --notes take a comma-separated list, because
 // a flag holds one value: --bump libs/a=minor,libs/b=v1.0.0.
 var (
+	// BetaFlag releases in the beta channel.
+	BetaFlag = spec.BoolFlag("beta", "release the next beta of each module instead of a stable version")
 	// NoPRFlag selects the mode that writes the release to the working tree and opens no
 	// pull request.
 	NoPRFlag = spec.BoolFlag("no-pr", "write the release to the working tree without opening a pull request")
@@ -69,8 +71,8 @@ type Report struct {
 	// Releases are ordered by level, then directory. It is empty, never null, when nothing
 	// releases.
 	Releases []ReportRelease `json:"releases"`
-	// Skipped are the modules that do not release although they changed or cascade, ordered by
-	// directory. It is empty, never null, when there are none.
+	// Skipped are the modules that do not release although they changed, cascade or are
+	// promoted, ordered by directory. It is empty, never null, when there are none.
 	Skipped []ReportSkip `json:"skipped"`
 	// UnreleasedDependents are the direct dependents of a forced module that do not release
 	// with it, so they still require the version it replaces. It is empty, never null, when
@@ -120,7 +122,8 @@ type ReportRelease struct {
 	Level        int    `json:"level"`
 	// Tree is the git tree hash of the module directory in the release commit.
 	Tree string `json:"tree"`
-	// Reason is "changed", "cascade", "override", the reason of a module released only
+	// Reason is "changed", "cascade", "promotion", the reason of a module released only to make
+	// its beta stable, "override", the reason of a module released only
 	// because it was forced, or "joined", the reason of a module released only because a
 	// requirement of its excludes a sibling's new version.
 	Reason string `json:"reason"`
@@ -140,7 +143,7 @@ type ReportDependent struct {
 	Version string `json:"version"`
 }
 
-// ReportSkip is a module left out of the release although it changed or cascades.
+// ReportSkip is a module left out of the release although it changed, cascades or is promoted.
 type ReportSkip struct {
 	Path   string `json:"path"`
 	Reason string `json:"reason"`
@@ -199,6 +202,11 @@ func Command(d CommandDeps) *spec.Command {
 			"authenticates.\n" +
 			"With --no-pr, write the release to the working tree instead and leave the commit\n" +
 			"to the caller.\n" +
+			"--beta releases the next beta of each module that changed since its latest\n" +
+			"release, such as 1.2.0-beta.1, computed from the last stable version. A release\n" +
+			"without it promotes every module on a beta to stable, changed or not. --beta is\n" +
+			"refused with a --base other than the default branch of origin.\n" +
+			"A --bump keyword counts from the last stable version.\n" +
 			"--force releases the modules it names as a new patch version although they have\n" +
 			"no changes, which is the remedy for a released version that cannot be used.\n" +
 			"A module whose range excludes a sibling's new version joins the release, whatever\n" +
@@ -209,7 +217,7 @@ func Command(d CommandDeps) *spec.Command {
 			githubactions.ShipPath + " names a scaffold contract below 3.\n" +
 			"With --dry-run, print the plan, the diff of every file, the commit and the pull\n" +
 			"request instead of changing anything.",
-		Flags: []spec.Flag{NoPRFlag, BaseFlag, YesFlag, BumpFlag, SkipFlag, ForceFlag, MigrateFlag, NotesFlag, output.DryRunFlag, output.JSONFlag},
+		Flags: []spec.Flag{BetaFlag, NoPRFlag, BaseFlag, YesFlag, BumpFlag, SkipFlag, ForceFlag, MigrateFlag, NotesFlag, output.DryRunFlag, output.JSONFlag},
 		Run: func(_ context.Context, inv *spec.Invocation) error {
 			p := output.PrinterFor(inv)
 			rep, err := run(d, inv)
@@ -266,8 +274,15 @@ func run(d CommandDeps, inv *spec.Invocation) (Report, error) {
 		Write:    w.Write,
 	}
 	_, dry := fx.(*output.DryRun)
+	opts := Options{Force: force, Beta: BetaFlag.Get(inv)}
+	base := BaseFlag.Get(inv)
+	if opts.Beta && base != "" {
+		if err := checkBetaBase(deps.Git, base); err != nil {
+			return Report{}, classify(err)
+		}
+	}
 	if NoPRFlag.Get(inv) {
-		res, err := Prepare(deps, Options{Force: force})
+		res, err := Prepare(deps, opts)
 		if err != nil {
 			return Report{}, classify(err)
 		}
@@ -279,7 +294,7 @@ func run(d CommandDeps, inv *spec.Invocation) (Report, error) {
 		newForge = NewGitHub
 	}
 	gh := func() (forge.Forge, error) { return newForge(dir, runner, getenv) }
-	op, err := Open(OpenDeps{Deps: deps, Changes: w.Changes, Forge: gh, Effects: fx}, OpenOptions{Options: Options{Force: force}, Base: BaseFlag.Get(inv)})
+	op, err := Open(OpenDeps{Deps: deps, Changes: w.Changes, Forge: gh, Effects: fx}, OpenOptions{Options: opts, Base: base})
 	if err != nil {
 		return Report{}, classify(err)
 	}

@@ -1,6 +1,6 @@
 // Package planfile defines the release plan a release pull request carries at
 // .toleo/release.yaml: the modules to release, their versions and levels,
-// the modules left out although they changed or cascade, and the files the
+// the modules left out although they changed, cascade or are promoted, and the files the
 // release writes outside the modules it releases.
 //
 // [Read] and [Parse] parse the file, [Validate] checks it against a workspace, and
@@ -37,6 +37,8 @@ const (
 	ReasonChanged = "changed"
 	// ReasonCascade marks a module released because a dependency was.
 	ReasonCascade = "cascade"
+	// ReasonPromotion marks a module released only to make its beta stable.
+	ReasonPromotion = "promotion"
 	// ReasonOverride marks a module released only because it was forced with --force.
 	ReasonOverride = "override"
 	// ReasonJoined marks a module released only because its requirement on a released
@@ -70,12 +72,13 @@ type Release struct {
 	// Tree is the git tree hash of the module directory in the release
 	// commit's tree.
 	Tree string `yaml:"tree"`
-	// Reason is one of [ReasonChanged], [ReasonCascade], [ReasonOverride] and
-	// [ReasonJoined].
+	// Reason is one of [ReasonChanged], [ReasonCascade], [ReasonPromotion],
+	// [ReasonOverride] and [ReasonJoined].
 	Reason string `yaml:"reason"`
 }
 
-// Skip is a module left out of the release although it changed or cascades.
+// Skip is a module left out of the release although it changed, cascades or is
+// promoted.
 type Skip struct {
 	// Path is the module directory, relative to the repository root.
 	Path string `yaml:"path"`
@@ -222,9 +225,9 @@ func Validate(f File, ws *workspace.Workspace) error {
 		}
 
 		switch r.Reason {
-		case ReasonChanged, ReasonCascade, ReasonOverride, ReasonJoined:
+		case ReasonChanged, ReasonCascade, ReasonPromotion, ReasonOverride, ReasonJoined:
 		default:
-			errs = append(errs, fmt.Errorf("%s: reason %q is not one of changed, cascade, override, joined", at, r.Reason))
+			errs = append(errs, fmt.Errorf("%s: reason %q is not one of changed, cascade, promotion, override, joined", at, r.Reason))
 		}
 	}
 

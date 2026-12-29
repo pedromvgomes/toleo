@@ -38,21 +38,27 @@ func NewScripted(answers ScriptedAnswers, readFile func(string) ([]byte, error))
 	return &Scripted{answers: answers, readFile: readFile}
 }
 
-// ConfirmVersion applies the module's --bump answer to current, or returns suggested under Yes.
-func (s *Scripted) ConfirmVersion(module, current, suggested string, _ []string) (string, error) {
+// ConfirmVersion applies the module's --bump answer, or returns the suggestion under Yes. A
+// keyword counts from the last stable version, never leading below the floor, and gives the
+// next pre-release of that version when v.Beta.
+func (s *Scripted) ConfirmVersion(module string, v Version, _ []string) (string, error) {
 	answer, ok := s.answers.Bump[module]
 	if !ok {
 		if s.answers.Yes {
-			return suggested, nil
+			return v.Suggested, nil
 		}
 		return "", fmt.Errorf("no answer for the version of %s: pass --bump %s=<minor|vX.Y.Z> or --yes", module, module)
 	}
 	for _, b := range []version.Bump{version.Patch, version.Minor, version.Major} {
 		if answer == b.String() {
-			return version.Next(current, b)
+			next, err := version.Target(v.Stable, v.Floor, b)
+			if err == nil && v.Beta {
+				next = version.NextBeta(v.Current, next)
+			}
+			return next, err
 		}
 	}
-	if err := version.Validate(current, answer); err != nil {
+	if err := version.Validate(v.Current, answer); err != nil {
 		return "", fmt.Errorf("--bump %s=%s: %w", module, answer, err)
 	}
 	return answer, nil

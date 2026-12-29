@@ -102,7 +102,8 @@ type fake struct {
 	reasons  map[string][]string
 }
 
-func (f *fake) ConfirmVersion(module, current, suggested string, reasons []string) (string, error) {
+func (f *fake) ConfirmVersion(module string, v prompt.Version, reasons []string) (string, error) {
+	current, suggested := v.Current, v.Suggested
 	f.asked = append(f.asked, "version "+module)
 	f.versions = append(f.versions, []string{module, current, suggested})
 	if f.reasons == nil {
@@ -689,7 +690,7 @@ func TestDecideReportsNoReleaseAlongsideAnError(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := newDecider(Deps{FS: fsys, Prompter: tc.p, Now: func() time.Time { return now }}, cfg, ws)
-			rel, ok, err := d.decide(plan.Module{Dir: "libs/a", Current: "v0.1.0", Next: "v0.2.0", Changed: true}, nil)
+			rel, ok, err := d.decide(plan.Module{Dir: "libs/a", Current: "v0.1.0", Target: "v0.2.0", Next: "v0.2.0", Changed: true}, nil)
 			var e *Error
 			if !errors.As(err, &e) || e.Step != tc.step {
 				t.Errorf("err = %v, want an *Error at step %q", err, tc.step)

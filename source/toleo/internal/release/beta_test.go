@@ -1,0 +1,214 @@
+package release
+
+import (
+	"reflect"
+	"slices"
+	"testing"
+	"testing/fstest"
+
+	"github.com/pedromvgomes/toleo/internal/config"
+	"github.com/pedromvgomes/toleo/internal/git/gittest"
+	"github.com/pedromvgomes/toleo/internal/planfile"
+	"github.com/pedromvgomes/toleo/internal/platform/githubactions"
+	"github.com/pedromvgomes/toleo/internal/workspace"
+)
+
+// merge commits the release pull request of res in g and tags every release on it.
+func merge(g *gittest.Fake, res Result) {
+	files := []string{planfile.FileName}
+	for _, r := range res.Releases {
+		files = append(files, r.Dir+"/CHANGELOG.md")
+	}
+	g.AddCommit("chore(release): release", "", files...)
+	for _, r := range res.Releases {
+		g.AddTag(r.Dir+"/"+r.Version, "HEAD")
+	}
+}
+
+func TestBetasCountFromTheLastStableVersionAndAPlainReleasePromotesThem(t *testing.T) {
+	g := tagged()
+	g.AddCommit("chore: release 1.1.0", "", "libs/a/go.mod")
+	g.AddTag("libs/a/v1.1.0", "HEAD")
+
+	for _, step := range []struct {
+		commit string
+		beta   bool
+		want   []string
+	}{
+		{"feat: add x", true, []string{"libs/a@v1.2.0-beta.1/changed", "libs/b@v0.1.1-beta.1/cascade", "libs/c@v0.1.1-beta.1/cascade"}},
+		{"fix: mend x", true, []string{"libs/a@v1.2.0-beta.2/changed", "libs/b@v0.1.1-beta.2/cascade", "libs/c@v0.1.1-beta.2/cascade"}},
+		{"", false, []string{"libs/a@v1.2.0/promotion", "libs/b@v0.1.1/cascade", "libs/c@v0.1.1/cascade"}},
+	} {
+		if step.commit != "" {
+			g.AddCommit(step.commit, "", "libs/a/a.go")
+		}
+		p := &fake{}
+		res, err := Prepare(deps(workspaceFiles(), g, p, &writes{}), Options{Beta: step.beta})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := dirs(res.Releases); !slices.Equal(got, step.want) {
+			t.Fatalf("after %q: releases %v, want %v", step.commit, got, step.want)
+		}
+		if !step.beta {
+			want := []string{"fix: mend x", "feat: add x", "promotes v1.2.0-beta.2"}
+			if got := p.reasons["libs/a"]; !slices.Equal(got, want) {
+				t.Errorf("reasons %q, want %q", got, want)
+			}
+			if err := planfile.Validate(withTrees(res.File()), mustWorkspace(t)); err != nil {
+				t.Errorf("plan: %v", err)
+			}
+		}
+		merge(g, res)
+	}
+}
+
+func TestAForcedPromotionIsAPromotionWithoutAForcedReleaseNote(t *testing.T) {
+	g := tagged()
+	g.AddCommit("feat: add x", "", "libs/d/d.go")
+	g.AddTag("libs/d/v0.2.0-beta.1", "HEAD")
+
+	res, err := Prepare(deps(workspaceFiles(), g, &fake{}, &writes{}), Options{Force: []string{"libs/d"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := dirs(res.Releases), []string{"libs/d@v0.2.0/promotion"}; !slices.Equal(got, want) {
+		t.Fatalf("releases %v, want %v", got, want)
+	}
+	if want := "## v0.2.0 - 2026-12-02\n"; res.Releases[0].Notes != want {
+		t.Errorf("notes %q, want %q", res.Releases[0].Notes, want)
+	}
+}
+
+func TestADeselectedPromotionIsRecordedAsSkipped(t *testing.T) {
+	g := tagged()
+	g.AddCommit("feat: add x", "", "libs/d/d.go")
+	g.AddTag("libs/d/v0.2.0-beta.1", "HEAD")
+	p := &fake{selectFn: func([]string) ([]string, error) { return nil, nil }}
+
+	res, err := Prepare(deps(workspaceFiles(), g, p, &writes{}), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []planfile.Skip{{Path: "libs/d", Reason: DefaultSkipReason}}; !reflect.DeepEqual(res.Skipped, want) || len(res.Releases) != 0 {
+		t.Errorf("skipped %v releases %v", res.Skipped, res.Releases)
+	}
+}
+
+func TestABetaWithNothingSinceTheLastOneReleasesNothing(t *testing.T) {
+	g := tagged()
+	g.AddCommit("feat: add x", "", "libs/d/d.go")
+	g.AddTag("libs/d/v0.2.0-beta.1", "HEAD")
+	p := &fake{}
+
+	res, err := Prepare(deps(workspaceFiles(), g, p, &writes{}), Options{Beta: true})
+	if err != nil || len(res.Releases) != 0 || len(p.asked) != 0 {
+		t.Errorf("releases %v, asked %v, error %v", res.Releases, p.asked, err)
+	}
+}
+
+func TestEveryModuleOfABetaRunIsSuggestedABeta(t *testing.T) {
+	// a changes and migrates, which pulls b, c and d in; d is forced as well.
+	g := tagged()
+	g.AddCommit("feat!: drop the old api", "", "libs/a/a.go")
+	res, err := Prepare(deps(migratingFiles(), g, versions(map[string]string{"libs/a": "v2.0.0-beta.1"}), &writes{}),
+		Options{Beta: true, Force: []string{"libs/d"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"libs/a@v2.0.0-beta.1/changed", "libs/b@v0.1.1-beta.1/cascade", "libs/d@v0.1.1-beta.1/cascade", "libs/c@v0.1.1-beta.1/cascade"}
+	if got := dirs(res.Releases); !slices.Equal(got, want) {
+		t.Errorf("releases %v, want %v", got, want)
+	}
+
+	res, err = Prepare(deps(workspaceFiles(), tagged(), &fake{}, &writes{}), Options{Beta: true, Force: []string{"libs/d"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := dirs(res.Releases), []string{"libs/d@v0.1.1-beta.1/override"}; !slices.Equal(got, want) {
+		t.Errorf("releases %v, want %v", got, want)
+	}
+
+	npm := npmTagged()
+	npm.AddCommit("feat: add x", "", "packages/a/a.ts")
+	res, err = Prepare(deps(npmFS(), npm, &fake{}, &writes{}), Options{Beta: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = []string{"packages/a@v1.2.0-beta.1/changed", "packages/b@v1.1.1-beta.1/joined", "packages/c@v1.1.1-beta.1/joined"}
+	if got := dirs(res.Releases); !slices.Equal(got, want) {
+		t.Errorf("releases %v, want %v", got, want)
+	}
+}
+
+func TestAStableVersionInABetaRunIsRefusedAsUsage(t *testing.T) {
+	g := tagged()
+	g.AddCommit("feat: add x", "", "libs/a/a.go")
+	w := &writes{}
+
+	_, err := Prepare(deps(workspaceFiles(), g, versions(map[string]string{"libs/a": "v0.2.0"}), w), Options{Beta: true})
+	if stepOf(err) != CodeUsage || len(w.calls) != 0 {
+		t.Errorf("error %v, writes %d", err, len(w.calls))
+	}
+}
+
+func TestABetaTheShipWorkflowCannotTakeIsRefusedBeforeAnyQuestion(t *testing.T) {
+	fsys := workspaceFiles()
+	fsys[githubactions.ShipPath] = &fstest.MapFile{Data: []byte(shipContract2)}
+	g := tagged()
+	g.AddCommit("feat: add x", "", "libs/a/a.go")
+	p := &fake{}
+
+	_, err := Prepare(deps(fsys, g, p, &writes{}), Options{Beta: true})
+	if stepOf(err) != StepShipContract || len(p.asked) != 0 {
+		t.Errorf("error %v, asked %v", err, p.asked)
+	}
+}
+
+func TestReleaseBetaIsRefusedFromABaseOtherThanTheDefaultBranch(t *testing.T) {
+	for _, args := range [][]string{{"--no-pr"}, {}} {
+		r, _, gh := prRepo(t)
+		got := executeWith(t, prDeps(r, gh), r.Path(), append([]string{"--beta", "--base", "old", "--yes", "--json"}, args...)...)
+		if got.code == 0 || errorCode(t, got.stdout) != CodeUsage {
+			t.Errorf("%v: %+v", args, got)
+		}
+		assertClean(t, r)
+		if len(gh.PRs()) != 0 {
+			t.Errorf("%v: pull requests %+v", args, gh.PRs())
+		}
+	}
+}
+
+func TestReleaseBetaFromTheDefaultBranchWritesBetas(t *testing.T) {
+	r, _, gh := prRepo(t)
+	got := executeWith(t, prDeps(r, gh), r.Path(), "--beta", "--base", "main", "--no-pr", "--yes", "--json")
+	if got.code != 0 {
+		t.Fatalf("%+v", got)
+	}
+	if rel := report(t, got.stdout).Releases[0]; rel.Version != "v0.2.0-beta.1" {
+		t.Errorf("release %+v", rel)
+	}
+}
+
+func TestReleaseBetaWithABaseNeedsAKnownDefaultBranch(t *testing.T) {
+	r := commandRepo(t)
+	got := executeIn(t, r.Path(), "--beta", "--base", "main", "--no-pr", "--yes", "--json")
+	if got.code == 0 || errorCode(t, got.stdout) != StepBase {
+		t.Errorf("%+v", got)
+	}
+	assertClean(t, r)
+}
+
+func mustWorkspace(t *testing.T) *workspace.Workspace {
+	t.Helper()
+	fsys := workspaceFiles()
+	cfg, err := config.Load(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := loadWorkspace(fsys, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ws
+}

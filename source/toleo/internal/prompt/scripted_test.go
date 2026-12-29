@@ -7,6 +7,9 @@ import (
 	"testing"
 )
 
+// released is the version question of a module at v1.2.3 that is not on a beta.
+var released = Version{Current: "v1.2.3", Stable: "v1.2.3", Floor: "v1.2.3", Suggested: "v1.3.0"}
+
 func TestScriptedConfirmVersion(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -25,12 +28,34 @@ func TestScriptedConfirmVersion(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := NewScripted(tc.answers, nil).ConfirmVersion("libs/a", "v1.2.3", "v1.3.0", nil)
+			got, err := NewScripted(tc.answers, nil).ConfirmVersion("libs/a", released, nil)
 			checkErr(t, err, tc.errHas)
 			if got != tc.want {
 				t.Errorf("got %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// A keyword counts from the last stable version and never leads below the floor.
+func TestScriptedConfirmVersionOfAModuleOnABeta(t *testing.T) {
+	for _, tc := range []struct {
+		answer string
+		beta   bool
+		want   string
+	}{
+		{"patch", false, "v1.2.0"},
+		{"minor", false, "v1.2.0"},
+		{"major", false, "v2.0.0"},
+		{"patch", true, "v1.2.0-beta.3"},
+		{"major", true, "v2.0.0-beta.1"},
+		{"v1.2.0-rc.1", true, "v1.2.0-rc.1"},
+	} {
+		v := Version{Current: "v1.2.0-beta.2", Stable: "v1.1.0", Floor: "v1.2.0", Suggested: "v1.2.0", Beta: tc.beta}
+		got, err := NewScripted(ScriptedAnswers{Bump: map[string]string{"libs/a": tc.answer}}, nil).ConfirmVersion("libs/a", v, nil)
+		if err != nil || got != tc.want {
+			t.Errorf("%s, beta %v: got %q, %v; want %q", tc.answer, tc.beta, got, err, tc.want)
+		}
 	}
 }
 

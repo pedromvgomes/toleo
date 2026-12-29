@@ -40,21 +40,33 @@ func NewInteractive(in io.Reader, out io.Writer, accessible bool) *Interactive {
 	return i
 }
 
-// ConfirmVersion asks for the version of module, offering suggested and listing the reasons for
-// it. An answer must be a version greater than current; an empty answer accepts suggested.
-func (i *Interactive) ConfirmVersion(module, current, suggested string, reasons []string) (string, error) {
-	answer := suggested
+// ConfirmVersion asks for the version of module, offering the suggestion and listing the
+// reasons for it. An answer must be a version greater than the current one, and a pre-release
+// when v.Beta; an empty answer accepts the suggestion.
+func (i *Interactive) ConfirmVersion(module string, v Version, reasons []string) (string, error) {
+	title := fmt.Sprintf("Version of %s (current %s)", module, v.Current)
+	if v.Stable != v.Current {
+		title = fmt.Sprintf("Version of %s (current %s, last stable %s)", module, v.Current, v.Stable)
+	}
+	answer := v.Suggested
 	input := huh.NewInput().
-		Title(fmt.Sprintf("Version of %s (current %s)", module, current)).
+		Title(title).
 		Description(strings.Join(reasons, "\n")).
 		Value(&answer).
 		Validate(func(s string) error {
-			return version.Validate(current, cmp.Or(strings.TrimSpace(s), suggested))
+			s = cmp.Or(strings.TrimSpace(s), v.Suggested)
+			if err := version.Validate(v.Current, s); err != nil {
+				return err
+			}
+			if v.Beta && version.Channel(s) != version.Beta {
+				return fmt.Errorf("%s is stable: a beta release needs a pre-release such as %s", s, v.Suggested)
+			}
+			return nil
 		})
 	if err := i.run(input); err != nil {
 		return "", fmt.Errorf("version of %s: %w", module, err)
 	}
-	return cmp.Or(strings.TrimSpace(answer), suggested), nil
+	return cmp.Or(strings.TrimSpace(answer), v.Suggested), nil
 }
 
 // EditNotes asks for the release notes of module at version in a text area pre-filled with
