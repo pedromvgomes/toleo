@@ -4,6 +4,7 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -501,6 +502,53 @@ func TestAPackageInTheDirectoryOfAModuleOfAnotherLanguageHasItsRangeMovedAndList
 		if err != nil || len(changes) != 2 || changes[1].File != "package.json" ||
 			string(changes[1].After) != `{"workspaces":["a"],"devDependencies":{"a":"^2.0.0"}}` {
 			t.Errorf("%s: Pin = %+v, %v", lang, changes, err)
+		}
+	}
+}
+
+// A lockfile cannot record a version that the registry does not hold yet, so
+// the requirement of ui/x on lib/a stays while that of lib/b moves.
+func TestReleaseLeavesARequirementOnAPackageOfAnotherWorkspaceAlone(t *testing.T) {
+	const (
+		workspace = "packages: [\"*\"]\n"
+		envLock   = "---\nlockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    configDependencies: {}\n\n---\n"
+		libLock   = envLock + "importers:\n\n  a: {}\n\n  b:\n    dependencies:\n      a:\n        specifier: ^1.2.0\n        version: link:../a\n"
+		uiLock    = envLock + "importers:\n\n  x:\n    devDependencies:\n      a:\n        specifier: ^1.2.0\n        version: 1.2.0\n"
+	)
+	fsys := fstest.MapFS{
+		"lib/pnpm-workspace.yaml": {Data: []byte(workspace)},
+		"lib/pnpm-lock.yaml":      {Data: []byte(libLock)},
+		"lib/a/package.json":      {Data: []byte(`{"name":"a","version":"1.2.0"}`)},
+		"lib/b/package.json":      {Data: []byte(`{"name":"b","version":"1.2.0","dependencies":{"a":"^1.2.0"}}`)},
+		"ui/pnpm-workspace.yaml":  {Data: []byte(workspace)},
+		"ui/pnpm-lock.yaml":       {Data: []byte(uiLock)},
+		"ui/x/package.json":       {Data: []byte(`{"name":"x","version":"1.2.0","peerDependencies":{"a":"^1.2.0"},"devDependencies":{"a":"^1.2.0"}}`)},
+	}
+	units := []language.Unit{
+		{Dir: "lib/a", Name: "a", Version: "v1.3.0", Distribution: "registry"},
+		{Dir: "ui/x", Name: "x", Version: "v1.3.0", Distribution: "registry"},
+		{Dir: "lib/b", Name: "b", Version: "v1.3.0", Level: 1, Distribution: "registry"},
+	}
+	s, _ := Stages{}.Prepare(language.PrepareRequest{FS: fsys, Units: units})
+	changes, err := s.Pin(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage(fsys, changes)
+	changes, err = s.Seal(units, noTree{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage(fsys, changes)
+	for file, want := range map[string]string{
+		"lib/a/package.json": `{"name":"a","version":"1.3.0"}`,
+		"lib/b/package.json": `{"name":"b","version":"1.3.0","dependencies":{"a":"^1.3.0"}}`,
+		"ui/x/package.json":  `{"name":"x","version":"1.3.0","peerDependencies":{"a":"^1.2.0"},"devDependencies":{"a":"^1.2.0"}}`,
+		"lib/pnpm-lock.yaml": strings.Replace(libLock, "^1.2.0", "^1.3.0", 1),
+		"ui/pnpm-lock.yaml":  uiLock,
+	} {
+		if got := string(fsys[file].Data); got != want {
+			t.Errorf("%s =\n%s\nwant\n%s", file, got, want)
 		}
 	}
 }

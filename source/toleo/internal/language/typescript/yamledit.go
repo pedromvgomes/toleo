@@ -2,6 +2,8 @@ package typescript
 
 import (
 	"bytes"
+	"errors"
+	"io"
 	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
@@ -15,20 +17,26 @@ type yamlDoc struct {
 	top   *yaml.Node
 }
 
-// parseYAML reads the top-level mapping of data.
+// parseYAML reads the top-level mapping of the last document of data. A
+// pnpm-lock.yaml can hold two: the lock of pnpm itself, then the lock of the
+// workspace.
 func parseYAML(data []byte) (*yamlDoc, error) {
-	var root yaml.Node
-	if err := yaml.Unmarshal(data, &root); err != nil {
-		return nil, err
-	}
 	d := &yamlDoc{data: data, lines: []int{0}}
+	for dec := yaml.NewDecoder(bytes.NewReader(data)); ; {
+		var root yaml.Node
+		err := dec.Decode(&root)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		d.top = root.Content[0]
+	}
 	for i, b := range data {
 		if b == '\n' {
 			d.lines = append(d.lines, i+1)
 		}
-	}
-	if len(root.Content) > 0 {
-		d.top = root.Content[0]
 	}
 	return d, nil
 }
