@@ -1,0 +1,17 @@
+{
+  "branch": "claude/epic-einstein-kdzyxg",
+  "created": "2026-12-29T00:57:59Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "8b2b67e9896233480717a3b3130d350e72f4621c",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-29T00:57:59Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
