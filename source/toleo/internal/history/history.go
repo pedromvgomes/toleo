@@ -1,5 +1,5 @@
-// Package history gathers, for every workspace module, its latest release tag and the
-// commits made to it since, through the git.Git interface. It reads git and decides
+// Package history gathers, for every workspace module, its latest release tag, its last
+// stable one and the commits made to it since each, through the git.Git interface. It reads git and decides
 // nothing: what the commits mean for a module's next version is the plan's concern.
 package history
 
@@ -13,6 +13,7 @@ import (
 
 	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/planfile"
+	"github.com/pedromvgomes/toleo/internal/version"
 	"github.com/pedromvgomes/toleo/internal/workspace"
 )
 
@@ -84,10 +85,22 @@ type Module struct {
 	// several modules appears, with the same Files, in each of their histories. Only what
 	// [LeaveOutReleaseWrites] leaves out is missing from it.
 	Commits []git.Commit
+	// Stable and StableVersion are the module's last stable release. A module is on a
+	// beta when Version has a pre-release suffix, and then they name the highest tag
+	// without one within the major the name pins, or else of an earlier major; both are
+	// zero when there is none. For any other module they equal Latest and Version.
+	Stable        git.Tag
+	StableVersion string
+	// SinceStable are the commits made since the last stable release, in the form of
+	// Commits, which they equal for a module that is not on a beta. For one on a beta
+	// with no stable release they start where an untagged module's history does, and a
+	// commit that both touches the plan file and carries one of the module's pre-release
+	// tags, which is a beta's own release commit, is not among them.
+	SinceStable []git.Commit
 }
 
 // Collect gathers the history of every module in ws up to head. A module's history
-// starts after its latest release tag within its major. A module with none, whose name
+// since its latest release starts after its latest release tag within its major. A module with none, whose name
 // has moved to a new major, starts after the latest tag of an earlier major; an
 // untagged module's starts at its bootstrap_sha when one is configured, and otherwise
 // at the commit that added its manifest, or anything under its directory when its
@@ -120,20 +133,23 @@ func Collect(g git.Git, ws workspace.Workspace, head string) (History, error) {
 func LeaveOutReleaseWrites(g git.Git, h *History) error {
 	h.ReleaseWrites = map[string][]string{}
 	for _, m := range h.Modules {
-		for i, c := range m.Commits {
-			if !slices.Contains(c.Files, planfile.FileName) {
-				continue
-			}
-			if h.ReleaseWrites[c.SHA] == nil {
-				files, err := releaseWrites(g, c.SHA)
-				if err != nil {
-					return fmt.Errorf("release plan of commit %s: %w", c.SHA, err)
+		for _, list := range [][]git.Commit{m.Commits, m.SinceStable} {
+			for i, c := range list {
+				if !slices.Contains(c.Files, planfile.FileName) {
+					continue
 				}
-				h.ReleaseWrites[c.SHA] = files
+				if h.ReleaseWrites[c.SHA] == nil {
+					files, err := releaseWrites(g, c.SHA)
+					if err != nil {
+						return fmt.Errorf("release plan of commit %s: %w", c.SHA, err)
+					}
+					h.ReleaseWrites[c.SHA] = files
+				}
+				// The two lists may share a Files array, which DeleteFunc rewrites.
+				list[i].Files = slices.DeleteFunc(slices.Clone(c.Files), func(f string) bool {
+					return slices.Contains(h.ReleaseWrites[c.SHA], f)
+				})
 			}
-			m.Commits[i].Files = slices.DeleteFunc(c.Files, func(f string) bool {
-				return slices.Contains(h.ReleaseWrites[c.SHA], f)
-			})
 		}
 	}
 	return nil
@@ -184,32 +200,71 @@ func collectModule(g git.Git, m *workspace.Module, head string) (Module, error) 
 	hm.Latest, hm.Version = latest(tags, hm.TagPrefix, func(v string) bool { return pinned == 0 || withinMajor(v, major) })
 	earlier, earlierVersion := latest(tags, hm.TagPrefix, func(v string) bool { return pinned != 0 && semver.Compare(semver.Major(v), major) == -1 })
 
-	switch {
-	case hm.Version != "":
-		hm.Start, hm.StartKind = hm.Latest.Commit, FromTag
-	case earlierVersion != "":
-		hm.Start, hm.StartKind = earlier.Commit, FromTag
-	case m.Config.BootstrapSHA != "":
-		hm.Start, hm.StartKind = m.Config.BootstrapSHA, FromBootstrap
-	default:
-		if hm.Start, err = g.FirstCommitAdding(manifestOrDir(m)); err != nil {
-			return Module{}, err
-		}
-		hm.StartKind = FromGoMod
+	tag, tagged := hm.Latest, hm.Version
+	if tagged == "" {
+		tag, tagged = earlier, earlierVersion
 	}
-
-	paths := pathspec(m.Dir)
-	if hm.Commits, err = g.Log(hm.Start, head, paths); err != nil {
+	if hm.Start, hm.StartKind, err = start(g, m, tag, tagged); err != nil {
 		return Module{}, err
 	}
-	if hm.StartKind != FromTag {
-		own, err := g.Log("", startOnly(hm.Start), paths)
-		if err != nil {
-			return Module{}, err
-		}
-		hm.Commits = append(hm.Commits, own...)
+	if hm.Commits, err = commitsFrom(g, m, hm.Start, hm.StartKind, head); err != nil {
+		return Module{}, err
 	}
+
+	if hm.Version == "" || version.Channel(hm.Version) == version.Stable {
+		hm.Stable, hm.StableVersion, hm.SinceStable = hm.Latest, hm.Version, slices.Clone(hm.Commits)
+		return hm, nil
+	}
+	stable := func(v string) bool { return version.Channel(v) == version.Stable }
+	// The versions of the pinned major order above those of the earlier ones.
+	hm.Stable, hm.StableVersion = latest(tags, hm.TagPrefix, func(v string) bool {
+		return stable(v) && (pinned == 0 || semver.Compare(semver.Major(v), major) <= 0)
+	})
+	from, kind, err := start(g, m, hm.Stable, hm.StableVersion)
+	if err != nil {
+		return Module{}, err
+	}
+	if hm.SinceStable, err = commitsFrom(g, m, from, kind, head); err != nil {
+		return Module{}, err
+	}
+	betas := map[string]bool{}
+	for _, t := range tags {
+		if _, v := latest([]git.Tag{t}, hm.TagPrefix, func(v string) bool { return !stable(v) }); v != "" {
+			betas[t.Commit] = true
+		}
+	}
+	hm.SinceStable = slices.DeleteFunc(hm.SinceStable, func(c git.Commit) bool {
+		return betas[c.SHA] && slices.Contains(c.Files, planfile.FileName)
+	})
 	return hm, nil
+}
+
+// start is where a module's history starts: after tag, whose version is tagged, or,
+// when tagged is empty, where an untagged module's does.
+func start(g git.Git, m *workspace.Module, tag git.Tag, tagged string) (string, StartKind, error) {
+	switch {
+	case tagged != "":
+		return tag.Commit, FromTag, nil
+	case m.Config.BootstrapSHA != "":
+		return m.Config.BootstrapSHA, FromBootstrap, nil
+	}
+	sha, err := g.FirstCommitAdding(manifestOrDir(m))
+	return sha, FromGoMod, err
+}
+
+// commitsFrom returns the module's commits from the start commit from, of kind kind,
+// up to head, newest first.
+func commitsFrom(g git.Git, m *workspace.Module, from string, kind StartKind, head string) ([]git.Commit, error) {
+	paths := pathspec(m.Dir)
+	commits, err := g.Log(from, head, paths)
+	if err != nil || kind == FromTag {
+		return commits, err
+	}
+	own, err := g.Log("", startOnly(from), paths)
+	if err != nil {
+		return nil, err
+	}
+	return append(commits, own...), nil
 }
 
 // manifestOrDir is the path whose first commit starts the history of an untagged
