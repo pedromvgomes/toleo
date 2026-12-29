@@ -40,7 +40,7 @@ func NewScripted(answers ScriptedAnswers, readFile func(string) ([]byte, error))
 
 // ConfirmVersion applies the module's --bump answer, or returns the suggestion under Yes. A
 // keyword counts from the last stable version, never leading below the floor, and gives the
-// next pre-release of that version when v.Beta.
+// next free pre-release of that version when v.Beta.
 func (s *Scripted) ConfirmVersion(module string, v Version, _ []string) (string, error) {
 	answer, ok := s.answers.Bump[module]
 	if !ok {
@@ -53,7 +53,7 @@ func (s *Scripted) ConfirmVersion(module string, v Version, _ []string) (string,
 		if answer == b.String() {
 			next, err := version.Target(v.Stable, v.Floor, b)
 			if err == nil && v.Beta {
-				next = version.NextBeta(v.Current, next)
+				next = version.NextBeta(v.Current, next, v.Taken)
 			}
 			return next, err
 		}

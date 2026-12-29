@@ -1,7 +1,7 @@
 package release
 
 import (
-	"errors"
+	"io"
 	"reflect"
 	"slices"
 	"strings"
@@ -9,10 +9,12 @@ import (
 	"testing/fstest"
 
 	"github.com/pedromvgomes/toleo/internal/config"
+	"github.com/pedromvgomes/toleo/internal/forge/forgetest"
 	"github.com/pedromvgomes/toleo/internal/git/gittest"
 	"github.com/pedromvgomes/toleo/internal/plan"
 	"github.com/pedromvgomes/toleo/internal/planfile"
 	"github.com/pedromvgomes/toleo/internal/platform/githubactions"
+	"github.com/pedromvgomes/toleo/internal/prompt"
 	"github.com/pedromvgomes/toleo/internal/version"
 	"github.com/pedromvgomes/toleo/internal/workspace"
 )
@@ -434,26 +436,71 @@ func TestABetaDecisionOnAStableVersionReleasesNothing(t *testing.T) {
 	}
 }
 
-func TestAVersionTaggedOnAnotherBranchIsRefusedUntilAFreeOneIsTyped(t *testing.T) {
+// takenOnSide is prRepo with libs/a/v0.2.0-beta.1 tagged on a branch that main does not contain.
+func takenOnSide(t *testing.T) (*gittest.Repo, *forgetest.Fake) {
+	t.Helper()
 	r, _, gh := prRepo(t)
 	r.Run("checkout", "-q", "-b", "side")
 	r.Write("libs/a/side.go", "package a\n")
 	r.Commit("fix: mend the side", "libs/a")
 	r.Tag("libs/a/v0.2.0-beta.1")
 	r.Run("checkout", "-q", "main")
+	return r, gh
+}
 
-	got := executeWith(t, prDeps(r, gh), r.Path(), "--beta", "--no-pr", "--yes", "--json")
-	if got.code == 0 || errorCode(t, got.stdout) != StepVersion || !strings.Contains(got.stdout, "libs/a/v0.2.0-beta.1 is already tagged") {
-		t.Fatalf("taken version: %+v", got)
+func TestABetaSkipsAVersionTaggedOnAnotherBranch(t *testing.T) {
+	for _, args := range [][]string{nil, {"--bump", "libs/a=minor"}} {
+		r, gh := takenOnSide(t)
+		got := executeWith(t, prDeps(r, gh), r.Path(), append([]string{"--beta", "--no-pr", "--yes", "--json"}, args...)...)
+		if got.code != 0 {
+			t.Fatalf("%v: %+v", args, got)
+		}
+		if rel := report(t, got.stdout).Releases[0]; rel.Version != "v0.2.0-beta.2" || rel.Previous != "v0.1.0" {
+			t.Errorf("%v: release %+v, want v0.2.0-beta.2 after v0.1.0", args, rel)
+		}
+	}
+}
+
+func TestATypedVersionTaggedOnAnotherBranchIsRefused(t *testing.T) {
+	r, gh := takenOnSide(t)
+	got := executeWith(t, prDeps(r, gh), r.Path(), "--beta", "--no-pr", "--yes", "--json", "--bump", "libs/a=v0.2.0-beta.1")
+	if got.code == 0 || errorCode(t, got.stdout) != StepVersion ||
+		!strings.Contains(got.stdout, "libs/a/v0.2.0-beta.1 is already tagged: pass --bump libs/a=") {
+		t.Errorf("%+v", got)
 	}
 	assertClean(t, r)
+}
 
-	got = executeWith(t, prDeps(r, gh), r.Path(), "--beta", "--no-pr", "--yes", "--json", "--bump", "libs/a=v0.2.0-beta.2")
-	if got.code != 0 {
-		t.Fatalf("free version: %+v", got)
+func TestATakenAnswerAtThePromptIsAskedAgainAndKeepsTheEarlierAnswers(t *testing.T) {
+	g := tagged()
+	g.AddCommit("feat!: drop the old api", "", "libs/a/a.go", "libs/d/d.go")
+	g.AddTag("libs/d/v2.0.0", "HEAD")
+	p := prompt.NewInteractive(strings.NewReader(strings.Join([]string{
+		"0",                      // the preselected modules
+		"v0.3.0", "edited for a", // libs/a
+		"", "", // libs/b
+		"v2.0.0", "v0.4.0", "edited for d", // libs/d
+		"", "", // libs/c
+	}, "\n")+"\n"), io.Discard, true)
+
+	res, err := Prepare(deps(workspaceFiles(), g, p, &writes{}), Options{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if rel := report(t, got.stdout).Releases[0]; rel.Version != "v0.2.0-beta.2" {
-		t.Errorf("release %+v", rel)
+	got := map[string]string{}
+	for _, rel := range res.Releases {
+		got[rel.Dir] = rel.Version + " " + rel.Notes
+	}
+	if got["libs/a"] != "v0.3.0 edited for a" || got["libs/d"] != "v0.4.0 edited for d" {
+		t.Errorf("releases %q", got)
+	}
+}
+
+func TestATakenPreReleaseInitialVersionIsSkipped(t *testing.T) {
+	d := newDecider(deps(workspaceFiles(), tagged(), &fake{}, &writes{}), config.Config{}, mustWorkspace(t))
+	pm := plan.Module{Dir: "libs/a", Target: "v0.1.0-rc.1", Next: "v0.1.0-rc.2", Taken: []string{"v0.1.0-rc.1"}, Changed: true}
+	if v, err := d.suggest(pm, d.ws.Module(pm.Dir), nil, false); err != nil || v != "v0.1.0-rc.2" {
+		t.Errorf("suggest = %q, %v, want v0.1.0-rc.2", v, err)
 	}
 }
 
@@ -472,24 +519,13 @@ func TestATakenVersionIsRefusedBeforeItsMigration(t *testing.T) {
 }
 
 func TestADecisionThatCannotTakeItsVersionReleasesNothing(t *testing.T) {
-	for step, arrange := range map[string]func(*gittest.Fake){
-		StepVersion: func(g *gittest.Fake) { g.AddTag("libs/d/v0.1.1", "HEAD") },
-		StepGit:     func(g *gittest.Fake) { g.FailNext("Tags", errors.New("boom")) },
-	} {
-		g := tagged()
-		arrange(g)
-		d := newDecider(deps(workspaceFiles(), g, &fake{}, &writes{}), config.Config{}, mustWorkspace(t))
-		pm := plan.Module{Dir: "libs/d", Current: "v0.1.0", Target: "v0.1.1", Bump: version.Patch, Changed: true}
-		_, ok, err := d.decide(pm, nil)
-		if ok || stepOf(err) != step {
-			t.Errorf("decide = %v, %v, want false and step %s", ok, err, step)
-		}
-
-		g = tagged()
-		arrange(g)
-		d = newDecider(deps(workspaceFiles(), g, &fake{}, &writes{}), config.Config{}, mustWorkspace(t))
-		if v, err := d.confirmVersion(pm, d.ws.Module(pm.Dir), "v0.1.1", nil); v != "" || stepOf(err) != step {
-			t.Errorf("confirmVersion = %q, %v, want no version and step %s", v, err, step)
-		}
+	d := newDecider(deps(workspaceFiles(), tagged(), &fake{}, &writes{}), config.Config{}, mustWorkspace(t))
+	pm := plan.Module{Dir: "libs/d", Current: "v0.1.0", Target: "v0.1.1", Taken: []string{"v0.1.0", "v0.1.1"}, Bump: version.Patch, Changed: true}
+	_, ok, err := d.decide(pm, nil)
+	if ok || stepOf(err) != StepVersion {
+		t.Errorf("decide = %v, %v, want false and step %s", ok, err, StepVersion)
+	}
+	if v, err := d.confirmVersion(pm, d.ws.Module(pm.Dir), "v0.1.1", nil); v != "" || stepOf(err) != StepVersion {
+		t.Errorf("confirmVersion = %q, %v, want no version and step %s", v, err, StepVersion)
 	}
 }

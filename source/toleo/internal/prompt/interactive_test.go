@@ -73,6 +73,48 @@ func TestInteractiveConfirmVersionOfABeta(t *testing.T) {
 	}
 }
 
+func TestInteractiveAsksAgainForATakenVersion(t *testing.T) {
+	// An empty line accepts the suggestion, which is judged like a typed answer.
+	for _, taken := range []string{"v2.0.0", ""} {
+		p, out := scripted(taken + "\nv1.4.0\n")
+		v := Version{Current: "v1.2.3", Stable: "v1.2.3", Suggested: "v2.0.0", Taken: []string{"v1.2.3", "v2.0.0"}}
+		got, err := p.ConfirmVersion("libs/a", v, nil)
+		if err != nil || got != "v1.4.0" {
+			t.Errorf("%q: got %q, %v, want v1.4.0", taken, got, err)
+		}
+		if want := "v2.0.0 is already tagged: enter a version that is free"; !strings.Contains(out.String(), want) {
+			t.Errorf("%q: output %q does not contain %q", taken, out.String(), want)
+		}
+	}
+}
+
+func TestVersionCheck(t *testing.T) {
+	stable := Version{Current: "v1.2.0", Suggested: "v1.3.0", Taken: []string{"v1.2.0", "v1.3.0-beta.1", "v2.0.0"}}
+	beta := stable
+	beta.Beta, beta.Suggested = true, "v1.3.0-beta.2"
+	for _, c := range []struct {
+		v      Version
+		answer string
+		is     error
+		errHas string
+	}{
+		{stable, "v1.3.0", nil, ""},
+		{stable, "v1.3.0-beta.2", nil, ""},
+		{stable, "v1.2.0", nil, "is not greater than v1.2.0"},
+		{stable, "v2.0.0", ErrTaken, "v2.0.0 is already tagged"},
+		{stable, "v1.3.0-beta.1", ErrTaken, "v1.3.0-beta.1 is already tagged"},
+		{beta, "v1.3.0-beta.2", nil, ""},
+		{beta, "v1.3.0-beta.1", ErrTaken, "v1.3.0-beta.1 is already tagged"},
+		{beta, "v1.3.0", ErrStable, "v1.3.0 is stable: a beta release needs a pre-release such as v1.3.0-beta.2"},
+	} {
+		err := c.v.Check(c.answer)
+		checkErr(t, err, c.errHas)
+		if c.is != nil && !errors.Is(err, c.is) {
+			t.Errorf("Check(%q), beta %v = %v, want %v", c.answer, c.v.Beta, err, c.is)
+		}
+	}
+}
+
 func TestInteractiveEditNotes(t *testing.T) {
 	cases := []struct {
 		name    string

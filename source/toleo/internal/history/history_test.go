@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -1006,6 +1007,31 @@ func TestCollectIgnoresABetaWhoseCommitIsNotInTheHistoryOfHead(t *testing.T) {
 					m.Version, m.Start, m.StartKind, shas(m.Commits), tt.start, tt.commits)
 			}
 		})
+	}
+}
+
+func TestCollectListsEveryVersionTheTagsOfAModuleName(t *testing.T) {
+	r := gittest.NewRepo(t)
+	r.Write("go.mod", "module example.com/r\n")
+	r.Write("a/go.mod", "module example.com/r/a\n")
+	r.Commit("feat: add", ".")
+	for _, tag := range []string{"v0.1.0", "a/v1.0.0", "a/v1", "a/v2.0.0", "a/v1.1.0+meta", "a/vnext", "a/b/v3.0.0"} {
+		r.Tag(tag)
+	}
+	r.Run("checkout", "-q", "-b", "side")
+	r.Write("a/a.go", "package a\n")
+	r.Commit("feat: side", "a")
+	r.Tag("a/v1.1.0-beta.1")
+
+	h, err := Collect(r.Git(), workspace.Workspace{Modules: []*workspace.Module{module(".", "", ""), module("a", "a/", "")}}, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range [][]string{{"v0.1.0"}, {"v1", "v1.0.0", "v1.1.0+meta", "v1.1.0-beta.1", "v2.0.0"}} {
+		m := h.Modules[i]
+		if got := slices.Sorted(slices.Values(m.Taken)); !slices.Equal(got, want) {
+			t.Errorf("%s: Taken = %v, want %v", m.Dir, got, want)
+		}
 	}
 }
 

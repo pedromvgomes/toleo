@@ -48,6 +48,9 @@ type Module struct {
 	// Stable is the module's last stable version, empty when it has none. It equals Current
 	// unless the module is on a beta, that is, Current has a pre-release suffix.
 	Stable string
+	// Taken holds the versions the module's tags already name, those Current leaves out
+	// included: see [history.Module].
+	Taken []string
 	// Commits are the commits since Current that touch a file the module owns, newest
 	// first, in the order the history lists them.
 	Commits []git.Commit
@@ -79,7 +82,8 @@ type Module struct {
 	// reports.
 	Target string
 	// Next is the version the module would release as, empty when Bump is None: Target in
-	// the stable channel, and the next pre-release of Target in the beta channel.
+	// the stable channel, taken or not, and the next free pre-release of Target in the beta
+	// channel or when Target is itself a pre-release.
 	Next string
 	// MajorMigration is set when Next has a major version of 2 or more that differs from
 	// the module path's major; it is nil otherwise.
@@ -132,6 +136,7 @@ func ComputeForced(ws workspace.Workspace, cfg config.Config, hist history.Histo
 			Dir:         m.Dir,
 			Current:     hm.Version,
 			Stable:      hm.StableVersion,
+			Taken:       hm.Taken,
 			Commits:     owned(hm.Commits, m.Dir, owners),
 			SinceStable: owned(hm.SinceStable, m.Dir, owners),
 			Promotes:    channel == version.Stable && version.Channel(hm.Version) == version.Beta,
@@ -168,8 +173,8 @@ func ComputeForced(ws workspace.Workspace, cfg config.Config, hist history.Histo
 		e.Target = target(e, bump, cmp.Or(m.Config.InitialVersion, cfg.Defaults.InitialVersion))
 		if e.releases() {
 			e.Bump, e.Next = bump, e.Target
-			if channel == version.Beta && e.Target != "" {
-				e.Next = version.NextBeta(e.Current, e.Target)
+			if e.Target != "" && (channel == version.Beta || version.Channel(e.Target) == version.Beta) {
+				e.Next = version.NextBeta(e.Current, e.Target, e.Taken)
 			}
 		}
 		e.MajorMigration = migration(e.Next, m.Major())

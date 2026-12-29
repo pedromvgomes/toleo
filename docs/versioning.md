@@ -81,8 +81,11 @@ A plain release also **promotes** every module on a beta, changed or not, with t
 on its beta.
 
 A pre-release counts only where its commit is in the history being released, so a release from
-another `--base` branch neither promotes it nor builds on it. Its version stays taken: a release that
-would reuse it is refused with the code `version`, and `--bump <module>=<version>` names a free one.
+another `--base` branch neither promotes it nor builds on it. Its version stays taken, and the next
+beta skips it: with `v1.2.0-beta.1` tagged on another branch, `--beta` after `v1.1.0` gives
+`v1.2.0-beta.2`. A taken version that is typed, or a stable one that is suggested, is not skipped: at a
+prompt it is asked again, and from flags it is refused with the code `version`, where
+`--bump <module>=<version>` names a free one.
 
 The notes of a beta list the commits since the latest release. Those of a stable version list
 everything since the last stable one, and the beta sections stay in the `CHANGELOG.md`.

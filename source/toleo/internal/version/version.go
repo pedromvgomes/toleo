@@ -144,29 +144,37 @@ func Target(stable, floor string, b Bump) (string, error) {
 }
 
 // NextBeta returns the pre-release of target, a valid version, that follows latest, the latest
-// release, empty when there is none: <target>-beta.1, or target itself when it is a
-// pre-release already, when that orders above latest, and otherwise latest with its last
-// pre-release identifier incremented (v1.2.0-rc.1 becomes v1.2.0-rc.2), or with .1 appended
-// when that identifier is not a number. target orders above latest unless latest is a
-// pre-release. Build metadata is dropped.
-func NextBeta(latest, target string) string {
+// release, empty when there is none, and is not among taken: <target>-beta.1, or target itself
+// when it is a pre-release already, when that orders above latest, and otherwise latest with its
+// last pre-release identifier incremented (v1.2.0-rc.1 becomes v1.2.0-rc.2), or with .1 appended
+// when that identifier is not a number. A taken result is incremented the same way until it is
+// free. target orders above latest unless latest is a pre-release. Build metadata is dropped.
+func NextBeta(latest, target string, taken []string) string {
 	next := semver.Canonical(target)
 	if semver.Prerelease(next) == "" {
 		next += "-beta.1"
 	}
-	if semver.Compare(next, latest) > 0 {
-		return next
+	if semver.Compare(next, latest) <= 0 {
+		next = increment(semver.Canonical(latest))
 	}
-	latest = semver.Canonical(latest)
-	ids := strings.Split(semver.Prerelease(latest), ".")
+	for slices.Contains(taken, next) {
+		next = increment(next)
+	}
+	return next
+}
+
+// increment returns v, a canonical pre-release, with its last pre-release identifier
+// incremented, or with .1 appended when that identifier is not a number.
+func increment(v string) string {
+	ids := strings.Split(semver.Prerelease(v), ".")
 	last := strings.TrimPrefix(ids[len(ids)-1], "-")
 	// A hyphen is part of an identifier, so only one made of digits is a number, which may be
 	// too large for any integer type.
 	if last == "" || strings.Trim(last, "0123456789") != "" {
-		return latest + ".1"
+		return v + ".1"
 	}
 	n, _ := new(big.Int).SetString(last, 10)
-	return strings.TrimSuffix(latest, last) + n.Add(n, big.NewInt(1)).String()
+	return strings.TrimSuffix(v, last) + n.Add(n, big.NewInt(1)).String()
 }
 
 // Initial returns the first version of a module: initialVersion when set, DefaultInitial

@@ -691,7 +691,7 @@ func TestDecideReportsNoReleaseAlongsideAnError(t *testing.T) {
 		{"notes unanswered", &fake{notesFn: func(string, string, string) (string, error) { return "", boom }}, StepPrompt, "v0.2.0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := newDecider(Deps{FS: fsys, Git: tagged(), Prompter: tc.p, Now: func() time.Time { return now }}, cfg, ws)
+			d := newDecider(Deps{FS: fsys, Prompter: tc.p, Now: func() time.Time { return now }}, cfg, ws)
 			pm := plan.Module{Dir: "libs/a", Current: "v0.1.0", Target: "v0.2.0", Next: "v0.2.0", Changed: true}
 			if v, err := d.confirmVersion(pm, ws.Module(pm.Dir), "v0.2.0", nil); v != tc.confirmed || (err == nil) != (v != "") {
 				t.Errorf("confirmVersion = %q, %v, want %q", v, err, tc.confirmed)

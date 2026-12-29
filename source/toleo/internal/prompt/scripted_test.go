@@ -59,6 +59,14 @@ func TestScriptedConfirmVersionOfAModuleOnABeta(t *testing.T) {
 	}
 }
 
+func TestScriptedKeywordSkipsATakenPreRelease(t *testing.T) {
+	v := Version{Current: "v1.1.0", Stable: "v1.1.0", Floor: "v1.1.0", Beta: true, Taken: []string{"v1.2.0-beta.1"}}
+	got, err := NewScripted(ScriptedAnswers{Bump: map[string]string{"libs/a": "minor"}}, nil).ConfirmVersion("libs/a", v, nil)
+	if err != nil || got != "v1.2.0-beta.2" {
+		t.Errorf("got %q, %v, want v1.2.0-beta.2", got, err)
+	}
+}
+
 func TestScriptedEditNotes(t *testing.T) {
 	read := func(path string) ([]byte, error) {
 		if path == "missing.md" {

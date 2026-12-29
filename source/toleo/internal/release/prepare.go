@@ -741,36 +741,32 @@ func (d *decider) promptReasons(pm plan.Module, joined []Dependent, cascadeFrom 
 // confirmVersion asks for the version of pm, whose module is m, and returns the answer once it is
 // one the module can take.
 func (d *decider) confirmVersion(pm plan.Module, m *workspace.Module, suggested string, reasons []string) (string, error) {
-	current := cmp.Or(pm.Current, untaggedBase)
-	v, err := d.deps.Prompter.ConfirmVersion(pm.Dir, prompt.Version{
-		Current:   current,
+	question := prompt.Version{
+		Current:   cmp.Or(pm.Current, untaggedBase),
 		Stable:    cmp.Or(pm.Stable, untaggedBase),
 		Floor:     version.Core(pm.Current),
 		Suggested: suggested,
 		Beta:      d.beta,
-	}, reasons)
+		Taken:     pm.Taken,
+	}
+	v, err := d.deps.Prompter.ConfirmVersion(pm.Dir, question, reasons)
 	if err != nil {
 		return "", &Error{Step: StepPrompt, Err: err}
 	}
-	if err := version.Validate(current, v); err != nil {
-		return "", &Error{Step: StepVersion, Err: fmt.Errorf("version of %s: %w", pm.Dir, err)}
-	}
-	if d.beta && version.Channel(v) != version.Beta {
+	// An interactive prompter asks again for an answer Check refuses, so one that reaches here comes
+	// from flags.
+	err = question.Check(v)
+	switch {
+	case errors.Is(err, prompt.ErrStable):
 		return "", &Error{Step: CodeUsage, Err: fmt.Errorf(
 			"version of %s: %s is stable and --beta releases pre-releases only: pass one such as %s, or release without --beta",
 			pm.Dir, v, suggested)}
-	}
-	// History leaves out some tags, such as a pre-release of another branch, so one passes the checks
-	// above, and publishing the merged plan would refuse it as a whole.
-	tag := m.Config.TagPrefix + v
-	tags, err := d.deps.Git.Tags(m.Config.TagPrefix)
-	if err != nil {
-		return "", &Error{Step: StepGit, Err: err}
-	}
-	if slices.ContainsFunc(tags, func(t git.Tag) bool { return t.Name == tag }) {
+	case errors.Is(err, prompt.ErrTaken):
 		return "", &Error{Step: StepVersion, Err: fmt.Errorf(
 			"version of %s: %s is already tagged: pass --bump %s=<version> with a version that is free",
-			pm.Dir, tag, pm.Dir)}
+			pm.Dir, m.Config.TagPrefix+v, pm.Dir)}
+	case err != nil:
+		return "", &Error{Step: StepVersion, Err: fmt.Errorf("version of %s: %w", pm.Dir, err)}
 	}
 	return v, nil
 }
@@ -821,7 +817,7 @@ func (d *decider) notesSection(pm plan.Module, m *workspace.Module, v string, pr
 
 // suggest returns the version proposed for pm, whose module is m and which the requirements of
 // joined make join the release and which cascaded reports a bump_on dependency's release
-// cascades to: the plan's target, or its next pre-release.
+// cascades to: the plan's target, or its next free pre-release.
 func (d *decider) suggest(pm plan.Module, m *workspace.Module, joined []Dependent, cascaded bool) (string, error) {
 	target := pm.Target
 	// A module never released that only a migration makes release is suggested a patch of
@@ -829,13 +825,13 @@ func (d *decider) suggest(pm plan.Module, m *workspace.Module, joined []Dependen
 	if pm.Current == "" && pm.Next == "" && len(joined) == 0 && !cascaded {
 		target = "v0.0.1"
 	}
-	beta := d.beta || slices.ContainsFunc(joined, func(j Dependent) bool { return version.Channel(d.releasing[j.Requires]) == version.Beta })
+	beta := d.beta || version.Channel(target) == version.Beta || slices.ContainsFunc(joined, func(j Dependent) bool { return version.Channel(d.releasing[j.Requires]) == version.Beta })
 	var err error
 	if !beta {
 		beta, err = d.requiresPrerelease(m)
 	}
 	if beta {
-		return version.NextBeta(pm.Current, target), err
+		return version.NextBeta(pm.Current, target, pm.Taken), err
 	}
 	return target, err
 }

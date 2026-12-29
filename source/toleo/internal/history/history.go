@@ -76,6 +76,10 @@ type Module struct {
 	// Version is Latest's version, such as "v1.2.0" or "v1.3.0-rc.1", and empty when Latest
 	// is the zero Tag.
 	Version string
+	// Taken holds the versions the module's tags name, whatever their major and wherever
+	// their commits are: a release can take none of them, though Latest may leave them out.
+	// A tag that names a floating major or a version with build metadata is among them.
+	Taken []string
 	// Start is the SHA of the commit the history starts from; StartKind says how it was
 	// chosen and whether it is among Commits.
 	Start     string
@@ -221,6 +225,9 @@ func collectModule(g git.Git, m *workspace.Module, head string) (Module, error) 
 	stable := func(v string) bool { return version.Channel(v) == version.Stable }
 	betas := map[string]bool{}
 	for _, t := range tags {
+		if v := strings.TrimPrefix(t.Name, hm.TagPrefix); semver.IsValid(v) {
+			hm.Taken = append(hm.Taken, v)
+		}
 		if _, v := latest([]git.Tag{t}, hm.TagPrefix, func(v string) bool { return !stable(v) }); v != "" {
 			betas[t.Commit] = true
 		}

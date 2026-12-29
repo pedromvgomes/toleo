@@ -127,12 +127,13 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   that a proposed version is valid semver and greater than the current one, and `NeedsMigration`
   reports whether it enters a major of 2 or higher, which changes the module path. `Channel` is
   `Stable`, or `Beta` for a version with a pre-release suffix of any kind, `NextBeta` gives the
-  pre-release of a version that follows the latest release, and `StableAbove` reports whether a
+  pre-release of a version that follows the latest release and is not among the taken versions, and `StableAbove` reports whether a
   module's tag names a stable version higher than a given one. It does no I/O.
 - `internal/history` reads git through `git.Git`: `Collect` gives every workspace module its latest
   release tag within the major its name pins (a Go `/vN` path takes only vN tags; no suffix
   takes v0 and v1; major 0 takes any) and the commits since. A pre-release tag whose commit is not in
-  the history of the head is ignored, in any major; a stable one counts wherever it is. A module with none within its major
+  the history of the head is ignored, in any major; a stable one counts wherever it is. `Taken` holds
+  the versions of all the module's tags, the ignored ones and those of any major included. A module with none within its major
   starts after the latest tag of an earlier major, else at a bootstrap start or at the first commit
   adding its manifest (its directory when the language has none). It also gives the last stable tag,
   version and the commits since (`Stable`, `StableVersion`, `SinceStable`), which differ from the
@@ -162,7 +163,9 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   `blob` hash, except a lockfile, which has none. It does no git I/O.
 - `internal/prompt` asks the release questions through the `Prompter` interface (`ConfirmVersion`,
   `EditNotes`, `Confirm`, `SelectModules`). `ConfirmVersion` takes a `Version` (current, last stable,
-  floor, suggestion, and whether the answer has to be a pre-release). `New` returns the `huh`-based `Interactive` prompter when
+  floor, suggestion, whether the answer has to be a pre-release, and the taken versions), whose `Check` is
+  the one judge of an answer: `Interactive` asks again for what it refuses, and `release` turns its
+  error (`ErrStable`, `ErrTaken`) into a step. `New` returns the `huh`-based `Interactive` prompter when
   stdin is a terminal and `--yes` is not set, drawing on stderr so stdout carries only the result,
   and `Scripted` otherwise, which answers from `ScriptedAnswers` (flags) and errors naming the flag
   that would have answered a question it has no answer for. `Scripted` also has `ConfirmMigration`, found by a type assertion rather than declared on

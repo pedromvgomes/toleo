@@ -27,6 +27,7 @@ type mod struct {
 	bumpOn    []string
 	bumpOnAll bool
 	initial   string
+	taken     []string
 }
 
 // commit is a fixture commit; history fixtures list them newest first.
@@ -70,7 +71,7 @@ func build(t *testing.T, f fixture) (workspace.Workspace, config.Config, history
 			BumpOn:         config.BumpOn{All: m.bumpOnAll, Modules: m.bumpOn},
 			InitialVersion: m.initial,
 		})
-		hm := history.Module{Dir: m.dir, Version: m.version, StableVersion: m.version}
+		hm := history.Module{Dir: m.dir, Version: m.version, StableVersion: m.version, Taken: m.taken}
 		if version.Channel(m.version) == version.Beta {
 			hm.StableVersion = m.stable
 		}
@@ -547,6 +548,9 @@ func TestComputeForcedVersionsBetasAndPromotions(t *testing.T) {
 		{"a 0.x module on a typed beta of v1", mod{version: "v1.0.0-beta.1", stable: "v0.9.0"}, []commit{breaking}, false, "v1.0.0", "v1.0.0", "v1.0.0-beta.2"},
 		{"a release candidate with nothing new", mod{version: "v1.3.0-rc.1", stable: "v1.2.0", released: []string{"feat"}}, []commit{feat}, false, "v1.3.0", "v1.3.0", ""},
 		{"a feat after a release candidate", mod{version: "v1.3.0-rc.1", stable: "v1.2.0", released: []string{"fix"}}, []commit{feat, fix}, false, "v1.3.0", "v1.3.0", "v1.3.0-rc.2"},
+		{"a beta tagged outside the history", mod{version: "v1.1.0", taken: []string{"v1.1.0", "v1.2.0-beta.1"}}, []commit{feat}, false, "v1.2.0", "v1.2.0", "v1.2.0-beta.2"},
+		{"a taken stable version", mod{version: "v1.1.0", taken: []string{"v1.1.0", "v2.0.0"}}, []commit{breaking}, false, "v2.0.0", "v2.0.0", "v2.0.0-beta.1"},
+		{"a taken pre-release initial version", mod{initial: "v0.1.0-rc.1", taken: []string{"v0.1.0-rc.1"}}, []commit{feat}, false, "v0.1.0-rc.1", "v0.1.0-rc.2", "v0.1.0-rc.2"},
 		{"a forced stable module", mod{version: "v1.1.0"}, nil, true, "v1.1.1", "v1.1.1", "v1.1.1-beta.1"},
 		{"a forced beta", mod{version: "v1.2.0-beta.1", stable: "v1.1.0", released: []string{"feat"}}, []commit{feat}, true, "v1.2.0", "v1.2.0", "v1.2.0-beta.2"},
 		{"a commit of a nested module", mod{version: "v1.2.0-beta.1", stable: "v1.1.0", released: []string{"feat"}}, []commit{foreign, feat}, false, "v1.2.0", "v1.2.0", ""},
@@ -569,6 +573,21 @@ func TestComputeForcedVersionsBetasAndPromotions(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestComputeGivesNoBetaOfAnInvalidVersion(t *testing.T) {
+	ws, cfg, hist := build(t, fixture{mods: []mod{{dir: "libs/a", version: "bad"}}, commits: []commit{{"c1", "feat: a", []string{"libs/a/x.go"}}}})
+	if m := ComputeForced(ws, cfg, hist, version.Beta, nil).Modules[0]; m.Target != "" || m.Next != "" {
+		t.Errorf("Target = %q, Next = %q, want neither", m.Target, m.Next)
+	}
+}
+
+func TestComputeCarriesTheTakenVersions(t *testing.T) {
+	taken := []string{"v1.0.0", "v2.0.0"}
+	ws, cfg, hist := build(t, fixture{mods: []mod{{dir: "libs/a", version: "v1.0.0", taken: taken}}})
+	if got := Compute(ws, cfg, hist).Modules[0].Taken; !slices.Equal(got, taken) {
+		t.Errorf("Taken = %v, want %v", got, taken)
 	}
 }
 
