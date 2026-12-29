@@ -703,16 +703,123 @@
       "path": "source/toleo/internal/statuscmd/status.go",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "f8c9107490846f39a625e5eec9991b80d24eb99a",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/history/history.go:227-233",
+        "source/toleo/internal/prompt/prompt.go:52-66",
+        "source/toleo/internal/release/prepare.go:743-772"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 774,
+        "failure_scenario": "A pre-release tag libs/z/v0.2.0-beta.1 sits on a commit outside main's history, the state docs/versioning.md describes as 'Its version stays taken'. A maintainer runs `toleo release --beta` on main in a terminal. history.latestAt ignores that tag, so libs/z is suggested v0.2.0-beta.1. They confirm versions and edit notes for libs/a to libs/y, then press Enter on the suggestion for libs/z. The validator in prompt/interactive.go checks only version.Validate and the channel, so it accepts. confirmVersion then finds the tag and returns StepVersion, decideAll returns the error, and Prepare drops all earlier answers. Nothing is written and everything has to be entered again.",
+        "fingerprint": "b35cb89d7c79",
+        "issue": "A version that is already tagged is detected only after the prompter has accepted it, and it aborts the whole run. Neither the suggestion nor the interactive validator knows which versions are taken. An interactive release therefore offers a version it will always refuse, and the refusal discards every version and every edited release note already entered for earlier modules. The interactive prompt re-asks for its other invalid answers (not greater than current, or stable under --beta).",
+        "origin": "introduced",
+        "path": "source/toleo/internal/release/prepare.go",
+        "reviewed_head": "3b877b7a2303265d2e202cabe43a0b3f72297c7a",
+        "roots": [
+          5080956385
+        ],
+        "severity": "AMBER",
+        "start_line": 770,
+        "suggestion": "Read the module's tags before prompting and pass the taken versions in prompt.Version, so the interactive validator refuses a taken one and asks again. Keep the check after the answer for scripted runs."
+      },
+      "fingerprint": "b35cb89d7c79",
+      "fix_files": [
+        ".agentic-toolkit/repo.md",
+        "docs/versioning.md",
+        "source/toleo/internal/history/history.go",
+        "source/toleo/internal/history/history_test.go",
+        "source/toleo/internal/plan/plan.go",
+        "source/toleo/internal/plan/plan_test.go",
+        "source/toleo/internal/prompt/interactive.go",
+        "source/toleo/internal/prompt/interactive_test.go",
+        "source/toleo/internal/prompt/prompt.go",
+        "source/toleo/internal/prompt/scripted.go",
+        "source/toleo/internal/prompt/scripted_test.go",
+        "source/toleo/internal/release/beta_test.go",
+        "source/toleo/internal/release/prepare.go",
+        "source/toleo/internal/release/prepare_test.go",
+        "source/toleo/internal/version/version.go",
+        "source/toleo/internal/version/version_test.go"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "lands_on": {
+        "commit": "19229a1d18658c1b62b5906923dfa9a4bb8c0b65",
+        "fingerprints": [
+          "16979824a467"
+        ]
+      },
+      "line": 770,
+      "loses": "The maintainer of an interactive beta release loses every version and note already entered; an unattended one fails on toleo's own suggestion",
+      "needs": [
+        {
+          "condition": "A pre-release tag with the version toleo would suggest next sits on a commit outside the history being released",
+          "line": "source/toleo/internal/history/history.go:323"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 5,
+      "path": "source/toleo/internal/release/prepare.go",
+      "reachable_by": "docs/versioning.md:84",
+      "reason": "history discarded the names its tags had taken and a later check recovered them after the answer. history now reports them, NextBeta skips them, and one rule judges every answer, at the prompt and from flags; the later tag lookup is gone",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestATakenAnswerAtThePromptIsAskedAgainAndKeepsTheEarlierAnswers",
+      "tracked": null
+    },
+    {
+      "category": "correctness",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "54634f16eb6b",
+      "fix_files": [],
+      "line": 231,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 5,
+      "path": "source/toleo/internal/history/history.go",
+      "reason": "",
+      "severity": "GREEN"
+    },
+    {
+      "category": "performance",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "76c997876e8f",
+      "fix_files": [],
+      "line": 311,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 5,
+      "path": "source/toleo/internal/history/history.go",
+      "reason": "",
+      "severity": "GREEN"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "3b877b7a2303265d2e202cabe43a0b3f72297c7a",
-    "pass": 5,
-    "review_base": "a7419da86db4d9941fa09e8ed4e37598ca6289d5",
-    "started": "2026-12-29T01:51:54Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "931241a060dae7d766b72c1b089dd58e3af2f3ba",
   "phase": "pr",
   "steps": [
@@ -803,6 +910,21 @@
       "head_before": "a7419da86db4d9941fa09e8ed4e37598ca6289d5",
       "pass": 4,
       "recorded": "2026-12-29T01:51:42Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "f8c9107490846f39a625e5eec9991b80d24eb99a"
+      ],
+      "fingerprints": [
+        "b35cb89d7c79"
+      ],
+      "head_after": "f8c9107490846f39a625e5eec9991b80d24eb99a",
+      "head_before": "3b877b7a2303265d2e202cabe43a0b3f72297c7a",
+      "pass": 5,
+      "recorded": "2026-12-29T02:04:21Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
