@@ -522,12 +522,21 @@
       "path": "source/toleo/internal/statuscmd/status.go",
       "reason": "",
       "severity": "GREEN"
-    }
-  ],
-  "max": 5,
-  "open": {
-    "findings": {
-      "45a4bdc41862": {
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "a7419da86db4d9941fa09e8ed4e37598ca6289d5",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/history/history.go:236-262",
+        "source/toleo/internal/release/prepare.go:780-786",
+        "docs/versioning.md:87-88"
+      ],
+      "finding": {
         "category": "correctness",
         "end_line": 239,
         "failure_scenario": "A Go module is tagged v1.4.0. A `feat: X` lands and `toleo release --beta` tags v1.5.0-beta.1. A maintainer then changes the go.mod path to /v2 by hand in an ordinary commit. In collectModule pinned is 2, so Latest and Version are empty, and the earlier-major latestAt returns v1.5.0-beta.1 as the start. Version is empty, so line 236 returns with SinceStable equal to the commits after v1.5.0-beta.1 and StableVersion empty. `toleo release --bump libs/a=v2.0.0 --yes` then has Promotes false and lists only pm.Commits, so the v2.0.0 changelog and GitHub Release never mention `feat: X`. When toleo does the migration itself, the pinned major is still 1 at collection and the notes are complete. No in-tree trigger beyond a hand-edited module path was found.",
@@ -542,45 +551,75 @@
         "severity": "AMBER",
         "start_line": 236,
         "suggestion": "When Version is empty and the chosen start tag is a pre-release of an earlier major, look up the highest stable tag of the earlier majors and collect SinceStable from it. Have the notes of a stable version use SinceStable in that case too."
-      }
-    },
-    "head": "7a5ac1151fff310ae1bd804e407762855c4cdb82",
-    "locks": {
-      "45a4bdc41862": {
-        "category": "correctness",
-        "finding": "yes",
-        "needs": "The module path was moved to the new major in an ordinary commit instead of by toleo's own migration (docs/versioning.md:313)",
-        "not_dismissed": "yes",
-        "origin": "introduced",
-        "severity": "AMBER"
       },
-      "67e1b7e334c2": {
-        "category": "correctness",
-        "finding": "yes",
-        "origin": "introduced",
-        "severity": "GREEN"
-      },
-      "821f2e76b321": {
-        "category": "correctness",
-        "finding": "yes",
-        "origin": "introduced",
-        "severity": "GREEN"
-      }
+      "fingerprint": "45a4bdc41862",
+      "fix_files": [
+        "source/toleo/internal/history/history.go",
+        "source/toleo/internal/history/history_test.go",
+        "source/toleo/internal/release/prepare.go",
+        "source/toleo/internal/release/beta_test.go"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 236,
+      "loses": "Consumers reading the changelog and GitHub Release of the new major: changes between the last stable version and the beta are missing",
+      "needs": [
+        {
+          "condition": "The module path was moved to the new major in an ordinary commit instead of by toleo's own migration",
+          "line": "docs/versioning.md:313"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/toleo/internal/history/history.go",
+      "reachable_by": "docs/versioning.md:303",
+      "reason": "the early return tested the version within the module's major, not the tag its history starts at, so a stable release after a hand-moved path left out what the beta shipped",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestCollectCountsSinceTheLastStableTagForAnUntaggedMajorAfterABeta",
+      "tracked": null
     },
-    "pass": 3,
-    "review_base": "04caff884c4e64b976c09cd12d47ed4b9ce4e602",
-    "started": "2026-12-29T01:37:07Z",
-    "step": "pass",
-    "violations": [
-      {
-        "at": "2026-12-29T01:45:54Z",
-        "errors": [
-          "commit 4029f1a821dd is in this step's range and neither a reported fix nor other_commits names it"
-        ],
-        "head": "a7419da86db4d9941fa09e8ed4e37598ca6289d5"
-      }
-    ]
-  },
+    {
+      "category": "correctness",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "67e1b7e334c2",
+      "fix_files": [],
+      "line": 1,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 3,
+      "path": "source/toleo/internal/release/command.go",
+      "reason": "",
+      "severity": "GREEN"
+    },
+    {
+      "category": "correctness",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "821f2e76b321",
+      "fix_files": [],
+      "line": 1,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 3,
+      "path": "source/toleo/internal/statuscmd/status.go",
+      "reason": "",
+      "severity": "GREEN"
+    }
+  ],
+  "max": 5,
+  "open": null,
   "origin_base": "931241a060dae7d766b72c1b089dd58e3af2f3ba",
   "phase": "pr",
   "steps": [
@@ -634,6 +673,28 @@
       ],
       "pass": 2,
       "recorded": "2026-12-29T01:36:29Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "4029f1a821dd6bbc0e9e46a0de9eb3eb9fd13c42",
+        "a7419da86db4d9941fa09e8ed4e37598ca6289d5"
+      ],
+      "fingerprints": [
+        "45a4bdc41862"
+      ],
+      "head_after": "a7419da86db4d9941fa09e8ed4e37598ca6289d5",
+      "head_before": "7a5ac1151fff310ae1bd804e407762855c4cdb82",
+      "other_commits": [
+        {
+          "commit": "4029f1a821dd6bbc0e9e46a0de9eb3eb9fd13c42",
+          "reason": "rewords one line of output, for the GREEN remark 67e1b7e334c2"
+        }
+      ],
+      "pass": 3,
+      "recorded": "2026-12-29T01:46:11Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
