@@ -202,7 +202,8 @@ type Release struct {
 	// Reason is [planfile.ReasonChanged] for a module with commits of its own,
 	// [planfile.ReasonCascade] for one released because a bump_on dependency releases,
 	// [planfile.ReasonPromotion] for one released to make its beta stable,
-	// [planfile.ReasonOverride] for one released only because it was forced, and
+	// [planfile.ReasonOverride] for one released only because it was forced, or for a module
+	// on a beta given another pre-release without changes, and
 	// [planfile.ReasonJoined] for one released only because it joined.
 	Reason string
 	// Joined are the module's requirements that exclude the version a sibling releases as,
@@ -723,6 +724,14 @@ func (d *decider) decide(pm plan.Module, joined []Dependent) (Release, bool, err
 		m = d.ws.Module(pm.Dir)
 		rel.MigratedFrom, rel.Module = rel.Module, m.Name
 	}
+	// A module on a beta is promoted only by a stable version.
+	promotes := pm.Promotes && version.Channel(v) == version.Stable
+	if rel.Reason == planfile.ReasonPromotion && !promotes {
+		rel.Reason = planfile.ReasonOverride
+		if len(joined) > 0 {
+			rel.Reason = planfile.ReasonJoined
+		}
+	}
 	rel.Version = v
 	d.releasing[pm.Dir] = v
 
@@ -738,7 +747,7 @@ func (d *decider) decide(pm plan.Module, joined []Dependent) (Release, bool, err
 		shas[i] = c.SHA
 	}
 	section := notes.Generate(v, d.date, msgs, shas)
-	if pm.Forced && !pm.Changed && !pm.Promotes {
+	if pm.Forced && !pm.Changed && !promotes {
 		line := "- Forced release"
 		if pm.Current != "" {
 			line += "; no changes since " + pm.Current
@@ -750,11 +759,16 @@ func (d *decider) decide(pm plan.Module, joined []Dependent) (Release, bool, err
 			section.Other = append(section.Other, "- Require "+dep.Name+" "+dv)
 		}
 	}
-	empty := len(section.Breaking)+len(section.Features)+len(section.Fixes)+len(section.Other) == 0
-	if empty && pm.Promotes && version.Channel(v) == version.Stable {
-		line := "- Promotes " + pm.Current
-		if pm.Stable != "" {
-			line += "; no changes since " + pm.Stable
+	empty := len(slices.Concat(section.Breaking, section.Features, section.Fixes, section.Other)) == 0
+	// Only a module on a beta releases with nothing to list: any other has commits, a forced
+	// release line or a requirement line.
+	if empty && pm.Promotes {
+		line := "- No changes since " + pm.Current
+		if promotes {
+			line = "- Promotes " + pm.Current
+			if pm.Stable != "" {
+				line += "; no changes since " + pm.Stable
+			}
 		}
 		section.Other = append(section.Other, line)
 	}

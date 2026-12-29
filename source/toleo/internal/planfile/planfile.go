@@ -39,7 +39,8 @@ const (
 	ReasonCascade = "cascade"
 	// ReasonPromotion marks a module released only to make its beta stable.
 	ReasonPromotion = "promotion"
-	// ReasonOverride marks a module released only because it was forced with --force.
+	// ReasonOverride marks a module released only because it was forced with --force, or a
+	// module on a beta given another pre-release without changes.
 	ReasonOverride = "override"
 	// ReasonJoined marks a module released only because its requirement on a released
 	// module excludes the new version.

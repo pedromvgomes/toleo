@@ -258,7 +258,7 @@ Each release:
 | `version` | string | The version being released. |
 | `level` | integer | The dependency level. |
 | `tree` | string | The git tree hash of the module directory in the release commit. |
-| `reason` | string | `changed`, `cascade`, `promotion` for a module released only to make its beta stable, `override` for a module released only because it was forced with `--force`, or `joined` for a module released only because a requirement of its excludes a sibling's new version. More values may appear without a `schema` bump. |
+| `reason` | string | `changed`, `cascade`, `promotion` for a module released only to make its beta stable, `override` for a module released only because it was forced with `--force`, or for a module on a beta given another pre-release without changes, or `joined` for a module released only because a requirement of its excludes a sibling's new version. More values may appear without a `schema` bump. |
 | `notes` | string | The release notes. |
 | `joined` | list of dependent | The requirements that make the module [join the release](versioning.md#joining-a-release). Empty when there are none. |
 

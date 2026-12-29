@@ -82,6 +82,43 @@ func TestAForcedPromotionIsAPromotionWithoutAForcedReleaseNote(t *testing.T) {
 	}
 }
 
+func TestAnUnchangedBetaGivenAnotherPreReleaseIsAnOverride(t *testing.T) {
+	for note, force := range map[string][]string{
+		"- No changes since v0.2.0-beta.1\n":                 nil,
+		"- Forced release; no changes since v0.2.0-beta.1\n": {"libs/d"},
+	} {
+		g := tagged()
+		g.AddCommit("feat: add x", "", "libs/d/d.go")
+		g.AddTag("libs/d/v0.2.0-beta.1", "HEAD")
+
+		res, err := Prepare(deps(workspaceFiles(), g, versions(map[string]string{"libs/d": "v0.2.0-rc.1"}), &writes{}), Options{Force: force})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := dirs(res.Releases), []string{"libs/d@v0.2.0-rc.1/override"}; !slices.Equal(got, want) {
+			t.Fatalf("force %v: releases %v, want %v", force, got, want)
+		}
+		if got, want := res.Releases[0].Notes, "## v0.2.0-rc.1 - 2026-12-02\n\n### Other changes\n\n"+note; got != want {
+			t.Errorf("force %v: notes %q, want %q", force, got, want)
+		}
+	}
+}
+
+func TestAnUnchangedBetaThatJoinsAsAPreReleaseIsJoined(t *testing.T) {
+	g := npmTagged()
+	g.AddTag("packages/b/v1.1.1-beta.1", "HEAD")
+	g.AddCommit("feat: add x", "", "packages/a/a.ts")
+
+	res, err := Prepare(deps(npmFS(), g, versions(map[string]string{"packages/a": "v1.2.0-beta.1"}), &writes{}), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"packages/a@v1.2.0-beta.1/changed", "packages/b@v1.1.1-beta.2/joined", "packages/c@v1.1.1-beta.1/joined"}
+	if got := dirs(res.Releases); !slices.Equal(got, want) {
+		t.Errorf("releases %v, want %v", got, want)
+	}
+}
+
 func TestNotesCoverTheCommitsOfTheirChannel(t *testing.T) {
 	for name, c := range map[string]struct {
 		beta    bool

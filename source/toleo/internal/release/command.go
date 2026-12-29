@@ -124,7 +124,8 @@ type ReportRelease struct {
 	Tree string `json:"tree"`
 	// Reason is "changed", "cascade", "promotion", the reason of a module released only to make
 	// its beta stable, "override", the reason of a module released only
-	// because it was forced, or "joined", the reason of a module released only because a
+	// because it was forced, or of a module on a beta given another pre-release without
+	// changes, or "joined", the reason of a module released only because a
 	// requirement of its excludes a sibling's new version.
 	Reason string `json:"reason"`
 	Notes  string `json:"notes"`
