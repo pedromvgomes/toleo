@@ -1,6 +1,7 @@
 package typescript
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -71,5 +72,32 @@ func TestGetAndEntriesOfAMappingEndWithItsLastEntry(t *testing.T) {
 	keys, vals := entries(d.top)
 	if len(keys) != 2 || len(vals) != 2 {
 		t.Errorf("entries = %d keys, %d values", len(keys), len(vals))
+	}
+}
+
+func TestParseYAMLReadsTheLastDocumentAndNoneOfAnEmptyFile(t *testing.T) {
+	for data, want := range map[string]string{
+		"a: 1\n":                   "1",
+		"---\na: 1\n":              "1",
+		"---\na: 1\n\n---\na: 2\n": "2",
+		"---\na: 1\n---\na: '2'\n": "2",
+	} {
+		d, err := parseYAML([]byte(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := get(d.top, "a")
+		if n == nil || n.Value != want {
+			t.Errorf("parseYAML(%q) a = %+v, want %s", data, n, want)
+			continue
+		}
+		if at := d.inner(n); data[at.start:at.end] != want || at.start != strings.LastIndex(data, want) {
+			t.Errorf("inner(%q) = %+v, want the last %s", data, at, want)
+		}
+	}
+	for _, data := range []string{"", "\n", "# only a comment\n", "---\n", "a: 1\n---\n"} {
+		if d, err := parseYAML([]byte(data)); err != nil || get(d.top, "a") != nil {
+			t.Errorf("parseYAML(%q) = %+v, %v, want no entries", data, d, err)
+		}
 	}
 }
