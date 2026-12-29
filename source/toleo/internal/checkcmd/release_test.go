@@ -276,3 +276,47 @@ func TestReleaseCheckFailureFailsTheRun(t *testing.T) {
 		t.Errorf("exit %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
 	}
 }
+
+// commitVersion writes a plan releasing the module in dir, "a" or "b", at version and
+// commits it.
+func commitVersion(t *testing.T, r *gittest.Repo, dir, version string) {
+	t.Helper()
+	var b bytes.Buffer
+	if err := planfile.Write(&b, planfile.File{Version: planfile.SchemaVersion, Releases: []planfile.Release{{
+		Path:     dir,
+		Module:   "example.com/" + dir,
+		Previous: "v0.1.0",
+		Version:  version,
+		Level:    map[string]int{"b": 1}[dir],
+		Tree:     r.Run("rev-parse", "HEAD:"+dir),
+		Reason:   planfile.ReasonChanged,
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	r.Write(planfile.FileName, b.String())
+	r.Commit("chore: release", planfile.FileName)
+}
+
+func TestAStablePlanMustReleaseOrSkipAModuleOnABeta(t *testing.T) {
+	r := pending(t)
+	r.Tag("a/v0.2.0-beta.1")
+	commitVersion(t, r, "b", "v0.1.1")
+	got := checkRepo(t, r, "--release")
+	want := "[changed-not-planned] a: is on a beta (v0.2.0-beta.1) but is neither released nor skipped by .toleo/release.yaml\n"
+	if got.code != 1 || !strings.Contains(got.stdout, want) {
+		t.Errorf("exit %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
+	}
+}
+
+func TestABetaPlanOwesNothingToAPromotion(t *testing.T) {
+	for _, dir := range []string{"a", "b"} {
+		t.Run("releasing "+dir, func(t *testing.T) {
+			r := pending(t)
+			r.Tag("a/v0.2.0-beta.1")
+			commitVersion(t, r, dir, "v0.2.0-beta.1")
+			if got := checkRepo(t, r, "--release"); got.code != 0 || got.stdout != "ok\n" {
+				t.Errorf("exit %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
+			}
+		})
+	}
+}

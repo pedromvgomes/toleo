@@ -129,14 +129,17 @@ Each module:
 | `language` | string | The module's language. |
 | `distribution` | string | How the module's releases reach their consumers. |
 | `current` | string | The latest released version, empty when there is none. |
-| `next` | string | The version the module would release as, empty when it does not release. |
+| `stable` | string | The last stable version, empty when there is none. It differs from `current` when the module is on a beta. |
+| `next` | string | The version a plain `toleo release` would give the module, empty when it does not release. For a module on a beta it is the version the beta is promoted to. |
+| `next_beta` | string | The version `toleo release --beta` would give the module, empty when it would not release. |
+| `promotes` | boolean | The module is on a beta, which a plain release makes stable. |
 | `bump` | string | `none`, `patch`, `minor` or `major`. |
 | `major_migration` | object or `null` | Set when `next` enters a major the module path does not carry: `from` (integer, the path's major, 1 without a suffix) and `to` (integer). |
 | `level` | integer | The dependency level, `-1` when a dependency cycle leaves the workspace without levels. |
-| `changed` | boolean | The module has commits of its own. |
+| `changed` | boolean | The module has commits of its own since its latest release. |
 | `cascade` | boolean | A `bump_on` dependency's release forces a release. |
-| `affected_by` | list of string | The changed modules the module reaches through requires. |
-| `commits` | list of commit | The module's own commits, newest first. |
+| `affected_by` | list of string | The changed modules the module reaches through requires. It is empty for a `cascade` that only a promotion causes. |
+| `commits` | list of commit | The module's own commits since its latest release, newest first. |
 
 Each commit: `sha`, `subject`, `type` (the Conventional Commit type, empty when the subject is not
 conventional) and `breaking` (boolean).
@@ -183,7 +186,7 @@ Error codes: `config`, `workspace`, `git`, `failed`.
 | `violations` | list of violation | Guardrail violations at HEAD, sorted by module. |
 | `requires` | list of require | Every require of a workspace module on another. |
 | `modules` | list of module | Ordered by directory. |
-| `order` | list of list of string | The dependency levels a release would tag, leaving out levels with no changed or cascading module. |
+| `order` | list of list of string | The dependency levels a release would tag, leaving out levels with no changed, cascading or promoted module. |
 | `ok` | boolean | True when there is no violation and every require is resolved. |
 
 A violation has `id` (the guardrail id), `module` (the directory) and `detail`. A require has

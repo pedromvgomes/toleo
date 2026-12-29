@@ -86,6 +86,11 @@ A read-only view of what every module would release at HEAD: its latest version,
 would release as and why. A module is `changed` (commits of its own), `cascade` (a `bump_on`
 dependency releases), `affected` (a dependency changed but the module does not release) or clean.
 
+`next` is the version a plain `toleo release` gives. A module on a beta also says what it is promoted
+to, as in `beta, promotes to v1.2.0` or `changed, beta, promotes to v1.2.0`. `--json` adds its last
+stable version (`stable`), the version `toleo release --beta` would give it (`next_beta`) and
+`promotes`.
+
 ```sh
 toleo status
 toleo status -v
@@ -94,7 +99,7 @@ toleo status --since v1.4.0 --json
 
 | Flag | Meaning |
 |---|---|
-| `--since` | Count the commits after this revision for every module, instead of after each module's latest release. |
+| `--since` | Count the commits after this revision for every module, instead of after its latest release and its last stable version. |
 | `-v`, `--verbose` | List the commits of every changed module. |
 | `--json` | Print the result as a JSON document. |
 
@@ -108,7 +113,9 @@ The CI gate. It runs every check of the workspace (`unlisted-module`, `bump-on-e
 `ship-contract` is an error when the release plan holds a pre-release, or a stable version of an
 older line (one below a tagged stable version of its module), that has no tag yet and
 `toleo-ship.yml` names a scaffold contract below 3, or none; a repository without that file, or
-without a release plan, has no finding. It exits non-zero when a check reports an error.
+without a release plan, has no finding. `changed-not-planned` reports a module that changed since its
+latest release, or that a `bump_on` dependency cascades to, and that the plan neither releases nor
+skips; under a plan with no pre-release it also reports such a module that is on a beta. It exits non-zero when a check reports an error.
 
 ```sh
 toleo check
@@ -129,7 +136,7 @@ module's `go.mod` against the release guardrails (replace directives, local path
 pseudo-versions, unreleased or stale workspace dependencies, a release whose major disagrees with
 its module path, a lower `go` directive than a dependency's), resolves every workspace require
 against the tags that exist, reports the modules changed since their latest tag, and gives the
-order a release would tag them in. It exits non-zero on a violation or a require that names no tag.
+order a plain release would tag them in, modules it promotes from a beta included. It exits non-zero on a violation or a require that names no tag.
 
 ```sh
 toleo verify
