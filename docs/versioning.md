@@ -80,6 +80,9 @@ A plain release also **promotes** every module on a beta, changed or not, with t
 [`bump_on`](#dependents-and-bump_on) dependents cascade. `--skip` or a deselection leaves a module
 on its beta.
 
+A pre-release counts only where its commit is in the history being released, so a release from
+another `--base` branch neither promotes it nor builds on it.
+
 The notes of a beta list the commits since the latest release. Those of a stable version list
 everything since the last stable one, and the beta sections stay in the `CHANGELOG.md`.
 

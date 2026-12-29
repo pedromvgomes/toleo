@@ -68,11 +68,13 @@ type Module struct {
 	// Latest is the module's tag with the highest version within the major its name
 	// pins, pre-releases included in the ordering: a Go path ending in /vN takes only vN
 	// tags, and a path without a suffix takes v0 and v1 tags. A name that pins no major
-	// takes the highest tag of any major. It is the zero Tag when the module has no
-	// release tag within its major.
+	// takes the highest tag of any major. A pre-release tag counts only when its commit is
+	// in the history of Head, since the tree at Head is otherwise without its code; a
+	// stable one counts wherever its commit is, since its version is taken. It is the zero
+	// Tag when the module has no such tag.
 	Latest git.Tag
-	// Version is Latest's version, such as "v1.2.0" or "v1.3.0-rc.1", and empty when the
-	// module has no release tag within its major.
+	// Version is Latest's version, such as "v1.2.0" or "v1.3.0-rc.1", and empty when Latest
+	// is the zero Tag.
 	Version string
 	// Start is the SHA of the commit the history starts from; StartKind says how it was
 	// chosen and whether it is among Commits.
@@ -104,7 +106,8 @@ type Module struct {
 // has moved to a new major, starts after the latest tag of an earlier major; an
 // untagged module's starts at its bootstrap_sha when one is configured, and otherwise
 // at the commit that added its manifest, or anything under its directory when its
-// language has no manifest.
+// language has no manifest. A pre-release tag whose commit is not in the history of head
+// is not a release of the module, in any major.
 //
 // A *git.ShallowError from g comes back wrapped, so errors.As still finds it and its
 // message still says how to deepen the clone.
@@ -197,12 +200,17 @@ func collectModule(g git.Git, m *workspace.Module, head string) (Module, error) 
 	}
 	pinned := m.Major()
 	major := "v" + strconv.Itoa(pinned)
-	hm.Latest, hm.Version = latest(tags, hm.TagPrefix, func(v string) bool { return pinned == 0 || withinMajor(v, major) })
-	earlier, earlierVersion := latest(tags, hm.TagPrefix, func(v string) bool { return pinned != 0 && semver.Compare(semver.Major(v), major) == -1 })
+	hm.Latest, hm.Version, err = latestAt(g, head, tags, hm.TagPrefix, func(v string) bool { return pinned == 0 || withinMajor(v, major) })
+	if err != nil {
+		return Module{}, err
+	}
 
 	tag, tagged := hm.Latest, hm.Version
 	if tagged == "" {
-		tag, tagged = earlier, earlierVersion
+		tag, tagged, err = latestAt(g, head, tags, hm.TagPrefix, func(v string) bool { return pinned != 0 && semver.Compare(semver.Major(v), major) == -1 })
+		if err != nil {
+			return Module{}, err
+		}
 	}
 	if hm.Start, hm.StartKind, err = start(g, m, tag, tagged); err != nil {
 		return Module{}, err
@@ -282,6 +290,22 @@ func manifestOrDir(m *workspace.Module) string {
 // root commit alone.
 func startOnly(sha string) string {
 	return sha + "^!"
+}
+
+// latestAt is latest without the pre-release tags whose commit is not in the history of
+// head. It asks git only about a pre-release that would be the result.
+func latestAt(g git.Git, head string, tags []git.Tag, prefix string, keep func(version string) bool) (git.Tag, string, error) {
+	for {
+		tag, v := latest(tags, prefix, keep)
+		if v == "" || version.Channel(v) == version.Stable {
+			return tag, v, nil
+		}
+		reached, err := g.IsAncestor(tag.Commit, head)
+		if err != nil || reached {
+			return tag, v, err
+		}
+		tags = slices.DeleteFunc(slices.Clone(tags), func(t git.Tag) bool { return t == tag })
+	}
 }
 
 // latest returns the tag with the highest version keep accepts, and that version. A tag

@@ -131,7 +131,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   module's tag names a stable version higher than a given one. It does no I/O.
 - `internal/history` reads git through `git.Git`: `Collect` gives every workspace module its latest
   release tag within the major its name pins (a Go `/vN` path takes only vN tags; no suffix
-  takes v0 and v1; major 0 takes any) and the commits since. A module with none within its major
+  takes v0 and v1; major 0 takes any) and the commits since. A pre-release tag whose commit is not in
+  the history of the head is ignored, in any major; a stable one counts wherever it is. A module with none within its major
   starts after the latest tag of an earlier major, else at a bootstrap start or at the first commit
   adding its manifest (its directory when the language has none). It also gives the last stable tag,
   version and the commits since (`Stable`, `StableVersion`, `SinceStable`), which differ from the

@@ -880,6 +880,7 @@ func TestCollectPropagatesGitFailuresSinceTheLastStableTag(t *testing.T) {
 	for name, fail := range map[string]func(*gittest.Fake) git.Git{
 		"first commit": func(f *gittest.Fake) git.Git { f.FailNext("FirstCommitAdding", boom); return f },
 		"log":          func(f *gittest.Fake) git.Git { return failingOwnLog{f, boom} },
+		"ancestry":     func(f *gittest.Fake) git.Git { f.FailNext("IsAncestor", boom); return f },
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := gittest.NewFake()
@@ -889,5 +890,109 @@ func TestCollectPropagatesGitFailuresSinceTheLastStableTag(t *testing.T) {
 				t.Errorf("Collect error = %v, want boom", err)
 			}
 		})
+	}
+}
+
+func TestCollectIgnoresABetaWhoseCommitIsNotInTheHistoryOfHead(t *testing.T) {
+	r := gittest.NewRepo(t)
+	r.Write("a/go.mod", "module example.com/r/a\n")
+	c1 := r.Commit("feat(a): add a", "a")
+	r.Tag("a/v1.2.0")
+	r.Run("branch", "release/1.2")
+	r.Write("a/a.go", "package a\n")
+	c2 := r.Commit("feat(a): more", "a")
+	r.Tag("a/v1.3.0-beta.1")
+	r.Run("branch", "beta.1")
+	r.Write("a/b.go", "package a\n")
+	r.Commit("feat(a): even more", "a")
+	r.Tag("a/v1.3.0-beta.2")
+	r.Tag("a/v1.3.0-beta.3")
+	r.Run("checkout", "-q", "release/1.2")
+	r.Write("a/fix.go", "package a\n")
+	fix := r.Commit("fix(a): fix", "a")
+
+	// Under the /v2 path every tag is of an earlier major, so only the start shows the choice.
+	v2 := module("a", "a/", "")
+	v2.PinnedMajor = 2
+	for _, tt := range []struct {
+		head, version, start string
+		commits, sinceStable []string
+	}{
+		{"main", "v1.3.0-beta.3", r.Run("rev-parse", "main"), []string{}, []string{r.Run("rev-parse", "main"), c2}},
+		{"beta.1", "v1.3.0-beta.1", c2, []string{}, []string{c2}},
+		{"release/1.2", "v1.2.0", c1, []string{fix}, []string{fix}},
+	} {
+		t.Run(tt.head, func(t *testing.T) {
+			h, err := Collect(r.Git(), workspace.Workspace{Modules: []*workspace.Module{module("a", "a/", "")}}, tt.head)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := h.Modules[0]
+			if m.Version != tt.version || m.Latest.Name != "a/"+tt.version || m.Start != tt.start || m.StableVersion != "v1.2.0" {
+				t.Errorf("Version = %q (%+v) from %s, StableVersion = %q, want %s from %s and v1.2.0",
+					m.Version, m.Latest, m.Start, m.StableVersion, tt.version, tt.start)
+			}
+			if !reflect.DeepEqual(shas(m.Commits), tt.commits) || !reflect.DeepEqual(shas(m.SinceStable), tt.sinceStable) {
+				t.Errorf("Commits = %v, SinceStable = %v, want %v and %v", shas(m.Commits), shas(m.SinceStable), tt.commits, tt.sinceStable)
+			}
+
+			h, err = Collect(r.Git(), workspace.Workspace{Modules: []*workspace.Module{v2}}, tt.head)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m := h.Modules[0]; m.Version != "" || m.Start != tt.start || m.StartKind != FromTag || !reflect.DeepEqual(shas(m.Commits), tt.commits) {
+				t.Errorf("v2: Version = %q from %s (%s), Commits = %v, want none from %s and %v",
+					m.Version, m.Start, m.StartKind, shas(m.Commits), tt.start, tt.commits)
+			}
+		})
+	}
+}
+
+func TestCollectCountsAStableTagWhoseCommitIsNotInTheHistoryOfHead(t *testing.T) {
+	f := gittest.NewFake()
+	c1 := f.AddCommit("feat(a): add a", "", "a/go.mod")
+	f.AddTag("a/v1.2.0", c1)
+	f.AddTag("a/v1.3.0", f.AddCommit("feat(a): more", "", "a/a.go"))
+	f.FailNext("IsAncestor", errors.New("a stable tag is not asked about"))
+
+	h, err := Collect(f, workspace.Workspace{Modules: []*workspace.Module{module("a", "a/", "")}}, c1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := h.Modules[0].Version; got != "v1.3.0" {
+		t.Errorf("Version = %q, want v1.3.0", got)
+	}
+}
+
+func TestCollectPropagatesAGitFailureOverABetaOfAnEarlierMajor(t *testing.T) {
+	boom := errors.New("boom")
+	f := gittest.NewFake()
+	f.AddTag("a/v1.0.0-beta.1", f.AddCommit("feat(a): add a", "", "a/go.mod"))
+	f.FailNext("IsAncestor", boom)
+	m := module("a", "a/", "")
+	m.PinnedMajor = 2
+	if _, err := Collect(f, workspace.Workspace{Modules: []*workspace.Module{m}}, "HEAD"); !errors.Is(err, boom) {
+		t.Errorf("Collect error = %v, want boom", err)
+	}
+}
+
+func TestCollectTakesTheStableTagOfABetaFromTheMajorsTheNameAdmits(t *testing.T) {
+	f := gittest.NewFake()
+	c1 := f.AddCommit("feat: add", "", "a/go.mod", "s/s.txt")
+	f.AddTag("a/v1.0.0", c1)
+	f.AddTag("a/v2.0.0", c1)
+	f.AddTag("s/v1.0.0", c1)
+	c2 := f.AddCommit("feat: more", "", "a/a.go", "s/s.txt")
+	f.AddTag("a/v1.1.0-beta.1", c2)
+	f.AddTag("s/v1.1.0-beta.1", c2)
+
+	// A path without a suffix admits no v2 tag; a name that pins no major admits any.
+	for name, m := range map[string]*workspace.Module{
+		"pinned":   module("a", "a/", ""),
+		"unpinned": stubWorkspace(t, "s", "s/").Modules[0],
+	} {
+		if v, _, _ := sinceStable(t, f, m); v != "v1.0.0" {
+			t.Errorf("%s: StableVersion = %q, want v1.0.0", name, v)
+		}
 	}
 }
