@@ -121,3 +121,22 @@ func TestPRBodyListsTheDependentsThatDoNotReleaseWithAForcedModule(t *testing.T)
 		t.Error("a release without unreleased dependents mentions them")
 	}
 }
+
+func TestPRBodySaysWhichReleasesArePreReleases(t *testing.T) {
+	beta := Release{Dir: "a", Previous: "v0.1.0", Version: "v0.2.0-beta.1", Reason: planfile.ReasonChanged}
+	other := Release{Dir: "b", Version: "v0.1.0-beta.1", Reason: planfile.ReasonChanged}
+	stable := Release{Dir: "c", Previous: "v1.2.0-beta.2", Version: "v1.2.0", Reason: planfile.ReasonPromotion}
+
+	for _, c := range []struct {
+		releases []Release
+		want     string
+	}{
+		{[]Release{beta, other}, "\nThis is a beta release: once it is merged, a plain `toleo release` makes its versions final.\n\n## a "},
+		{[]Release{beta, other, stable}, "\nPre-releases, which a plain `toleo release` makes final once this pull request is merged: a, b.\n\n## a "},
+		{[]Release{stable}, "| c | v1.2.0-beta.2 | v1.2.0 | 0 | promotion |\n\n## c v1.2.0\n"},
+	} {
+		if got := PRBody(Result{Releases: c.releases}); !strings.Contains(got, c.want) {
+			t.Errorf("PRBody =\n%s\nwant it to contain\n%s", got, c.want)
+		}
+	}
+}

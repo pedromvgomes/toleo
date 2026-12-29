@@ -234,7 +234,7 @@ Error codes: `usage`, `guard`, `force` (`--force` names a module that is not in 
 | `head` | string | The SHA the release is prepared at. |
 | `dry_run` | boolean | True when nothing was written. |
 | `releases` | list of release | Ordered by level, then directory. Empty when nothing releases. |
-| `skipped` | list of skip | The modules that changed or that a `bump_on` dependency's release cascades to, and that do not release, ordered by directory. |
+| `skipped` | list of skip | The modules that changed, that a `bump_on` dependency's release cascades to, or that are on a beta in a run without `--beta`, and that do not release, ordered by directory. |
 | `unreleased_dependents` | list of dependent | The direct dependents of a forced module that do not release with it, so they still require the version it replaces. Empty when there are none. |
 | `updated_ranges` | list of dependent | The requirements, of workspace packages that are not TypeScript modules and whose `package.json` git tracks, that exclude a released version: their ranges are updated and the packages are not released. Empty when there are none. |
 | `unmet_requirements` | list of dependent | The requirements, of installed packages and local `file:` directories of an npm workspace, that held what they resolved to and that the release leaves on a [version they exclude](versioning.md#installed-packages-that-exclude-the-new-version). Empty when there are none. |
@@ -251,11 +251,11 @@ Each release:
 | `path` | string | The module's directory. |
 | `module` | string | The module path it publishes under: the new path of a migrated module. |
 | `migrated_from` | string | The module path before a major migration. Absent for any other release. |
-| `previous` | string | The previous version. |
+| `previous` | string | The latest released version, a beta included. |
 | `version` | string | The version being released. |
 | `level` | integer | The dependency level. |
 | `tree` | string | The git tree hash of the module directory in the release commit. |
-| `reason` | string | `changed`, `cascade`, `override` for a module released only because it was forced with `--force`, or `joined` for a module released only because a requirement of its excludes a sibling's new version. More values may appear without a `schema` bump. |
+| `reason` | string | `changed`, `cascade`, `promotion` for a module released only to make its beta stable, `override` for a module released only because it was forced with `--force`, or `joined` for a module released only because a requirement of its excludes a sibling's new version. More values may appear without a `schema` bump. |
 | `notes` | string | The release notes. |
 | `joined` | list of dependent | The requirements that make the module [join the release](versioning.md#joining-a-release). Empty when there are none. |
 

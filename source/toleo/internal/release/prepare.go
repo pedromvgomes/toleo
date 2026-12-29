@@ -268,7 +268,8 @@ func (r Result) File() planfile.File {
 // starting from the suggestion, and must exceed its previous version without
 // entering a new major version of 2 or higher unless the module migrates to it. Its notes are
 // then edited, starting from notes generated from its commits and the releasing workspace
-// modules it requires.
+// modules it requires. The commits of a stable version are those since the module's last
+// stable version, and those of a pre-release the ones since its latest release.
 //
 // A version whose major is 2 or higher and differs from the major of the module path is a
 // major-version migration. The prompter confirms it, through ConfirmMigration when it has
@@ -683,12 +684,6 @@ func (d *decider) decide(pm plan.Module, joined []Dependent) (Release, bool, err
 	if pm.Promotes {
 		reasons = append(reasons, "promotes "+pm.Current)
 	}
-	msgs := make([]commits.Message, len(pm.Commits))
-	shas := make([]string, len(pm.Commits))
-	for i, c := range pm.Commits {
-		msgs[i] = commits.Parse(c.Subject, c.Body)
-		shas[i] = c.SHA
-	}
 	reasons = append(reasons, cascadeFrom...)
 	reasons = append(reasons, forced...)
 	for _, j := range joined {
@@ -731,6 +726,17 @@ func (d *decider) decide(pm plan.Module, joined []Dependent) (Release, bool, err
 	rel.Version = v
 	d.releasing[pm.Dir] = v
 
+	// The notes of a pre-release, even of a promotable module, list what is new since the
+	// latest release.
+	if version.Channel(v) == version.Beta {
+		listed = pm.Commits
+	}
+	msgs := make([]commits.Message, len(listed))
+	shas := make([]string, len(listed))
+	for i, c := range listed {
+		msgs[i] = commits.Parse(c.Subject, c.Body)
+		shas[i] = c.SHA
+	}
 	section := notes.Generate(v, d.date, msgs, shas)
 	if pm.Forced && !pm.Changed && !pm.Promotes {
 		line := "- Forced release"
@@ -743,6 +749,14 @@ func (d *decider) decide(pm plan.Module, joined []Dependent) (Release, bool, err
 		if dv, ok := d.releasing[dep.Dir]; ok {
 			section.Other = append(section.Other, "- Require "+dep.Name+" "+dv)
 		}
+	}
+	empty := len(section.Breaking)+len(section.Features)+len(section.Fixes)+len(section.Other) == 0
+	if empty && pm.Promotes && version.Channel(v) == version.Stable {
+		line := "- Promotes " + pm.Current
+		if pm.Stable != "" {
+			line += "; no changes since " + pm.Stable
+		}
+		section.Other = append(section.Other, line)
 	}
 	if rel.Notes, err = d.deps.Prompter.EditNotes(pm.Dir, v, section.String()); err != nil {
 		return Release{}, false, &Error{Step: StepPrompt, Err: err}

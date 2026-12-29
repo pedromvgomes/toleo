@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/pedromvgomes/toleo/internal/version"
 )
 
 // PRBody returns the body of the release pull request of res: a table of the releasing
-// modules, the skipped modules, the dependents of a forced module that do not release with
+// modules, which of them are pre-releases, the skipped modules, the dependents of a forced module that do not release with
 // it, the ranges updated in packages that do not release, the requirements of installed
 // packages that the release leaves unmet, each module's notes under a heading
 // of its own, which says why the module joined the release when it did, and what
@@ -25,6 +27,20 @@ func PRBody(res Result) string {
 	for _, r := range res.Releases {
 		fmt.Fprintf(&b, "| %s | %s | %s | %d | %s |\n",
 			cell(r.Dir), cell(cmp.Or(r.Previous, "none")), cell(r.Version), r.Level, cell(r.Reason))
+	}
+	var betas []string
+	for _, r := range res.Releases {
+		if version.Channel(r.Version) == version.Beta {
+			betas = append(betas, r.Dir)
+		}
+	}
+	switch {
+	case len(betas) == 0:
+	case len(betas) == len(res.Releases):
+		b.WriteString("\nThis is a beta release: once it is merged, a plain `toleo release` makes its versions final.\n")
+	default:
+		fmt.Fprintf(&b, "\nPre-releases, which a plain `toleo release` makes final once this pull request is merged: %s.\n",
+			strings.Join(betas, ", "))
 	}
 	if len(res.Skipped) > 0 {
 		b.WriteString("\nSkipped:\n\n")

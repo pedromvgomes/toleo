@@ -3,11 +3,13 @@ package release
 import (
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"testing/fstest"
 
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/git/gittest"
+	"github.com/pedromvgomes/toleo/internal/notes"
 	"github.com/pedromvgomes/toleo/internal/planfile"
 	"github.com/pedromvgomes/toleo/internal/platform/githubactions"
 	"github.com/pedromvgomes/toleo/internal/workspace"
@@ -75,8 +77,70 @@ func TestAForcedPromotionIsAPromotionWithoutAForcedReleaseNote(t *testing.T) {
 	if got, want := dirs(res.Releases), []string{"libs/d@v0.2.0/promotion"}; !slices.Equal(got, want) {
 		t.Fatalf("releases %v, want %v", got, want)
 	}
-	if want := "## v0.2.0 - 2026-12-02\n"; res.Releases[0].Notes != want {
-		t.Errorf("notes %q, want %q", res.Releases[0].Notes, want)
+	if notes := res.Releases[0].Notes; !strings.Contains(notes, "- add x") || strings.Contains(notes, "Forced release") {
+		t.Errorf("notes %q", notes)
+	}
+}
+
+func TestNotesCoverTheCommitsOfTheirChannel(t *testing.T) {
+	for name, c := range map[string]struct {
+		beta    bool
+		version string
+		since   bool // whether the notes hold the commit the beta already released
+	}{
+		"beta":                    {beta: true, version: "v0.2.0-beta.2"},
+		"rc typed on a plain run": {version: "v0.2.0-rc.1"},
+		"promotion to stable":     {version: "v0.2.0", since: true},
+	} {
+		g := tagged()
+		g.AddCommit("feat: add x", "", "libs/d/d.go")
+		g.AddTag("libs/d/v0.2.0-beta.1", "HEAD")
+		g.AddCommit("fix: mend x", "", "libs/d/d.go")
+
+		res, err := Prepare(deps(workspaceFiles(), g, versions(map[string]string{"libs/d": c.version}), &writes{}), Options{Beta: c.beta})
+		if err != nil {
+			t.Fatal(err)
+		}
+		notes := res.Releases[0].Notes
+		if !strings.Contains(notes, "- mend x") || strings.Contains(notes, "- add x") != c.since || strings.Contains(notes, "Promotes") {
+			t.Errorf("%s: notes %q", name, notes)
+		}
+	}
+}
+
+func TestAPromotionWithNothingToListSaysWhatItPromotes(t *testing.T) {
+	forced := tagged()
+	forced.AddCommit("chore(release): release", "", planfile.FileName, "libs/d/CHANGELOG.md")
+	forced.AddTag("libs/d/v0.1.1-beta.1", "HEAD")
+
+	unstable := gittest.NewFake()
+	unstable.AddCommit("chore(release): release", "", "libs/a/go.mod", "libs/b/go.mod", "libs/c/go.mod", "libs/d/go.mod", planfile.FileName)
+	for _, p := range released[:3] {
+		unstable.AddTag(p+"v0.1.0", "HEAD")
+	}
+	unstable.AddTag("libs/d/v0.1.0-beta.1", "HEAD")
+
+	for want, g := range map[string]*gittest.Fake{
+		"- Promotes v0.1.1-beta.1; no changes since v0.1.0\n": forced,
+		"- Promotes v0.1.0-beta.1\n":                          unstable,
+	} {
+		res, err := Prepare(deps(workspaceFiles(), g, &fake{}, &writes{}), Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Releases) != 1 || !strings.HasSuffix(res.Releases[0].Notes, "### Other changes\n\n"+want) {
+			t.Errorf("releases %+v, want notes ending %q", res.Releases, want)
+		}
+	}
+}
+
+func TestAPromotionKeepsTheBetaSectionsOfTheChangelog(t *testing.T) {
+	log := notes.Prepend(nil, notes.Section{Version: "v1.2.0-beta.1", Date: "2026-10-01"})
+	log = notes.Prepend(log, notes.Section{Version: "v1.2.0-beta.2", Date: "2026-11-01"})
+	log = notes.Prepend(log, notes.Section{Version: "v1.2.0", Date: "2026-12-01"})
+	want := "# Changelog\n\n## v1.2.0 - 2026-12-01\n\n## v1.2.0-beta.2 - 2026-11-01\n\n## v1.2.0-beta.1 - 2026-10-01\n"
+	if string(log) != want {
+		t.Errorf("changelog %q, want %q", log, want)
 	}
 }
 

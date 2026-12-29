@@ -158,6 +158,10 @@ without `--beta` also promotes every module on a beta to stable, changed or not,
 version the latest beta leads to. A stable version given to a `--beta` run is refused with the code
 `usage`, and so is `--beta` with a `--base` other than the default branch of `origin`.
 
+The notes of a beta list the commits since the latest release, and those of a stable version
+everything since the last stable one; the beta sections stay in the `CHANGELOG.md`. The pull request
+of a release holding pre-releases says so, and that a plain `toleo release` makes them final.
+
 A version entering a major version of 2 or higher moves the module to the path of that major and
 rewrites its dependents once confirmed, or with `--migrate` ([versioning](versioning.md#major-migrations)).
 
