@@ -650,79 +650,18 @@ func sortDependents(ds []Dependent) []Dependent {
 func (d *decider) decide(pm plan.Module, joined []Dependent) (Release, bool, error) {
 	m := d.ws.Module(pm.Dir)
 	cascadeFrom := d.cascadeFrom(m)
-	forced, isForced := d.forced[pm.Dir]
-	current := cmp.Or(pm.Current, untaggedBase)
 	suggested, err := d.suggest(pm, m, joined, len(cascadeFrom) > 0)
 	if err != nil {
 		return Release{}, false, err
 	}
 	rel := Release{Dir: pm.Dir, Module: m.Name, Previous: pm.Current, Suggested: suggested, Level: pm.Level, Joined: joined}
-	switch {
-	case pm.Changed:
-		rel.Reason = planfile.ReasonChanged
-	case len(cascadeFrom) > 0 || isForced:
-		rel.Reason = planfile.ReasonCascade
-	case pm.Promotes:
-		rel.Reason = planfile.ReasonPromotion
-	case pm.Forced:
-		rel.Reason = planfile.ReasonOverride
-	case len(joined) > 0:
-		rel.Reason = planfile.ReasonJoined
-	default:
+	if rel.Reason = d.releaseReason(pm, joined, len(cascadeFrom) > 0); rel.Reason == "" {
 		return Release{}, false, nil
 	}
 
-	// A promotion releases everything since the last stable version, not only what changed
-	// since the beta.
-	listed := pm.Commits
-	if pm.Promotes {
-		listed = pm.SinceStable
-	}
-	reasons := make([]string, 0, len(listed)+len(cascadeFrom)+len(forced))
-	for _, c := range listed {
-		reasons = append(reasons, c.Subject)
-	}
-	if pm.Promotes {
-		reasons = append(reasons, "promotes "+pm.Current)
-	}
-	reasons = append(reasons, cascadeFrom...)
-	reasons = append(reasons, forced...)
-	for _, j := range joined {
-		reasons = append(reasons, joinSentence(j.Dir, j.Requires, j.Version, d.releasing[j.Requires]))
-	}
-	if pm.Forced {
-		reasons = append(reasons, "forced with --force")
-	}
-
-	v, err := d.deps.Prompter.ConfirmVersion(pm.Dir, prompt.Version{
-		Current:   current,
-		Stable:    cmp.Or(pm.Stable, untaggedBase),
-		Floor:     version.Core(pm.Current),
-		Suggested: suggested,
-		Beta:      d.beta,
-	}, reasons)
+	v, err := d.confirmVersion(pm, m, suggested, d.promptReasons(pm, joined, cascadeFrom))
 	if err != nil {
-		return Release{}, false, &Error{Step: StepPrompt, Err: err}
-	}
-	if err := version.Validate(current, v); err != nil {
-		return Release{}, false, &Error{Step: StepVersion, Err: fmt.Errorf("version of %s: %w", pm.Dir, err)}
-	}
-	if d.beta && version.Channel(v) != version.Beta {
-		return Release{}, false, &Error{Step: CodeUsage, Err: fmt.Errorf(
-			"version of %s: %s is stable and --beta releases pre-releases only: pass one such as %s, or release without --beta",
-			pm.Dir, v, suggested)}
-	}
-	// History leaves out some tags, such as a pre-release of another branch, so one passes the checks
-	// above, and publishing the merged plan would refuse it as a whole.
-	tag := m.Config.TagPrefix + v
-	tags, err := d.deps.Git.Tags(m.Config.TagPrefix)
-	if err != nil {
-		return Release{}, false, &Error{Step: StepGit, Err: err}
-	}
-	if slices.ContainsFunc(tags, func(t git.Tag) bool { return t.Name == tag }) {
-		return Release{}, false, &Error{Step: StepVersion, Err: fmt.Errorf(
-			"version of %s: %s is already tagged: pass --bump %s=<version> with a version that is free",
-			pm.Dir, tag, pm.Dir)}
+		return Release{}, false, err
 	}
 	// A valid version's major is "v" followed by digits.
 	to, _ := strconv.Atoi(strings.TrimPrefix(semver.Major(v), "v"))
@@ -747,10 +686,103 @@ func (d *decider) decide(pm plan.Module, joined []Dependent) (Release, bool, err
 	rel.Version = v
 	d.releasing[pm.Dir] = v
 
+	section := d.notesSection(pm, m, v, promotes)
+	if rel.Notes, err = d.deps.Prompter.EditNotes(pm.Dir, v, section.String()); err != nil {
+		return Release{}, false, &Error{Step: StepPrompt, Err: err}
+	}
+	return rel, true, nil
+}
+
+// releaseReason is why pm releases, as the plan file records it, or empty when it does not.
+// cascades tells whether a dependency it bumps on releases.
+func (d *decider) releaseReason(pm plan.Module, joined []Dependent, cascades bool) string {
+	_, forced := d.forced[pm.Dir]
+	switch {
+	case pm.Changed:
+		return planfile.ReasonChanged
+	case cascades || forced:
+		return planfile.ReasonCascade
+	case pm.Promotes:
+		return planfile.ReasonPromotion
+	case pm.Forced:
+		return planfile.ReasonOverride
+	case len(joined) > 0:
+		return planfile.ReasonJoined
+	}
+	return ""
+}
+
+// promptReasons lists what the version prompt shows for why pm releases.
+func (d *decider) promptReasons(pm plan.Module, joined []Dependent, cascadeFrom []string) []string {
+	// A promotion releases everything since the last stable version, not only what changed
+	// since the beta.
+	listed := pm.Commits
+	if pm.Promotes {
+		listed = pm.SinceStable
+	}
+	var reasons []string
+	for _, c := range listed {
+		reasons = append(reasons, c.Subject)
+	}
+	if pm.Promotes {
+		reasons = append(reasons, "promotes "+pm.Current)
+	}
+	reasons = append(reasons, cascadeFrom...)
+	reasons = append(reasons, d.forced[pm.Dir]...)
+	for _, j := range joined {
+		reasons = append(reasons, joinSentence(j.Dir, j.Requires, j.Version, d.releasing[j.Requires]))
+	}
+	if pm.Forced {
+		reasons = append(reasons, "forced with --force")
+	}
+	return reasons
+}
+
+// confirmVersion asks for the version of pm, whose module is m, and returns the answer once it is
+// one the module can take.
+func (d *decider) confirmVersion(pm plan.Module, m *workspace.Module, suggested string, reasons []string) (string, error) {
+	current := cmp.Or(pm.Current, untaggedBase)
+	v, err := d.deps.Prompter.ConfirmVersion(pm.Dir, prompt.Version{
+		Current:   current,
+		Stable:    cmp.Or(pm.Stable, untaggedBase),
+		Floor:     version.Core(pm.Current),
+		Suggested: suggested,
+		Beta:      d.beta,
+	}, reasons)
+	if err != nil {
+		return "", &Error{Step: StepPrompt, Err: err}
+	}
+	if err := version.Validate(current, v); err != nil {
+		return "", &Error{Step: StepVersion, Err: fmt.Errorf("version of %s: %w", pm.Dir, err)}
+	}
+	if d.beta && version.Channel(v) != version.Beta {
+		return "", &Error{Step: CodeUsage, Err: fmt.Errorf(
+			"version of %s: %s is stable and --beta releases pre-releases only: pass one such as %s, or release without --beta",
+			pm.Dir, v, suggested)}
+	}
+	// History leaves out some tags, such as a pre-release of another branch, so one passes the checks
+	// above, and publishing the merged plan would refuse it as a whole.
+	tag := m.Config.TagPrefix + v
+	tags, err := d.deps.Git.Tags(m.Config.TagPrefix)
+	if err != nil {
+		return "", &Error{Step: StepGit, Err: err}
+	}
+	if slices.ContainsFunc(tags, func(t git.Tag) bool { return t.Name == tag }) {
+		return "", &Error{Step: StepVersion, Err: fmt.Errorf(
+			"version of %s: %s is already tagged: pass --bump %s=<version> with a version that is free",
+			pm.Dir, tag, pm.Dir)}
+	}
+	return v, nil
+}
+
+// notesSection builds the notes of pm at v, whose module is m. promotes tells whether v promotes
+// the module from a beta.
+func (d *decider) notesSection(pm plan.Module, m *workspace.Module, v string, promotes bool) notes.Section {
 	// The notes of a pre-release, even of a promotable module, list what is new since the
 	// latest release.
-	if version.Channel(v) == version.Beta {
-		listed = pm.Commits
+	listed := pm.Commits
+	if promotes {
+		listed = pm.SinceStable
 	}
 	msgs := make([]commits.Message, len(listed))
 	shas := make([]string, len(listed))
@@ -784,10 +816,7 @@ func (d *decider) decide(pm plan.Module, joined []Dependent) (Release, bool, err
 		}
 		section.Other = append(section.Other, line)
 	}
-	if rel.Notes, err = d.deps.Prompter.EditNotes(pm.Dir, v, section.String()); err != nil {
-		return Release{}, false, &Error{Step: StepPrompt, Err: err}
-	}
-	return rel, true, nil
+	return section
 }
 
 // suggest returns the version proposed for pm, whose module is m and which the requirements of

@@ -385,9 +385,13 @@ func TestABetaDecisionOnAStableVersionReleasesNothing(t *testing.T) {
 	d := newDecider(deps(workspaceFiles(), tagged(), versions(map[string]string{"libs/d": "v0.2.0"}), &writes{}),
 		config.Config{}, mustWorkspace(t))
 	d.beta = true
-	_, ok, err := d.decide(plan.Module{Dir: "libs/d", Current: "v0.1.0", Target: "v0.1.1", Changed: true}, nil)
+	pm := plan.Module{Dir: "libs/d", Current: "v0.1.0", Target: "v0.1.1", Changed: true}
+	_, ok, err := d.decide(pm, nil)
 	if ok || stepOf(err) != CodeUsage {
 		t.Errorf("decide = %v, %v, want false and step %s", ok, err, CodeUsage)
+	}
+	if v, err := d.confirmVersion(pm, d.ws.Module(pm.Dir), "v0.1.1-beta.1", nil); v != "" || stepOf(err) != CodeUsage {
+		t.Errorf("confirmVersion = %q, %v, want no version and step %s", v, err, CodeUsage)
 	}
 }
 
@@ -436,9 +440,17 @@ func TestADecisionThatCannotTakeItsVersionReleasesNothing(t *testing.T) {
 		g := tagged()
 		arrange(g)
 		d := newDecider(deps(workspaceFiles(), g, &fake{}, &writes{}), config.Config{}, mustWorkspace(t))
-		_, ok, err := d.decide(plan.Module{Dir: "libs/d", Current: "v0.1.0", Target: "v0.1.1", Bump: version.Patch, Changed: true}, nil)
+		pm := plan.Module{Dir: "libs/d", Current: "v0.1.0", Target: "v0.1.1", Bump: version.Patch, Changed: true}
+		_, ok, err := d.decide(pm, nil)
 		if ok || stepOf(err) != step {
 			t.Errorf("decide = %v, %v, want false and step %s", ok, err, step)
+		}
+
+		g = tagged()
+		arrange(g)
+		d = newDecider(deps(workspaceFiles(), g, &fake{}, &writes{}), config.Config{}, mustWorkspace(t))
+		if v, err := d.confirmVersion(pm, d.ws.Module(pm.Dir), "v0.1.1", nil); v != "" || stepOf(err) != step {
+			t.Errorf("confirmVersion = %q, %v, want no version and step %s", v, err, step)
 		}
 	}
 }
