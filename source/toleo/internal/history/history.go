@@ -96,8 +96,11 @@ type Module struct {
 	Stable        git.Tag
 	StableVersion string
 	// SinceStable are the commits made since the last stable release, in the form of
-	// Commits, which they equal for a module that is not on a beta. For one on a beta
-	// with no stable release they start where an untagged module's history does.
+	// Commits, which they equal unless the history starts after a pre-release tag: Latest,
+	// or for a module with no tag within its major, that of an earlier one. Then they start
+	// after the highest stable tag of the pinned or an earlier major, which Stable names only
+	// for a module with a Latest, or, with no such tag, where an untagged module's history
+	// does.
 	SinceStable []git.Commit
 }
 
@@ -233,15 +236,21 @@ func collectModule(g git.Git, m *workspace.Module, head string) (Module, error) 
 		return Module{}, err
 	}
 
-	if hm.Version == "" || version.Channel(hm.Version) == version.Stable {
+	// An untagged module, whose tagged is empty, counts as stable.
+	if stable(tagged) {
 		hm.Stable, hm.StableVersion, hm.SinceStable = hm.Latest, hm.Version, slices.Clone(hm.Commits)
 		return hm, nil
 	}
 	// The versions of the pinned major order above those of the earlier ones.
-	hm.Stable, hm.StableVersion = latest(tags, hm.TagPrefix, func(v string) bool {
+	stableTag, stableVersion := latest(tags, hm.TagPrefix, func(v string) bool {
 		return stable(v) && (pinned == 0 || semver.Compare(semver.Major(v), major) <= 0)
 	})
-	from, kind, err := start(g, m, hm.Stable, hm.StableVersion)
+	// A module with no tag within its major has no last stable release: one of an earlier
+	// major only says where SinceStable starts.
+	if hm.Version != "" {
+		hm.Stable, hm.StableVersion = stableTag, stableVersion
+	}
+	from, kind, err := start(g, m, stableTag, stableVersion)
 	if err != nil {
 		return Module{}, err
 	}

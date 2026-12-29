@@ -714,11 +714,11 @@ func (d *decider) releaseReason(pm plan.Module, joined []Dependent, cascades boo
 
 // promptReasons lists what the version prompt shows for why pm releases.
 func (d *decider) promptReasons(pm plan.Module, joined []Dependent, cascadeFrom []string) []string {
-	// A promotion releases everything since the last stable version, not only what changed
-	// since the beta.
-	listed := pm.Commits
-	if pm.Promotes {
-		listed = pm.SinceStable
+	// A plain release covers everything since the last stable version, a beta only what is
+	// new since the latest release.
+	listed := pm.SinceStable
+	if d.beta {
+		listed = pm.Commits
 	}
 	var reasons []string
 	for _, c := range listed {
@@ -778,11 +778,11 @@ func (d *decider) confirmVersion(pm plan.Module, m *workspace.Module, suggested 
 // notesSection builds the notes of pm at v, whose module is m. promotes tells whether v promotes
 // the module from a beta.
 func (d *decider) notesSection(pm plan.Module, m *workspace.Module, v string, promotes bool) notes.Section {
-	// The notes of a pre-release, even of a promotable module, list what is new since the
-	// latest release.
-	listed := pm.Commits
-	if promotes {
-		listed = pm.SinceStable
+	// The notes of a stable version list everything since the last stable one, those of a
+	// pre-release, even of a promotable module, what is new since the latest release.
+	listed := pm.SinceStable
+	if version.Channel(v) == version.Beta {
+		listed = pm.Commits
 	}
 	msgs := make([]commits.Message, len(listed))
 	shas := make([]string, len(listed))

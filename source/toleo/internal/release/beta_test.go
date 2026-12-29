@@ -147,6 +147,45 @@ func TestNotesCoverTheCommitsOfTheirChannel(t *testing.T) {
 	}
 }
 
+func TestAPathMovedToANewMajorAfterABetaListsTheCommitsOfItsChannel(t *testing.T) {
+	const feat, move = "feat: add x", "feat!: move to v2"
+	for name, c := range map[string]struct {
+		beta    bool
+		version string
+		reasons []string
+		since   bool // whether the notes hold the commit the beta already released
+	}{
+		"stable":                  {version: "v2.0.0", reasons: []string{move, feat}, since: true},
+		"pre-release, plain run":  {version: "v2.0.0-beta.1", reasons: []string{move, feat}},
+		"pre-release, a beta run": {beta: true, version: "v2.0.0-beta.1", reasons: []string{move}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fsys := workspaceFiles()
+			fsys["libs/d/go.mod"] = &fstest.MapFile{Data: []byte("module example.com/d/v2\n\ngo 1.22\n")}
+			g := tagged()
+			g.AddCommit(feat, "", "libs/d/d.go")
+			g.AddTag("libs/d/v0.2.0-beta.1", "HEAD")
+			g.AddCommit(move, "", "libs/d/go.mod")
+
+			p := versions(map[string]string{"libs/d": c.version})
+			res, err := Prepare(deps(fsys, g, p, &writes{}), Options{Beta: c.beta})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, want := dirs(res.Releases), []string{"libs/d@" + c.version + "/changed"}; !slices.Equal(got, want) {
+				t.Fatalf("releases %v, want %v", got, want)
+			}
+			notes := res.Releases[0].Notes
+			if !strings.Contains(notes, "- move to v2") || strings.Contains(notes, "- add x") != c.since || strings.Contains(notes, "Promotes") {
+				t.Errorf("notes %q", notes)
+			}
+			if got := p.reasons["libs/d"]; !slices.Equal(got, c.reasons) {
+				t.Errorf("reasons %q, want %q", got, c.reasons)
+			}
+		})
+	}
+}
+
 func TestAPromotionWithNothingToListSaysWhatItPromotes(t *testing.T) {
 	forced := tagged()
 	forced.AddCommit("chore(release): release", "", planfile.FileName, "libs/d/CHANGELOG.md")
