@@ -136,7 +136,9 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   starts after the latest tag of an earlier major, else at a bootstrap start or at the first commit
   adding its manifest (its directory when the language has none). It also gives the last stable tag,
   version and the commits since (`Stable`, `StableVersion`, `SinceStable`), which differ from the
-  latest ones only for a module on a beta; a beta's own release commit is left out of `SinceStable`.
+  latest ones only for a module on a beta, bar `SinceStable`, which also differs when a module with
+  no tag in its major starts after a beta of an earlier one. A beta's own release commit is left out
+  of both commit lists.
   `LeaveOutReleaseWrites`, which
   `Collect` runs, removes from the files of a commit that touches `.toleo/release.yaml` the plan and each
   file the plan as of that commit records under `written`, unless the commit deletes it or its blob
