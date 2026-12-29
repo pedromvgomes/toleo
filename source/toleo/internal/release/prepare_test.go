@@ -689,7 +689,7 @@ func TestDecideReportsNoReleaseAlongsideAnError(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := newDecider(Deps{FS: fsys, Prompter: tc.p, Now: func() time.Time { return now }}, cfg, ws)
-			rel, ok, err := d.decide(plan.Module{Dir: "libs/a", Current: "v0.1.0", Next: "v0.2.0", Changed: true})
+			rel, ok, err := d.decide(plan.Module{Dir: "libs/a", Current: "v0.1.0", Next: "v0.2.0", Changed: true}, nil)
 			var e *Error
 			if !errors.As(err, &e) || e.Step != tc.step {
 				t.Errorf("err = %v, want an *Error at step %q", err, tc.step)

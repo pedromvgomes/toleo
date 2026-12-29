@@ -163,3 +163,25 @@ func TestSealWritesTheLockfilesOfSeveralWorkspacesInOrderOfTheirRoots(t *testing
 		t.Errorf("Seal = %+v, %v, want the lockfiles of a then b", changes, err)
 	}
 }
+
+func TestReleaseOfAPrereleaseAndItsPromotionEqualsTheManagersOwnOutput(t *testing.T) {
+	for _, step := range []struct {
+		dir, from, to string
+		stable        bool
+	}{
+		{"npm-beta", "before", "after", false},
+		{"npm-beta", "after", "promoted", true},
+		{"berry-beta", "before", "after", false},
+		{"berry-beta", "after", "promoted", true},
+		{"pnpm-beta", "before", "after", false},
+	} {
+		t.Run(step.dir+"/"+step.to, func(t *testing.T) {
+			got := releaseStep(t, step.dir+"/"+step.from, betaUnits(step.stable), betaModules())
+			for name, f := range fixture(t, step.dir+"/"+step.to) {
+				if g, ok := got[name]; !ok || !bytes.Equal(g.Data, f.Data) {
+					t.Errorf("%s =\n%s\nwant\n%s", name, got[name].Data, f.Data)
+				}
+			}
+		})
+	}
+}

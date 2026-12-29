@@ -13,7 +13,7 @@ import (
 // pins the packages' manifests and seals the workspace's lockfile. Resolve
 // sets no environment, since the workspace links the packages a build needs
 // to each other, Verify looks each registry package up on its registry, and
-// Check judges nothing.
+// Check refuses a stable version that requires a sibling's pre-release.
 type Stages struct{}
 
 // supported returns the units of units whose distribution TypeScript
@@ -27,6 +27,3 @@ func supported(units []language.Unit) []language.Unit {
 
 // Resolve sets no environment.
 func (Stages) Resolve(language.ResolveRequest) ([]language.EnvVar, error) { return nil, nil }
-
-// Check finds no violation.
-func (Stages) Check(language.CheckRequest) []language.Violation { return nil }

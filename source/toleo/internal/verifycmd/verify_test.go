@@ -500,3 +500,23 @@ func TestAnExactSpecifierResolvesAgainstTheTagOfTheRequiredPackageAndARangeDoesN
 		t.Errorf("violations = %+v, want none", got.Violations)
 	}
 }
+
+// The x that web/p/m requires is the one of its own npm workspace, which is no module.
+func TestARequireIsNotResolvedAgainstAModuleOfAnotherWorkspaceRoot(t *testing.T) {
+	r := gittest.NewRepo(t)
+	r.Write(".toleo.yaml", "version: 1\nmodules:\n  - path: api/p/x\n    language: typescript\n    tag_prefix: api/p/x/\n"+
+		"  - path: web/p/m\n    language: typescript\n    tag_prefix: web/p/m/\n")
+	for _, root := range []string{"api", "web"} {
+		r.Write(root+"/package.json", `{"name":"`+root+`","private":true,"workspaces":["p/*"]}`)
+		r.Write(root+"/package-lock.json", "{}\n")
+	}
+	r.Write("api/p/x/package.json", `{"name":"x","version":"2.0.0"}`)
+	r.Write("web/p/x/package.json", `{"name":"x","version":"1.0.0"}`)
+	r.Write("web/p/m/package.json", `{"name":"m","version":"1.0.0","dependencies":{"x":"1.0.0"}}`)
+	r.Commit("chore: start", ".")
+	r.Tag("api/p/x/v2.0.0")
+	got := execute(t, r.Path(), "--json")
+	if res := data(t, got.stdout); got.code != 0 || len(res.Requires) != 0 {
+		t.Errorf("exit %d, requires = %+v; want none, stderr %q", got.code, res.Requires, got.stderr)
+	}
+}

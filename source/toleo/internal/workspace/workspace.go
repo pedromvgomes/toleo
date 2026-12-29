@@ -30,6 +30,8 @@ type Module struct {
 	// Name identifies the module among the modules of its language: for Go the
 	// module path from the module directive, a /vN suffix included.
 	Name string
+	// Root is the scope Requires resolve in, as [language.Loaded.Root].
+	Root string
 	// PinnedMajor is the major version Name pins, 0 when it pins none.
 	PinnedMajor int
 	// ManifestPath is the module's manifest in the repository, empty when its
@@ -86,8 +88,8 @@ type Workspace struct {
 // Load reads every module in cfg from fsys through the loader registered for
 // its language and links the modules that require one another. An edge is a
 // requirement whose name is another workspace module's name of the same
-// language, a /vN suffix included; requirements of modules outside the
-// workspace produce none.
+// language and [Module.Root], a /vN suffix included; requirements of modules
+// outside the workspace produce none.
 //
 // A module whose language has no loader, a manifest its loader rejects and two
 // modules declaring the same name are errors, all reported together.
@@ -122,7 +124,7 @@ func Load(fsys fs.FS, cfg config.Config) (*Workspace, error) {
 		seen := map[*Module]bool{}
 		for _, r := range m.Requires {
 			dep, ok := byPath[r.Path]
-			if !ok || dep == m || seen[dep] || languageOf(dep.Config) != languageOf(m.Config) {
+			if !ok || dep == m || seen[dep] || languageOf(dep.Config) != languageOf(m.Config) || dep.Root != m.Root {
 				continue
 			}
 			seen[dep] = true
@@ -169,6 +171,7 @@ func loadModule(fsys fs.FS, cm config.Module, loaders map[string]language.Loader
 	m := &Module{
 		Dir:          cm.Path,
 		Name:         loaded.Name,
+		Root:         loaded.Root,
 		PinnedMajor:  loaded.Major,
 		GoVersion:    loaded.GoVersion,
 		Toolchain:    loaded.Toolchain,

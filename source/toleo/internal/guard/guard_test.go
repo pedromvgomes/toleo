@@ -313,3 +313,43 @@ func TestCheckJudgesVanityPathsByDirectoryAndTagPrefix(t *testing.T) {
 		})
 	}
 }
+
+func TestAStableReleaseMayNotRequireAPreRelease(t *testing.T) {
+	const beta = "v1.2.0-beta.1"
+	requireBeta := go1 + "require example.com/r/libs/a " + beta + "\n"
+	violation := func(fix string) []Violation {
+		return []Violation{{PrereleaseDependency, "libs/b", "require example.com/r/libs/a " + beta + " is on a pre-release: " + fix}}
+	}
+	asStable := violation("release example.com/r/libs/a as stable too")
+	tagged := []string{"v1.1.0", beta}
+	for name, tc := range map[string]struct {
+		releasing map[string]string
+		tags      []string
+		unpinned  map[string]bool
+		want      []Violation
+	}{
+		"the sibling releases the pre-release": {releasing: map[string]string{"libs/a": beta, "libs/b": "v1.0.0"}, want: asStable},
+		"the sibling stays on the pre-release": {releasing: map[string]string{"libs/b": "v1.0.0"}, tags: tagged, want: asStable},
+		"the sibling has a stable version": {
+			releasing: map[string]string{"libs/b": "v1.0.0"}, tags: []string{beta, "v1.2.0"},
+			want: violation("move the requirement to v1.2.0 in an ordinary change first"),
+		},
+		"the sibling is left unpinned": {
+			releasing: map[string]string{"libs/a": "v1.3.0", "libs/b": "v1.0.0"}, tags: tagged,
+			unpinned: map[string]bool{"example.com/r/libs/a": true}, want: asStable,
+		},
+		"a pre-release may require pre-releases": {releasing: map[string]string{"libs/a": beta, "libs/b": "v1.0.0-beta.1"}},
+		"a module judged without a version":      {releasing: map[string]string{"libs/b": ""}, tags: tagged},
+		"an untagged pre-release is unreleased": {
+			releasing: map[string]string{"libs/b": "v1.0.0"},
+			want:      []Violation{{UnreleasedDependency, "libs/b", "require example.com/r/libs/a " + beta}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := CheckUnpinned(load(t, go1, requireBeta, go1), tc.releasing, map[string][]string{"libs/a": tc.tags}, tc.unpinned)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("violations = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}

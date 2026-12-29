@@ -370,8 +370,8 @@ func TestOwner(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := owner(tt.file, tt.owners); got != tt.want {
-				t.Errorf("owner(%q, %v) = %q, want %q", tt.file, tt.owners, got, tt.want)
+			if got := Owner(tt.file, tt.owners); got != tt.want {
+				t.Errorf("Owner(%q, %v) = %q, want %q", tt.file, tt.owners, got, tt.want)
 			}
 		})
 	}

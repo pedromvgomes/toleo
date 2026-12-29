@@ -179,7 +179,8 @@ func build(fsys fs.FS, g git.Git, since string) (Result, error) {
 	return describe(ws, plan.Compute(*ws, cfg, hist)), nil
 }
 
-// restart replaces the commits of every module of hist with those after since.
+// restart replaces the commits of every module of hist with those after since, which leave
+// out what a release wrote outside its modules as those of [history.Collect] do.
 func restart(g git.Git, hist history.History, since string) error {
 	for i, hm := range hist.Modules {
 		var paths []string
@@ -192,7 +193,7 @@ func restart(g git.Git, hist history.History, since string) error {
 		}
 		hist.Modules[i].Commits = cs
 	}
-	return nil
+	return history.LeaveOutReleaseWrites(g, &hist)
 }
 
 // describe returns the [Result] of p.

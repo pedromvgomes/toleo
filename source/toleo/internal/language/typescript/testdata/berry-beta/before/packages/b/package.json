@@ -1,0 +1,10 @@
+{
+  "name": "@acme/b",
+  "version": "1.0.0",
+  "dependencies": {
+    "@acme/a": "^1.2.0"
+  },
+  "peerDependencies": {
+    "@acme/a": ">=1.0.0"
+  }
+}

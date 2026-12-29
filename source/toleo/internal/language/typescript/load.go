@@ -10,6 +10,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/language"
@@ -172,6 +173,7 @@ func load(fsys fs.FS, m config.Module, packageNames func(fs.FS, string) ([]strin
 	version, _ := pkg.str("version")
 	loaded := language.Loaded{
 		Name:         name,
+		Root:         root,
 		Version:      version,
 		ManifestPath: path.Join(m.Path, manifestName),
 		Distribution: distribution,
@@ -197,4 +199,78 @@ func load(fsys fs.FS, m config.Module, packageNames func(fs.FS, string) ([]strin
 		loaded.Requires = append(loaded.Requires, r)
 	}
 	return loaded, nil
+}
+
+// Admits reports whether the requirement r of the package in dir holds version
+// of its sibling, as [specifierAdmits] reads the specifier. pnpm links a
+// sibling whatever its specifier says, so a pnpm workspace admits every
+// version. A dir without a workspace root or one lockfile of a manager toleo
+// edits is an error.
+func (Loader) Admits(fsys fs.FS, dir string, r language.Require, version string) (bool, error) {
+	manager, err := managerFor(fsys, dir)
+	if err != nil {
+		return false, err
+	}
+	return manager == managerPNPM || specifierAdmits(r.Version, version, manager), nil
+}
+
+// RequiresPrerelease reports whether the requirement r of the package in dir,
+// moved to version of its sibling as [session.Pin] moves it, needs a
+// pre-release by [prereleaseRequired], which Check asks too. It fails as
+// [Loader.Admits] does.
+func (Loader) RequiresPrerelease(fsys fs.FS, dir string, r language.Require, version string) (bool, error) {
+	manager, err := managerFor(fsys, dir)
+	if err != nil {
+		return false, err
+	}
+	spec := r.Version
+	if r.Exact {
+		// Load reports a bare version in tag form.
+		spec = strings.TrimPrefix(spec, "v")
+	}
+	version = strings.TrimPrefix(version, "v")
+	if manager == managerPNPM {
+		spec = pinSpecifier(spec, version)
+	} else {
+		spec = moveSpecifier(spec, version, manager)
+	}
+	_, needs := prereleaseRequired(spec, "v"+version)
+	return needs, nil
+}
+
+// managerFor returns the package manager of the workspace the package in dir
+// sits in.
+func managerFor(fsys fs.FS, dir string) (string, error) {
+	root, err := workspaceRoot(fsys, dir)
+	if err != nil {
+		return "", fmt.Errorf("module %s: %w", dir, err)
+	}
+	manager, err := managerOf(fsys, root)
+	if err != nil {
+		return "", fmt.Errorf("module %s: %w", dir, err)
+	}
+	return manager, nil
+}
+
+// specifierAdmits reports whether a dependency specifier holds version of the
+// sibling it names in a workspace of manager. A specifier that is not a range,
+// such as workspace:^, a path, a URL or a tag, names no version to exclude. Any
+// other is read by npm's rules, unless it [linksAnything].
+func specifierAdmits(spec, version, manager string) bool {
+	if linksAnything(spec, manager) {
+		return true
+	}
+	r, ok := parseRange(strings.TrimPrefix(spec, "workspace:"))
+	return !ok || r.admits(version)
+}
+
+// linksAnything reports whether manager links a sibling to the specifier
+// whatever its version, pre-releases included: workspace:* does, and so does an
+// empty specifier or * except in yarn, which reads them as ranges.
+func linksAnything(spec, manager string) bool {
+	switch body := strings.TrimPrefix(spec, "workspace:"); body {
+	case "", "*":
+		return body != spec || !isYarn(manager)
+	}
+	return false
 }

@@ -5,4 +5,5 @@ saw:
 targets: major-migrate-needs-require-pin
 verdict: still-true
 ---
-Holds, lines moved: trigger prepare.go:467, major.Migrate call :539, pinMigrated :565, dependents forced :553-555.
+Holds, lines moved: `decider.decide` triggers it, and `decider.migrate` calls `major.Migrate`, pins the migrated requires
+and fills `d.forced` with the dependents.

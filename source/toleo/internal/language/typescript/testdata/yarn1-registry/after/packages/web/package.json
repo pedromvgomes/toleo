@@ -1,0 +1,9 @@
+{
+  "name": "web",
+  "version": "1.0.1",
+  "dependencies": {
+    "is-number": "8.1.0",
+    "ms": "^3.1.0",
+    "to-regex-range": "^5.0.1"
+  }
+}

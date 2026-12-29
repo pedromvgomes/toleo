@@ -34,10 +34,10 @@ func pending(t *testing.T) *gittest.Repo {
 }
 
 // commitPlan writes a plan releasing the modules of releases at their trees at
-// HEAD and skipping those of skipped, and commits it.
-func commitPlan(t *testing.T, r *gittest.Repo, releases []string, skipped []string) {
+// HEAD, skipping those of skipped and recording written, and commits it.
+func commitPlan(t *testing.T, r *gittest.Repo, releases []string, skipped []string, written ...planfile.Written) {
 	t.Helper()
-	f := planfile.File{Version: planfile.SchemaVersion}
+	f := planfile.File{Version: planfile.SchemaVersion, Written: written}
 	for i, dir := range releases {
 		f.Releases = append(f.Releases, planfile.Release{
 			Path:     dir,
@@ -86,6 +86,48 @@ func TestChangedModuleMissingFromThePlanIsNamedAsChanged(t *testing.T) {
 	got := checkRepo(t, r, "--release")
 	if got.code != 1 || !strings.Contains(got.stdout, "[changed-not-planned] a: changed since its latest release") {
 		t.Errorf("exit %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
+	}
+}
+
+func TestAChangeToAnUnplannedModuleCountsWhicheverCommitHoldsIt(t *testing.T) {
+	r := gittest.NewRepo(t)
+	for name, content := range clean {
+		r.Write(name, content)
+	}
+	r.Commit("chore: start", ".")
+	r.Tag("a/v0.1.0")
+	r.Tag("b/v0.1.0")
+	r.Write("b/b.go", "package b\n")
+	r.Commit("feat: add b", "b")
+	r.Write("a/package-lock.json", "{}\n")
+	r.Run("add", "a")
+	commitPlan(t, r, []string{"b"}, nil, planfile.Written{Path: "a/package-lock.json"})
+	if files := r.Run("show", "--name-only", "--format=", "HEAD"); !strings.Contains(files, "a/package-lock.json") {
+		t.Fatalf("the commit of the plan holds %q", files)
+	}
+	if got := checkRepo(t, r, "--strict"); got.code != 0 || got.stdout != "ok\n" {
+		t.Errorf("lockfile written with the plan: exit %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
+	}
+	released := r.Run("rev-parse", "HEAD")
+	want := "error:\n  [changed-not-planned] a: changed since its latest release but is neither released nor skipped by .toleo/release.yaml\n"
+	for name, tc := range map[string]struct {
+		file   string
+		commit []string
+	}{
+		"source amended into the plan's commit": {"a/late.go", []string{"--amend", "--no-edit"}},
+		"unrecorded lockfile amended into it":   {"a/ui/package-lock.json", []string{"--amend", "--no-edit"}},
+		"source in a later commit":              {"a/late.go", []string{"-m", "fix: late change"}},
+		"lockfile in a later commit":            {"a/package-lock.json", []string{"-m", "fix: late change"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r.Run("reset", "-q", "--hard", released)
+			r.Write(tc.file, "late\n")
+			r.Run("add", "a")
+			r.Run(append([]string{"commit", "-q"}, tc.commit...)...)
+			if got := checkRepo(t, r, "--strict"); got.code != 1 || got.stdout != want {
+				t.Errorf("exit %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
+			}
+		})
 	}
 }
 

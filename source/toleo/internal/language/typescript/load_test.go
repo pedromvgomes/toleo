@@ -43,7 +43,7 @@ func TestLoadReadsTheManifest(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := language.Loaded{
-				Name: "@acme/b", Version: "1.0.0", ManifestPath: "packages/b/package.json",
+				Name: "@acme/b", Root: ".", Version: "1.0.0", ManifestPath: "packages/b/package.json",
 				Distribution: config.DistributionRegistry,
 				Requires:     []language.Require{{Name: "@acme/a", Version: "^1.2.0"}},
 			}
@@ -189,6 +189,18 @@ func TestLoadFindsTheRootThroughAPnpmWorkspaceFileAndSkipsSiblingsWithoutAName(t
 	}
 }
 
+func TestLoadReportsTheWorkspaceRootOfAPackageWithoutDependencies(t *testing.T) {
+	fsys := fstest.MapFS{
+		"web/package.json":      {Data: []byte(`{"workspaces":["p/*"]}`)},
+		"web/package-lock.json": {Data: []byte(`{}`)},
+		"web/p/x/package.json":  {Data: []byte(`{"name":"x"}`)},
+	}
+	got, err := Loader{}.Load(fsys, config.Module{Path: "web/p/x", Language: config.LanguageTypeScript})
+	if err != nil || got.Root != "web" {
+		t.Errorf("Root = %q, %v, want web", got.Root, err)
+	}
+}
+
 func TestScopedLoaderReadsTheWorkspaceMembersOnce(t *testing.T) {
 	fsys := fstest.MapFS{
 		"package.json":      {Data: []byte(`{"workspaces":["p/*"]}`)},
@@ -225,5 +237,108 @@ func TestScopedLoaderDoesNotRememberAFailure(t *testing.T) {
 	fsys["p/y/package.json"] = &fstest.MapFile{Data: []byte(`{"name":"y"}`)}
 	if got, err := l.Load(fsys, m); err != nil || len(got.Requires) != 1 {
 		t.Errorf("Load after the repair = %+v, %v", got, err)
+	}
+}
+
+func TestSpecifierAdmits(t *testing.T) {
+	for _, c := range []struct {
+		spec, version string
+		want          bool
+	}{
+		{"*", "v2.0.0-rc.1", true},
+		{"", "v2.0.0-rc.1", true},
+		{"workspace:*", "v2.0.0-rc.1", true},
+		{"workspace:^", "v2.0.0-rc.1", true},
+		{"workspace:~", "v2.0.0-rc.1", true},
+		{"workspace:../a", "v2.0.0", true},
+		{"file:../a", "v2.0.0", true},
+		{"link:../a", "v2.0.0", true},
+		{"npm:@acme/other@^1.0.0", "v2.0.0", true},
+		{"git+https://example.com/a.git", "v2.0.0", true},
+		{"https://example.com/a.tgz", "v2.0.0", true},
+		{"latest", "v2.0.0", true},
+		{"^1.1.0", "v1.2.0", true},
+		{"^1.1.0", "1.2.0", true},
+		{"^1.1.0", "v2.0.0", false},
+		{"^1.1.0", "v1.2.0-beta.1", false},
+		{"workspace:^1.1.0", "v1.2.0", true},
+		{"workspace:^1.1.0", "v2.0.0", false},
+		{">=1.0.0 || ^1.2.0-beta.1", "v1.2.0-beta.1", true},
+		{"v1.1.0", "v1.1.0", true},
+		{"v1.1.0", "v1.1.1", false},
+	} {
+		if got := specifierAdmits(c.spec, c.version, managerNPM); got != c.want {
+			t.Errorf("specifierAdmits(%q, %q) = %v, want %v", c.spec, c.version, got, c.want)
+		}
+	}
+}
+
+func TestOnlyYarnReadsAnEmptySpecifierAndStarAsRanges(t *testing.T) {
+	for _, m := range managers {
+		fsys := fixture(t, m.dir+"/before")
+		for spec, always := range map[string]bool{"": false, "*": false, "workspace:*": true} {
+			got, err := Loader{}.Admits(fsys, "packages/b", language.Require{Version: spec}, "v2.0.0-rc.1")
+			if want := always || !isYarn(m.manager); err != nil || got != want {
+				t.Errorf("%s: Admits(%q) = %v, %v, want %v", m.dir, spec, got, err, want)
+			}
+		}
+	}
+}
+
+func TestAdmitsEverythingOnlyInAPnpmWorkspace(t *testing.T) {
+	r := language.Require{Name: "@acme/a", Version: "v1.2.0", Exact: true}
+	for _, m := range managers {
+		got, err := Loader{}.Admits(fixture(t, m.dir+"/before"), "packages/b", r, "v2.0.0")
+		if err != nil || got != (m.manager == managerPNPM) {
+			t.Errorf("%s: Admits = %v, %v", m.dir, got, err)
+		}
+	}
+}
+
+func TestRequiresPrereleaseJudgesTheSpecifierPinLeaves(t *testing.T) {
+	for _, m := range managers {
+		fsys := fixture(t, m.dir+"/before")
+		for _, c := range []struct {
+			r    language.Require
+			want bool
+		}{
+			{language.Require{Version: "v1.1.0", Exact: true}, true},
+			{language.Require{Version: "^1.1.0"}, true},
+			{language.Require{Version: "^1.2.0-beta.1"}, true},
+			{language.Require{Version: "workspace:^"}, true},
+			{language.Require{Version: "workspace:^1.1.0"}, true},
+			{language.Require{Version: "^1.1.0 || ^1.2.0-beta.1"}, false},
+			{language.Require{Version: ">=1.0.0"}, false},
+			{language.Require{Version: "file:../a"}, false},
+			// Only yarn reads * as a range, which Pin moves to the pre-release.
+			{language.Require{Version: "*"}, isYarn(m.manager)},
+			{language.Require{Version: ">=0.0.0"}, isYarn(m.manager)},
+		} {
+			for _, version := range []string{"v1.2.0-beta.2", "1.2.0-beta.2"} {
+				got, err := Loader{}.RequiresPrerelease(fsys, "packages/b", c.r, version)
+				if err != nil || got != c.want {
+					t.Errorf("%s: RequiresPrerelease(%q, %q) = %v, %v, want %v", m.dir, c.r.Version, version, got, err, c.want)
+				}
+			}
+		}
+	}
+}
+
+func TestAdmitsNeedsAWorkspaceAndItsManager(t *testing.T) {
+	for want, fsys := range map[string]fstest.MapFS{
+		"no workspace root": {},
+		"no lockfile":       {"package.json": {Data: []byte(`{"workspaces":["packages/*"]}`)}},
+	} {
+		admits, err := Loader{}.Admits(fsys, "packages/b", language.Require{}, "v1.0.0")
+		if admits || err == nil || !strings.Contains(err.Error(), "module packages/b: "+want) {
+			t.Errorf("Admits = %v, %v, want an error with %q for the module", admits, err, want)
+		}
+		needs, err := Loader{}.RequiresPrerelease(fsys, "packages/b", language.Require{}, "v1.0.0-beta.1")
+		if needs || err == nil || !strings.Contains(err.Error(), "module packages/b: "+want) {
+			t.Errorf("RequiresPrerelease = %v, %v, want an error with %q for the module", needs, err, want)
+		}
+		if manager, err := managerFor(fsys, "packages/b"); manager != "" || err == nil {
+			t.Errorf("managerFor = %q, %v, want an empty manager and an error", manager, err)
+		}
 	}
 }

@@ -35,11 +35,68 @@ type Scoper interface {
 	Scope(fsys fs.FS) Loader
 }
 
+// Admitter is implemented by a loader of a language whose requirements can
+// exclude a sibling's new version. [Admits] asks it.
+type Admitter interface {
+	// Admits reports whether r, a requirement of the module in dir, holds
+	// version, with or without a leading v, of the module r names. It reads
+	// fsys because the answer can depend on the workspace dir sits in.
+	Admits(fsys fs.FS, dir string, r Require, version string) (bool, error)
+}
+
+// PrereleaseRequirer is implemented by a loader of a language whose
+// requirements can keep a stable alternative when a sibling releases as a
+// pre-release. [RequiresPrerelease] asks it.
+type PrereleaseRequirer interface {
+	// RequiresPrerelease reports whether r, a requirement of the module in
+	// dir, needs a pre-release of the module r names once [Session.Pin] moved it
+	// for that module's release at version, with or without a leading v. It
+	// answers as the language's Check stage judges the moved requirement.
+	RequiresPrerelease(fsys fs.FS, dir string, r Require, version string) (bool, error)
+}
+
+// Excluder is implemented by a loader of a language whose workspaces hold
+// packages that are no modules of that language and require modules.
+// [ExcludedRequires] asks it.
+type Excluder interface {
+	// ExcludedRequires lists the requirements, of packages that are none of
+	// modules, which exclude a released version. released maps the directory of
+	// each releasing module to its version, with or without a leading v. A
+	// package whose manifest tracked does not report, as
+	// [PrepareRequest.Tracked] does, is not part of the release and is left
+	// out; a nil tracked reports none. The requirements of installed packages
+	// that the release leaves on a version they exclude are listed too, unless
+	// they excluded what they resolved to before it. The list is sorted by Dir,
+	// Requires and Version and holds no duplicate.
+	ExcludedRequires(fsys fs.FS, modules []config.Module, released map[string]string, tracked func(path string) bool) ([]ExcludedRequire, error)
+}
+
+// ExcludedRequire is a requirement, of a package that is no module of its
+// language, which excludes the version a module releases as.
+type ExcludedRequire struct {
+	// Dir is the directory of the package that requires.
+	Dir string
+	// Requires is the directory of the released module.
+	Requires string
+	// Version is the specifier as the manifest writes it. For an Installed one
+	// it is empty when the specifier is no version range, which can hold a
+	// credential.
+	Version string
+	// Installed says that the lockfile holds the requirement and the release
+	// does not move it, as for a package of a registry.
+	Installed bool
+}
+
 // Loaded is what a [Loader] learned about one module.
 type Loaded struct {
 	// Name identifies the module among its siblings. For Go it is the module
 	// path, a /vN suffix included.
 	Name string
+	// Root names the scope the requirements resolve in: they reach only
+	// modules of the same language and Root. For TypeScript it is the
+	// workspace root's directory, and it is empty for a language whose names
+	// resolve across the whole repository.
+	Root string
 	// Version is the version the manifest declares, informational and empty
 	// for a language whose manifest has none.
 	Version string

@@ -49,11 +49,6 @@ const (
 )
 
 var (
-	// urlWithHost matches a URL that has a host, which it captures. A GOPROXY, and
-	// the URL GOSUMDB names, can carry a token in its userinfo, path or query, and
-	// the go command repeats them in its diagnostics. The match ends before the punctuation that follows
-	// a URL in a sentence, such as the colon in front of a status.
-	urlWithHost = regexp.MustCompile(`(://)(?:[^/\s"?#]*@)?([^/\s"?#@]*[^/\s"?#@:,)])(?:[^\s"]*[^\s":,)])?`)
 	// urlScheme matches the scheme a URL starts with.
 	urlScheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
 )
@@ -197,8 +192,8 @@ func checkGOSUMDB(gosumdb string) error {
 
 // redactable reports whether s is a URL with a scheme:// prefix and a host, or
 // a file URL, that holds no @ past its host, as one with an unescaped delimiter
-// in its credentials does. urlWithHost cannot tell the credentials of any other
-// value from its host.
+// in its credentials does. [output.RedactURLs] cannot tell the credentials of any
+// other value from its host.
 func redactable(s string) bool {
 	u, err := url.Parse(s)
 	scheme := urlScheme.FindString(s)
@@ -284,7 +279,7 @@ func (s *session) tidyUnit(ctx context.Context, staged fs.FS, tree string, u lan
 		if diag := string(out) + err.Error(); strings.Contains(diag, "checksum mismatch") && strings.Contains(diag, "checksum database") {
 			msg += "\nA released version whose files differ from the checksum database cannot be fixed in place: when that module is part of this workspace, release it again with --force, together with every module that requires it; a module outside it needs a version its publisher has fixed"
 		}
-		return gosum.Planned{}, &output.Error{Code: CodeTidy, Message: urlWithHost.ReplaceAllString(msg, "${1}${2}/[redacted]")}
+		return gosum.Planned{}, &output.Error{Code: CodeTidy, Message: output.RedactURLs(msg)}
 	}
 
 	tidied := os.DirFS(tree)

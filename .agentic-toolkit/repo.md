@@ -21,6 +21,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   `Effects` helper whose `DryRun` records what `--dry-run` would do instead of doing it. Commands
   add `JSONFlag` and `DryRunFlag` and read them with `PrinterFor` and `EffectsFor`. Each command's
   data is part of the JSON interface, so changing its shape bumps `SchemaVersion`.
+  `RedactURLs` cuts the URLs of a text to what holds no credential, for the go command's
+  diagnostics and the dry-run diffs of `release`.
 - `internal/git` is how toleo reaches a repository: a `Git` interface (tags, log, file and tree
   reads, `ListTree`, branches, fetching, tagging, pushing, moving a floating tag, restoring paths, status)
   implemented by running the `git` binary through an injectable `Runner` (`RunGit` runs it in the
@@ -29,12 +31,21 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   in-memory `Fake` and a helper that builds a real temporary repository. The contract test there
   holds the two to the same behaviour, so a change to one is a change to both.
 - `internal/language` is the contract between toleo and a module's language: a `Loader` (`Name`,
-  `Distributions`, `Load(fsys, config.Module)`) returns a `Loaded` with the module's name, manifest
+  `Distributions`, `Load(fsys, config.Module)`) returns a `Loaded` with the module's name, the `Root` its
+  requirements resolve in (the TypeScript workspace root; empty for Go and generic), manifest
   version and path, sibling requirements (`Require{Name, Version, Exact, Indirect}`), the pinned
   major, the default distribution, the Go-only `GoVersion` and `Replaces` and the `Toolchain{Name,
   Version}` its stages need (Go reports `go` at the go directive's version; TypeScript and generic
   report none, and `languagetest.Run` checks a loader's `Fixture.Toolchain`). `RegisterLoader`
-  replaces any loader of the same name. It imports only `config`, `git` and `output`. `internal/language/gomod` is the Go
+  replaces any loader of the same name. It imports only `config`, `git` and `output`. Three optional
+  interfaces of a loader, found by a type assertion, say what a new version leaves behind: `Admitter`
+  (whether a requirement admits a version, asked with `Admits`), `PrereleaseRequirer`
+  (whether a requirement needs a pre-release once pinned to one, asked with `RequiresPrerelease`) and
+  `Excluder` (the excluding requirements of workspace packages that are no TypeScript modules,
+  and those of installed packages that the release leaves unmet, marked `Installed`,
+  `ExcludedRequires`). A loader with none, as Go and generic are, admits every version and needs the
+  pre-release it is pinned to. It also holds the violation ids that more than one `Check` stage
+  reports, with `Stable` and `PrereleaseDetail` (`prerelease.go`). `internal/language/gomod` is the Go
   loader (a leaf: it imports `language` and `x/mod`, so in-package tests of the stage packages can
   register it), and `internal/language/languagetest` has the loader contract suite (`Run`), `Use`,
   which registers loaders (and the stages of a loader that is also `Stages`) for one test, and a stub
@@ -46,7 +57,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   holding one release; `PrepareRequest` also carries `Run` (the tool runner), `Getenv`, `TempDir` and
   `Files` (the files the release commit holds under a directory, so an untracked or ignored file is
   not part of the release) and `Tracked` (whether git tracks a path at the release base; nil means
-  none; the Go `Pin` stage adds versioned `replace` lines to a tracked `go.work`). `Pin(staged)` rewrites the manifests and sibling requirements, plus
+  none; the Go `Pin` stage adds versioned `replace` lines to a tracked `go.work`, and the TypeScript one
+  leaves alone a package that is no TypeScript module when its `package.json` is untracked). `Pin(staged)` rewrites the manifests and sibling requirements, plus
   whatever the language's tool then rewrites to keep them consistent, before the
   workspace is reloaded, and `Seal(level, tree)` writes one level's integrity and lock data from a
   `Tree` snapshot (for Go it rewrites the hashes of the go.sum lines of sealed versions that are
@@ -68,16 +80,24 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   workspaces: `Load` reads a package's `package.json` (name required, `private` choosing the `tag`
   default over `registry`, requirements only on sibling packages, exact only for a bare version,
   major 0), finds the workspace root and identifies the manager by its single lockfile, and
-  `Discover` expands the root's workspace globs for `toleo init`. Its `Pin` edits the `version` and
-  the sibling specifiers textually (`edit.go` finds the byte spans of the JSON values), and its
+  `Discover` expands the root's workspace globs for `toleo init`. It is an `Admitter`, a
+  `PrereleaseRequirer` and an `Excluder` with npm's range rules (`semver_range.go`), except that yarn reads an empty specifier
+  and `*` as ranges, which exclude pre-releases, and everything admits in a pnpm workspace.
+  Its `Pin` edits the `version` and the sibling specifiers textually (`edit.go` finds the byte spans
+  of the JSON values), moving a range that excludes the sibling's version, in packages that are no
+  TypeScript modules too, and its
   `Seal` runs once, at the first level with a package, editing the workspace's lockfile in place
-  (`lock_npm.go`, `lock_pnpm.go`, `lock_yarn.go`) with no package manager: ADR 0024. Resolve, Verify
-  and Check do nothing. A `config.Module` records `DistributionDeclared` so that a language whose
+  (`lock_npm.go`, `lock_pnpm.go`, `lock_yarn.go`) with no package manager: ADR 0024. In an npm or
+  berry lockfile it also drops the registry copy of a sibling that a moved requirement leaves.
+  `ExcludedRequires` runs `Pin` and `Seal` without writing and compares the npm lockfile before and
+  after (`unmetByNPM`) to list the installed packages left on a version they exclude. Resolve does
+  nothing, Verify looks a `registry` package up on its registry, and Check (`check.go`) refuses a
+  stable version that requires a sibling's pre-release. A `config.Module` records `DistributionDeclared` so that a language whose
   default depends on the manifest supplies it only when the entry names none.
   `internal/app` registers the Go, generic and TypeScript loaders and stages.
 - `internal/workspace` builds the module graph from the configuration and each module's manifest:
   `Load` loads each module through the loader of its language and links modules of the same
-  language by `Module.Name` (the module path for Go, a `/vN` suffix included), `Levels` orders them for release
+  language and `Module.Root` by `Module.Name` (the module path for Go, a `/vN` suffix included), `Levels` orders them for release
   and names the cycle when there is one, `Dependents` and `Requirements` follow edges transitively (the dependents and the requirements of a
   module, by directory), `Validate`
   checks `bump_on` against direct edges, `Module.Major` is the major the loader says the name pins
@@ -105,23 +125,30 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   pre-release rules), `Initial` gives a never-released module its first version, `Validate` checks
   that a proposed version is valid semver and greater than the current one, and `NeedsMigration`
   reports whether it enters a major of 2 or higher, which changes the module path. `Channel` is
-  `Stable`, or `Beta` for a version with a pre-release suffix of any kind, and `StableAbove` reports
-  whether a module's tag names a stable version higher than a given one. It does no I/O.
+  `Stable`, or `Beta` for a version with a pre-release suffix of any kind, `NextBeta` gives the
+  pre-release of a version that follows the latest release, and `StableAbove` reports whether a
+  module's tag names a stable version higher than a given one. It does no I/O.
 - `internal/history` reads git through `git.Git`: `Collect` gives every workspace module its latest
   release tag within the major its name pins (a Go `/vN` path takes only vN tags; no suffix
   takes v0 and v1; major 0 takes any) and the commits since. A module with none within its major
   starts after the latest tag of an earlier major, else at a bootstrap start or at the first commit
-  adding its manifest (its directory when the language has none). It decides
-  nothing about what those commits mean.
+  adding its manifest (its directory when the language has none). `LeaveOutReleaseWrites`, which
+  `Collect` runs, removes from the files of a commit that touches `.toleo/release.yaml` the plan and each
+  file the plan as of that commit records under `written`, unless the commit deletes it or its blob
+  differs from the recorded one; `History.ReleaseWrites` keeps what was removed, by SHA. It decides
+  nothing else about what those commits mean.
 - `internal/plan` is the pure change detection: `Compute` takes the workspace, the configuration and
   a `history.History` and returns, per module, whether it changed, which changed modules affect it
   through requires, whether it cascades, and its suggested next version. `MajorMigration` is set when that version enters a major of 2 or
-  higher that the module name does not pin yet, and never for a module that pins none. It does no I/O.
+  higher that the module name does not pin yet, and never for a module that pins none. Every
+  file `history` lists in a commit counts for its innermost module (`Owner`). It does no I/O.
 - `internal/planfile` is the release plan a release pull request carries at `.toleo/release.yaml`
   (`FileName`, `SchemaVersion`): `Read` parses it from an `fs.FS` (`IsNoPlan` tells a missing file
-  from a bad one), `Write` renders it in a stable order so equal plans give equal bytes, `Validate`
-  checks it against a `workspace.Workspace`, and `Pending` returns the releases whose tags are not
-  yet in a given tag list. It does no git I/O.
+  from a bad one) and `Parse` from bytes, `Write` renders it in a stable order so equal plans give equal bytes, `Validate`
+  checks it against a `workspace.Workspace` (a release's reason is `changed`, `cascade`, `override`
+  or `joined`), and `Pending` returns the releases whose tags are not yet in a given tag list. Its optional
+  `written` list names the files the release writes outside the modules it releases, each with its git
+  `blob` hash, except a lockfile, which has none. It does no git I/O.
 - `internal/prompt` asks the release questions through the `Prompter` interface (`ConfirmVersion`,
   `EditNotes`, `Confirm`, `SelectModules`). `New` returns the `huh`-based `Interactive` prompter when
   stdin is a terminal and `--yes` is not set, drawing on stderr so stdout carries only the result,
@@ -142,14 +169,17 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   `Dir` and `LookupEnv`, and `internal/app` registers `pipeline-drift` and `ship-contract` (both
   `Release` checks; `ship-contract` reports the planned, untagged pre-releases and stable versions of
   an older line that
-  `githubactions.ShipRefusal` refuses). Each finding has
+  `githubactions.ShipRefusal` refuses). The `changed-not-planned` check also leaves out the
+  commits that touch `.toleo/release.yaml` (those in `History.ReleaseWrites`), for the modules the plan releases only: they hold what the
+  release wrote in a module, which would cascade from one that only joined. Each finding has
   a stable id, so ids are part of the `--json` interface. The built-in `release-guardrails` check
   runs each language's `Check` stage and keeps `go-directive-lower` out when the workspace check
   already reports it.
 - `internal/guard` is the release guardrails over each module's `go.mod`: `Check` is pure (values
   in, `Violation`s out) and flags replace directives, local paths, pseudo-versions, unreleased or
   stale workspace dependencies, a release whose major disagrees with its module path
-  (`major-path-mismatch`), and a lower `go` directive than a dependency's. It judges Go modules only
+  (`major-path-mismatch`), a lower `go` directive than a dependency's, and a stable version that
+  requires a sibling's pre-release (`prerelease-dependency`). It judges Go modules only
   and imports no command: `internal/language/golang` calls it from the Go `Check` stage, which the
   Writer, `publish`, `verify` and `check` reach through the stage registry. Each finding carries the
   violation's id.
@@ -246,12 +276,18 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   file-based module proxy (`GOPROXY=file://<dir>`) serving them. `ArchiveWithRunner` takes optional
   literal pathspecs to archive only part of the tree.
 - `internal/release` is `toleo release`: `Prepare` decides the release at HEAD (selection,
-  versions and notes, from flags or prompts) and hands it to a `Writer`, which applies it to the
+  versions and notes, from flags or prompts; a module whose requirement does not admit a sibling's
+  new version joins, in level order, and cascades its `bump_on` dependents; the suggested version is a
+  pre-release where the module will require one; `Result.UpdatedRanges` lists the ranges moved in
+  packages that are no TypeScript modules, and `Result.UnmetRequirements` the requirements of installed
+  packages left on a version they exclude) and hands it to a `Writer`, which applies it to the
   working tree atomically (the manifests and lock data each language's `Prepare` session pins and
   seals, changelogs and `.toleo/release.yaml`). Its `compute` runs changelogs, migrations, each
   session's `Pin` (for Go this runs `go mod tidy`, restaging files whose staged content changes in the
   scratch repository), a reload of the workspace, each language's `Check`, each session's `Seal` per
-  level through a `language.Tree` over a scratch repository, the tree hashes, and the plan file. `Open` is the default: on a
+  level, one language at a time with Go last (a Go module's zip can hold any file under its
+  directory), through a `language.Tree` over a scratch repository, the tree hashes, and the plan file, whose `written` list it takes from
+  the staged files that belong to no releasing module (those first staged by a `Seal` are lockfiles). `Open` is the default: on a
   clean, up-to-date base branch (`--base`, else the default branch of `origin`) it resets the
   `release.branch` branch to the base, runs `Prepare` there, commits, force-pushes, and opens or
   updates the release pull request (`PRBody`, `CommitMessage`), then switches back to the base.

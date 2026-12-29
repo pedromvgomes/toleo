@@ -221,3 +221,25 @@ func TestStableAbove(t *testing.T) {
 		}
 	}
 }
+
+func TestNextBetaFollowsTheLatestRelease(t *testing.T) {
+	for _, c := range []struct{ latest, target, want string }{
+		{"", "v0.1.0", "v0.1.0-beta.1"},
+		{"v1.0.0", "v1.0.1", "v1.0.1-beta.1"},
+		{"v1.0.1-beta.1", "v1.0.1", "v1.0.1-beta.2"},
+		{"v1.0.1-beta.9", "v1.0.1", "v1.0.1-beta.10"},
+		{"v1.0.1-beta.1", "v1.1.0", "v1.1.0-beta.1"},
+		{"v1.2.0-alpha.3", "v1.2.0", "v1.2.0-beta.1"},
+		{"v1.2.0-rc.1", "v1.2.0", "v1.2.0-rc.2"},
+		{"v1.2.0-rc", "v1.2.0", "v1.2.0-rc.1"},
+		{"v1.2.0-rc-2", "v1.2.0", "v1.2.0-rc-2.1"},
+		{"v1.2.0-rc.99999999999999999999", "v1.2.0", "v1.2.0-rc.100000000000000000000"},
+		{"v1.2.0-rc.1+build.7", "v1.2.0+build.8", "v1.2.0-rc.2"},
+		{"", "v0.1.0-rc.1", "v0.1.0-rc.1"},
+		{"v0.1.0-rc.1", "v0.1.0-rc.1", "v0.1.0-rc.2"},
+	} {
+		if got := NextBeta(c.latest, c.target); got != c.want {
+			t.Errorf("NextBeta(%q, %q) = %q, want %q", c.latest, c.target, got, c.want)
+		}
+	}
+}

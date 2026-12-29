@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -429,6 +430,65 @@ func TestUnifiedDiffOfALargeFileWithOneChangedLine(t *testing.T) {
 	want := "--- a/f\n+++ b/f\n@@ -24998,7 +24998,7 @@\n 24997\n 24998\n 24999\n-25000\n+changed\n 25001\n 25002\n 25003\n"
 	if got != want {
 		t.Errorf("unifiedDiff =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestUnifiedDiffOfALargeFileChangedNearBothEnds(t *testing.T) {
+	const n = 50000
+	before := make([]string, n)
+	for i := range before {
+		before[i] = strconv.Itoa(i)
+	}
+	after := slices.Clone(before)
+	after[10], after[n-10] = "first", "last"
+	join := func(l []string) []byte { return []byte(strings.Join(l, "\n") + "\n") }
+
+	got := unifiedDiff("f", join(before), join(after))
+	want := "--- a/f\n+++ b/f\n@@ -8,7 +8,7 @@\n 7\n 8\n 9\n-10\n+first\n 11\n 12\n 13\n" +
+		"@@ -49988,7 +49988,7 @@\n 49987\n 49988\n 49989\n-49990\n+last\n 49991\n 49992\n 49993\n"
+	if got != want {
+		t.Errorf("unifiedDiff =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestDiffOpsOfARemovedBlockCostsNoMoreThanItsLines(t *testing.T) {
+	const n = 12000
+	a := make([]string, n)
+	for i := range a {
+		a[i] = strconv.Itoa(i)
+	}
+	b := slices.Concat(a[:n/3], a[2*n/3:])
+	for name, files := range map[string][2][]string{"removed": {a, b}, "added": {b, a}} {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		diffOps(files[0], files[1])
+		runtime.ReadMemStats(&after)
+		// A search that starts at the first line allocates 32 MB for its rounds.
+		if got := after.TotalAlloc - before.TotalAlloc; got > 8<<20 {
+			t.Errorf("%s: diffOps allocated %d bytes, want at most 8 MB", name, got)
+		}
+	}
+}
+
+// The rounds hold at most one entry for each cell of the subsequence table, however the
+// sizes of the files compare and however little they share.
+func TestDiffRoundsHoldNoMoreThanTheTable(t *testing.T) {
+	file := func(prefix string, n int) []string {
+		l := make([]string, n)
+		for i := range l {
+			l[i] = prefix + strconv.Itoa(i)
+		}
+		return l
+	}
+	for _, size := range [][2]int{{300, 300}, {300, 1}, {1, 300}, {300, 0}, {0, 300}, {200, 100}} {
+		a, b := file("a", size[0]), file("b", size[1])
+		held := 0
+		for _, r := range diffRounds(a, b) {
+			held += cap(r.far)
+		}
+		if cells := (len(a) + 1) * (len(b) + 1); held > cells {
+			t.Errorf("diffRounds of %d and %d lines holds %d entries, want at most the table's %d", len(a), len(b), held, cells)
+		}
 	}
 }
 

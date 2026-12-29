@@ -1,7 +1,7 @@
 package typescript
 
 import (
-	"bytes"
+	"bufio"
 	"fmt"
 	"io/fs"
 	"path"
@@ -78,19 +78,42 @@ func managerOf(fsys fs.FS, root string) (string, error) {
 	case pnpmLockName:
 		return managerPNPM, nil
 	case yarnLockName:
-		data, err := fs.ReadFile(fsys, path.Join(root, yarnLockName))
-		if err != nil {
-			return "", err
-		}
-		switch {
-		case bytes.Contains(data, []byte("\n__metadata:")):
-			return managerYarnBerry, nil
-		case bytes.Contains(data, []byte("# yarn lockfile v1")):
-			return managerYarn1, nil
-		}
-		return "", fmt.Errorf("unrecognised %s in %s: neither a yarn v1 nor a yarn berry header", yarnLockName, root)
+		return yarnManager(fsys, root)
 	}
 	return "", fmt.Errorf("unrecognised lockfile %s in %s: expected one of %s", found[0], root, strings.Join(lockNames, ", "))
+}
+
+// yarnManager identifies the format of the yarn.lock at root by its header: the
+// lines up to the first one that is neither blank nor a comment. The rest of the
+// file is not read.
+func yarnManager(fsys fs.FS, root string) (string, error) {
+	f, err := fsys.Open(path.Join(root, yarnLockName))
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	lines := bufio.NewScanner(f)
+	for lines.Scan() {
+		line := lines.Text()
+		switch {
+		case strings.HasPrefix(line, "__metadata:"):
+			return managerYarnBerry, nil
+		case strings.HasPrefix(line, "#") && strings.Contains(line, "# yarn lockfile v1"):
+			return managerYarn1, nil
+		}
+		if strings.TrimSpace(line) != "" && !strings.HasPrefix(line, "#") {
+			break
+		}
+	}
+	if err := lines.Err(); err != nil {
+		return "", err
+	}
+	return "", fmt.Errorf("unrecognised %s in %s: neither a yarn v1 nor a yarn berry header", yarnLockName, root)
+}
+
+// isYarn reports whether manager is yarn, of either lockfile format.
+func isYarn(manager string) bool {
+	return manager == managerYarn1 || manager == managerYarnBerry
 }
 
 // lockName is the lockfile of a manager.

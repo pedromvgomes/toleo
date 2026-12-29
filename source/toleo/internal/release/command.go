@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -68,12 +69,21 @@ type Report struct {
 	// Releases are ordered by level, then directory. It is empty, never null, when nothing
 	// releases.
 	Releases []ReportRelease `json:"releases"`
-	// Skipped are the changed modules left out of the release, ordered by directory.
+	// Skipped are the modules that do not release although they changed or cascade, ordered by
+	// directory. It is empty, never null, when there are none.
 	Skipped []ReportSkip `json:"skipped"`
 	// UnreleasedDependents are the direct dependents of a forced module that do not release
 	// with it, so they still require the version it replaces. It is empty, never null, when
 	// there are none.
 	UnreleasedDependents []ReportDependent `json:"unreleased_dependents"`
+	// UpdatedRanges are the requirements, of packages that are no modules of their language, that exclude a
+	// released version: their ranges are updated and the packages are not released. It is
+	// empty, never null, when there are none.
+	UpdatedRanges []ReportDependent `json:"updated_ranges"`
+	// UnmetRequirements are the requirements of installed packages that the release leaves
+	// on a version they exclude, with an empty version for a specifier that is no version
+	// range. It is empty, never null, when there are none.
+	UnmetRequirements []ReportDependent `json:"unmet_requirements"`
 	// Changes are the files written, or that would be written in a dry run.
 	Changes []ReportChange `json:"changes"`
 	// Base is the branch the release pull request merges into, and Branch the release
@@ -110,23 +120,27 @@ type ReportRelease struct {
 	Level        int    `json:"level"`
 	// Tree is the git tree hash of the module directory in the release commit.
 	Tree string `json:"tree"`
-	// Reason is "changed", "cascade" or "override", the reason of a module released only
-	// because it was forced.
+	// Reason is "changed", "cascade", "override", the reason of a module released only
+	// because it was forced, or "joined", the reason of a module released only because a
+	// requirement of its excludes a sibling's new version.
 	Reason string `json:"reason"`
 	Notes  string `json:"notes"`
+	// Joined are the requirements that make the module join the release. It is empty, never
+	// null, when there are none.
+	Joined []ReportDependent `json:"joined"`
 }
 
-// ReportDependent is a module that requires a forced module without releasing with it.
+// ReportDependent is a requirement of a package on a module.
 type ReportDependent struct {
 	// Path is the dependent's directory.
 	Path string `json:"path"`
-	// Requires is the directory of the forced module.
+	// Requires is the directory of the required module.
 	Requires string `json:"requires"`
-	// Version is the version of the forced module the dependent requires.
+	// Version is the required version, as [Dependent.Version].
 	Version string `json:"version"`
 }
 
-// ReportSkip is a changed module left out of the release.
+// ReportSkip is a module left out of the release although it changed or cascades.
 type ReportSkip struct {
 	Path   string `json:"path"`
 	Reason string `json:"reason"`
@@ -187,6 +201,8 @@ func Command(d CommandDeps) *spec.Command {
 			"to the caller.\n" +
 			"--force releases the modules it names as a new patch version although they have\n" +
 			"no changes, which is the remedy for a released version that cannot be used.\n" +
+			"A module whose range excludes a sibling's new version joins the release, whatever\n" +
+			"--skip says.\n" +
 			"A version entering a new major version of 2 or higher moves the module to the\n" +
 			"path of that major and rewrites its dependents, once confirmed, or with --migrate.\n" +
 			"A pre-release, or a stable version of an older line, is refused while\n" +
@@ -283,29 +299,44 @@ func run(d CommandDeps, inv *spec.Invocation) (Report, error) {
 // have.
 func reportOf(res Result, changes []Change, dry bool) Report {
 	rep := Report{Head: res.Head, DryRun: dry, Releases: []ReportRelease{}, Skipped: []ReportSkip{},
-		UnreleasedDependents: []ReportDependent{}, Changes: []ReportChange{}}
+		UnreleasedDependents: []ReportDependent{}, UpdatedRanges: []ReportDependent{}, UnmetRequirements: []ReportDependent{}, Changes: []ReportChange{}}
 	for _, s := range res.Skipped {
 		rep.Skipped = append(rep.Skipped, ReportSkip(s))
 	}
 	if len(res.Releases) == 0 {
 		return rep
 	}
-	for _, u := range res.Unreleased {
-		rep.UnreleasedDependents = append(rep.UnreleasedDependents, ReportDependent{Path: u.Dir, Requires: u.Requires, Version: u.Version})
-	}
+	rep.UnreleasedDependents = reportDependents(res.Unreleased)
+	rep.UpdatedRanges = reportDependents(res.UpdatedRanges)
+	rep.UnmetRequirements = reportDependents(res.UnmetRequirements)
 	trees := treesOf(changes)
 	for _, r := range res.Releases {
 		rep.Releases = append(rep.Releases, ReportRelease{Path: r.Dir, Module: r.Module, MigratedFrom: r.MigratedFrom, Previous: r.Previous,
-			Version: r.Version, Level: r.Level, Tree: trees[r.Dir], Reason: r.Reason, Notes: r.Notes})
+			Version: r.Version, Level: r.Level, Tree: trees[r.Dir], Reason: r.Reason, Notes: r.Notes, Joined: reportDependents(r.Joined)})
 	}
 	for _, c := range changes {
 		rc := ReportChange{File: c.File}
 		if dry {
 			rc.Diff = unifiedDiff(c.File, c.Before, c.After)
+			// A manifest or lockfile URL can hold a credential. A changelog holds the
+			// release notes, which the report carries anyway, so its links stay whole.
+			// Redacting the diff, not the files, keeps a changed URL a changed line.
+			if path.Base(c.File) != changelogName {
+				rc.Diff = output.RedactURLs(rc.Diff)
+			}
 		}
 		rep.Changes = append(rep.Changes, rc)
 	}
 	return rep
+}
+
+// reportDependents returns ds as a report lists them: empty, never null, when there are none.
+func reportDependents(ds []Dependent) []ReportDependent {
+	out := []ReportDependent{}
+	for _, d := range ds {
+		out = append(out, ReportDependent{Path: d.Dir, Requires: d.Requires, Version: d.Version})
+	}
+	return out
 }
 
 // answersOf parses the scripted-answer flags of inv. Relative notes files are read from dir.
@@ -390,7 +421,9 @@ func treesOf(changes []Change) map[string]string {
 	return trees
 }
 
-// human prints the releases and the skipped modules, and in a dry run the diff of every file.
+// human prints the releases with why each joined module joins, the skipped modules, the
+// ranges updated without a release, the requirements left unmet, and in a dry run the diff
+// of every file.
 // When a pull request is opened or updated it prints its URL, and in a dry run the commit
 // message and the pull request's title and body instead.
 func (r Report) human(w io.Writer) error {
@@ -401,18 +434,31 @@ func (r Report) human(w io.Writer) error {
 	case len(r.Releases) == 0:
 		b.WriteString("no module released: every changed module was skipped\n")
 	}
+	released := map[string]string{}
+	for _, rel := range r.Releases {
+		released[rel.Path] = rel.Version
+	}
 	for _, rel := range r.Releases {
 		prev := rel.Previous
 		if prev == "" {
 			prev = "none"
 		}
 		fmt.Fprintf(&b, "release %s: %s -> %s (%s)\n", rel.Path, prev, rel.Version, rel.Reason)
+		for _, j := range rel.Joined {
+			fmt.Fprintf(&b, "joined %s: %s\n", rel.Path, joinSentence(j.Path, j.Requires, j.Version, released[j.Requires]))
+		}
 	}
 	for _, s := range r.Skipped {
 		fmt.Fprintf(&b, "skipped %s: %s\n", s.Path, s.Reason)
 	}
 	for _, u := range r.UnreleasedDependents {
 		fmt.Fprintf(&b, "not released: %s still requires %s %s\n", u.Path, u.Requires, u.Version)
+	}
+	for _, u := range r.UpdatedRanges {
+		fmt.Fprintf(&b, "updated range: %s\n", rangeSentence(u.Path, u.Requires, u.Version, released[u.Requires]))
+	}
+	for _, u := range r.UnmetRequirements {
+		fmt.Fprintf(&b, "unmet requirement: %s\n", unmetSentence(u.Path, u.Requires, u.Version, released[u.Requires]))
 	}
 	for _, c := range r.Changes {
 		b.WriteString(c.Diff)
@@ -510,60 +556,93 @@ func lines(data []byte) []string {
 	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
 }
 
-// diffOps returns the edit script from a to b along a longest common subsequence.
+// diffOps returns the edit script from a to b along a longest common subsequence. Where a
+// removal and an addition lead to equally long ones, it removes first.
 //
-// The subsequence table covers only the region between the lines a and b share at their
-// start and at their end, so a small edit to a large file costs memory in proportion to the
-// edit rather than to the square of the file.
+// The search leaves out the lines a and b share at their start. Without this, the rounds of a
+// large block that is only removed or only added grow with the square of its lines.
 func diffOps(a, b []string) []diffOp {
 	pre := 0
 	for pre < len(a) && pre < len(b) && a[pre] == b[pre] {
 		pre++
 	}
-	suf := 0
-	for suf < len(a)-pre && suf < len(b)-pre && a[len(a)-1-suf] == b[len(b)-1-suf] {
-		suf++
-	}
-	endA, endB := len(a)-suf, len(b)-suf
-	midA, midB := a[pre:endA], b[pre:endB]
+	rounds := diffRounds(a[pre:], b[pre:])
 
-	// mid[i][j] is the length of the longest common subsequence of midA[i:] and midB[j:].
-	mid := make([][]int, len(midA)+1)
-	for i := range mid {
-		mid[i] = make([]int, len(midB)+1)
-	}
-	for i := len(midA) - 1; i >= 0; i-- {
-		for j := len(midB) - 1; j >= 0; j-- {
-			if midA[i] == midB[j] {
-				mid[i][j] = mid[i+1][j+1] + 1
-			} else {
-				mid[i][j] = max(mid[i+1][j], mid[i][j+1])
-			}
-		}
-	}
-	// lcs is the length of the longest common subsequence of a[i:] and b[j:], for i and j at
-	// or past pre: the changed region's, from where i and j fall in it, plus the shared
-	// suffix's. Once either reaches the suffix, its row or column of mid is zero and the
-	// shorter remainder is wholly common, so the suffix adds that remainder's length.
-	lcs := func(i, j int) int {
-		return mid[min(i, endA)-pre][min(j, endB)-pre] + min(len(a)-i, len(b)-j, suf)
-	}
-
+	// The rest of a and b takes as many edits as there are rounds left. A removal is right
+	// when it leaves a rest that takes one edit less.
 	var ops []diffOp
 	i, j := 0, 0
 	for i < len(a) || j < len(b) {
-		switch {
-		case i < len(a) && j < len(b) && a[i] == b[j]:
+		if i < len(a) && j < len(b) && a[i] == b[j] {
 			ops = append(ops, diffOp{' ', a[i]})
 			i++
 			j++
-		case j == len(b) || (i < len(a) && lcs(i+1, j) >= lcs(i, j+1)):
+			continue
+		}
+		last := len(rounds) - 1
+		x := len(a) - i - 1
+		if rounds[last].reaches(x, x-(len(b)-j)) {
 			ops = append(ops, diffOp{'-', a[i]})
 			i++
-		default:
+		} else {
 			ops = append(ops, diffOp{'+', b[j]})
 			j++
 		}
+		rounds = rounds[:last]
 	}
 	return ops
+}
+
+// diffRound says which ends of two files d edits make equal, for the d that is its index in
+// the result of diffRounds. The last x lines of one and the last y of the other are on
+// diagonal x-y. far holds the greatest such x of every second diagonal from lo on: d edits
+// reach no diagonal between them, and every smaller x of a diagonal they do reach.
+type diffRound struct {
+	lo  int
+	far []int
+}
+
+// reaches reports whether the round's edits make the ends equal that have x lines of the
+// first file and are on the diagonal k. No path of diffOps asks about a diagonal above the
+// round's, or about one that diffRounds has dropped.
+func (r diffRound) reaches(x, k int) bool {
+	return k >= r.lo && x <= r.far[(k-r.lo)/2]
+}
+
+// diffRounds returns one round for each number of edits that is too small to turn a into b:
+// Myers' greedy algorithm, run from the ends of a and b.
+//
+// Its memory grows with the square of the number of edits, not with the lines between them.
+// A diagonal is dropped when it reaches the start of a or b, with those on its far side, as
+// only the diagonals towards the goal can still lead to a shorter script. Each round moves a
+// diagonal by a line or more, so the rounds hold at most one entry for each pair of a line of
+// a and a line of b (and one for each end), however little a and b share. The first round
+// passes the lines a and b share at their end, which cost no entry.
+func diffRounds(a, b []string) []diffRound {
+	goal := len(a) - len(b)
+	// far[zero+k] is the greatest x of diagonal k so far, -1 for none.
+	far, zero := slices.Repeat([]int{-1}, len(a)+len(b)+3), len(b)+1
+	var rounds []diffRound
+	for lo, hi := 0, 0; ; lo, hi = lo-1, hi+1 {
+		r := diffRound{lo: lo, far: make([]int, 0, (hi-lo)/2+1)}
+		for k := lo; k <= hi; k += 2 {
+			x := max(far[zero+k-1]+1, far[zero+k+1])
+			limit := min(len(a), len(b)+k)
+			for x < limit && a[len(a)-1-x] == b[len(b)-1-x+k] {
+				x++
+			}
+			far[zero+k] = x
+			r.far = append(r.far, x)
+			switch {
+			case x < limit:
+			case k < goal:
+				lo = k + 2
+			case k > goal:
+				hi = k - 2
+			default:
+				return rounds
+			}
+		}
+		rounds = append(rounds, r)
+	}
 }

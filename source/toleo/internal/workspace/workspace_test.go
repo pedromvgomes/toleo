@@ -11,6 +11,7 @@ import (
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/language"
 	"github.com/pedromvgomes/toleo/internal/language/languagetest"
+	"github.com/pedromvgomes/toleo/internal/language/typescript"
 )
 
 func gomod(modulePath string, requires ...string) *fstest.MapFile {
@@ -325,6 +326,37 @@ func TestLoadRejectsANameTwoLanguagesShare(t *testing.T) {
 	_, err := Load(fsys, cfg)
 	if err == nil || !strings.Contains(err.Error(), "both declare") {
 		t.Errorf("err = %v, want a name collision", err)
+	}
+}
+
+func TestLoadLinksRequirementsWithinOneRootOnly(t *testing.T) {
+	languagetest.Use(t, typescript.Loader{})
+	// api/p/x is listed; web has a package of the same name that is not.
+	fsys := fstest.MapFS{}
+	for name, content := range map[string]string{
+		"api/package.json":      `{"workspaces":["p/*"]}`,
+		"api/package-lock.json": `{}`,
+		"api/p/x/package.json":  `{"name":"x"}`,
+		"api/p/y/package.json":  `{"name":"y","dependencies":{"x":"^1.0.0"}}`,
+		"web/package.json":      `{"workspaces":["p/*"]}`,
+		"web/package-lock.json": `{}`,
+		"web/p/x/package.json":  `{"name":"x"}`,
+		"web/p/m/package.json":  `{"name":"m","dependencies":{"x":"^1.0.0"}}`,
+	} {
+		fsys[name] = &fstest.MapFile{Data: []byte(content)}
+	}
+	cfg := config.Config{Modules: []config.Module{
+		{Path: "api/p/x", Language: config.LanguageTypeScript},
+		{Path: "api/p/y", Language: config.LanguageTypeScript},
+		{Path: "web/p/m", Language: config.LanguageTypeScript, BumpOn: config.BumpOn{Modules: []string{"api/p/x"}}},
+	}}
+	w := mustLoad(t, fsys, cfg)
+	if len(w.Edges) != 1 || w.Edges[0].Dependent.Dir != "api/p/y" || w.Edges[0].Dependency.Dir != "api/p/x" {
+		t.Errorf("edges = %#v, want api/p/y -> api/p/x alone", w.Edges)
+	}
+	err := w.Validate()
+	if want := "module web/p/m: bump_on api/p/x is not a direct dependency"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Validate = %v, want %q", err, want)
 	}
 }
 

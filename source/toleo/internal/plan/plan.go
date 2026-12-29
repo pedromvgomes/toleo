@@ -81,6 +81,9 @@ type Module struct {
 // directory, does not count for the enclosing module, and the root module "." owns only the
 // files no other directory claims. A commit touching several modules counts fully for each.
 //
+// The files of a commit are those the history lists, which leaves out what a release wrote
+// outside the modules it releases: see [history.LeaveOutReleaseWrites].
+//
 // Go modules nested in a module directory that are neither workspace modules nor excluded
 // are not visible from these values; their files count for the enclosing module.
 func Compute(ws workspace.Workspace, cfg config.Config, hist history.History) Plan {
@@ -228,17 +231,12 @@ func ownerDirs(modules []*workspace.Module, exclude []string) []string {
 // touches reports whether c touches a file whose owner is dir.
 func touches(c git.Commit, dir string, owners []string) bool {
 	dir = path.Clean(dir)
-	for _, f := range c.Files {
-		if owner(f, owners) == dir {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(c.Files, func(f string) bool { return Owner(f, owners) == dir })
 }
 
-// owner returns the innermost directory among owners that contains file, or "" when none
+// Owner returns the innermost directory among owners that contains file, or "" when none
 // does. "." contains every file.
-func owner(file string, owners []string) string {
+func Owner(file string, owners []string) string {
 	best, bestDepth := "", -1
 	for _, d := range owners {
 		if depth := containing(file, d); depth > bestDepth {

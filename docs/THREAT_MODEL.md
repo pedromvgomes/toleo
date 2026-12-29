@@ -74,8 +74,9 @@ toleo sends no telemetry. In its output, its errors, CI logs and what it posts t
 ## Mechanisms to reuse
 
 - **The GitHub token** is resolved only by `internal/github` (`ResolveToken`), and no error carries it.
-- **A URL that may hold credentials** is redacted before it is printed: `urlWithHost` and `redactable` in
-  `internal/language/golang/tidy.go`. `ParseRemoteURL` in `internal/github` never repeats a remote URL.
+- **A URL that may hold credentials** is redacted before it is printed: `RedactURLs` in
+  `internal/output`. `redactable` in `internal/language/golang/tidy.go` refuses a proxy URL whose
+  credentials it cannot cut. `ParseRemoteURL` in `internal/github` never repeats a remote URL.
 - **A subprocess** gets an argument list, never a shell string: `internal/git`, `RunGo` in
   `internal/publish`.
 - **A value written into a workflow** goes through `yamlScalar` or `exprString` in

@@ -41,8 +41,9 @@ Below 1.0, a consumer can read a minor bump as "may break" and a patch bump as "
 
 A patch bump of a pre-release drops the suffix and yields the release core: `v1.2.0-rc.1` becomes
 `v1.2.0`. A minor or major bump is computed from the core, so `v1.2.0-rc.1` becomes `v1.3.0` or
-`v2.0.0`. A suggested version never carries a suffix. A pre-release is never given a floating major
-tag.
+`v2.0.0`. A bump alone never adds a suffix. A module that releases together with a
+sibling's pre-release is [suggested one](#suggested-pre-releases) when it joins that release or its
+requirement will need the pre-release. A pre-release is never given a floating major tag.
 
 A version with a pre-release suffix of any kind is on the `beta` channel, any other on the `stable`
 channel, and `toleo publish` marks the GitHub Release of a beta as a pre-release.
@@ -64,6 +65,14 @@ lands as one commit, which may touch several modules.
 
 - A commit counts for every module whose files it touches. A file belongs to the innermost module
   directory containing it, so files in a nested module do not count for the enclosing one.
+- In a commit that touches `.toleo/release.yaml`, the plan itself counts for no module, and neither
+  do the files listed under its `written` key as of that commit. `toleo release` lists there each file it
+  writes outside the modules it releases: with the git `blob` hash of what it wrote, or, for a
+  lockfile, with no hash. A file listed with a hash counts as soon as its content in that commit is
+  not what the release wrote. A listed lockfile counts only when the commit deletes it, so that a
+  package manager can rewrite it on the release branch: an edit made by hand to that lockfile, in that
+  commit, is not seen. Every other file in that commit counts, and in any other commit every file
+  does.
 - The commit's type, its `!` and its `BREAKING CHANGE` footer apply to every module it touches. The
   footer is seen when the squash message includes the pull request body.
 - During `toleo release` the person releasing can change the bump a commit implies for any one
@@ -83,7 +92,8 @@ message includes the body.
   this module an automatic patch bump. `bump_on: all` does the same for every workspace dependency.
   `toleo status` shows such a module as `cascade`.
 - Without `bump_on`, a module bumps only on its own changes. A module that only has a changed
-  dependency is shown as `affected` and does not release.
+  dependency is shown as `affected` and does not release, unless it
+  [joins the release](#joining-a-release).
 - Requires are always rewritten. When a module releases in the same plan as one of its dependencies,
   its `require` line for that dependency is rewritten to the planned version, whatever its `bump_on`
   says.
@@ -106,12 +116,116 @@ move to while the module has no changes. `toleo release --force libs/foo` releas
   reason `override`. A forced module that also changed or cascades keeps that reason.
 - A forced module counts as releasing, so the `bump_on` rules above apply: its `bump_on`
   dependents cascade, and a dependent that releases in the same plan has its `require` rewritten.
-  A dependent that only requires it does not release and keeps the broken version; `toleo release`
+  A dependent that only requires it, and does not [join](#joining-a-release), does not release and
+  keeps the broken version; `toleo release`
   lists it in `unreleased_dependents` and in the pull request, and force it too to move it.
 - `go mod tidy` resolves every module that does not release from the checksum database, so a
   releasing module that requires a broken version fails with the code `tidy`. Force every module
   whose version is broken, and the modules that require them, in one run.
 - `toleo status` shows an unchanged module as it is, forced or not: forcing is a choice of one run.
+
+## Joining a release
+
+([ADR 0034](adr/0034-releases-have-a-channel-and-a-base.md).) In an npm or yarn workspace a release can leave a sibling's range
+behind: `^1.1.0` holds neither `1.2.0-beta.1` nor `2.0.0`. A module whose requirement excludes the
+version a sibling releases as joins the release, with its range updated. This overrides `--skip`, a
+deselection and `bump_on`, and applies in turn to the modules that exclude its new version. In a
+pnpm workspace, and for Go and generic modules, nothing joins.
+
+- A joined module with no reason of its own releases with the reason `joined`, as the next patch of
+  its latest version, or as its initial version when it has none. `--bump` still chooses another
+  version.
+- A joined module counts as releasing, so its `bump_on` dependents cascade. `--skip` or a
+  deselection leaves such a dependent out, unless it joins too.
+- When the sibling's version is a pre-release, the joined module is
+  [suggested one](#suggested-pre-releases) too, whether or not it also changed.
+- A workspace package that is not a TypeScript module, including one in the directory of a module of
+  another language, gets its range updated and is not released.
+
+### Installed packages that exclude the new version
+
+An installed package can require a package of the workspace, and a release cannot change what it
+requires. In an npm workspace such a package can end up on a version it excludes: it resolves to the
+workspace's `x`, which moves to a version outside its range, or it shared a registry copy of `x` that
+the release drops from `package-lock.json` because the workspace package that held the copy moves to
+the workspace's `x`. npm drops that copy too when the range changes.
+
+The release goes ahead. The output, the pull request and `unmet_requirements` in the JSON list each
+such requirement, those of a local `file:` directory included. One that excluded the version it had
+before the release is not listed, although `npm ls --all` reports it as invalid.
+
+- For an installed package `npm ci` succeeds and reports nothing, and the package runs with the
+  workspace's `x`. Update it to a version that accepts the new `x`, or hold the release of `x` until
+  there is one.
+- For a local directory `npm ci` fails with `Missing: x@<version> from lock file`. Change the range in
+  the directory's `package.json` to accept the new `x`, run `npm install`, and release again.
+
+Nothing is listed in a yarn workspace. With yarn v1, `yarn install --frozen-lockfile` links the
+workspace's `x` for the installed package without an error. With yarn berry, `yarn install --immutable`
+refuses the lockfile, and `yarn install` on the release branch adds the registry copy. Amend the
+release commit with it: a commit of its own counts as a change of the module that holds the lockfile.
+
+### Suggested pre-releases
+
+A module is suggested a pre-release when it joins a sibling releasing as one, and also when it
+releases for a reason of its own and its requirement on such a sibling, once updated, needs a
+pre-release: a stable version would be [refused](#stable-versions-and-pre-releases). In Go that is
+every requirement the release updates, since it takes the exact version. In an npm, pnpm or yarn
+workspace it depends on the range: `^1.2.0-beta.1` needs one, and `^1.1.0 || ^1.2.0-beta.1` keeps a
+stable alternative, so its module is still suggested a stable version.
+
+The suggestion is the version the module would otherwise take with `-beta.1`, such as
+`v1.0.1-beta.1`, or, when that is not above its latest release, the latest with its last number
+incremented (`v1.0.1-beta.1` to `v1.0.1-beta.2`, `v1.2.0-rc.1` to `v1.2.0-rc.2`; a suffix that does
+not end in a number gets `.1`).
+
+### How the range changes
+
+In an npm or yarn workspace the specifier changes in `package.json` and in the lockfile. A pnpm
+workspace moves single versions only.
+
+- A single version, such as `^1.1.0`, `~1.1.0` or `1.1.0`, takes the new version and keeps its
+  operator and its `workspace:` prefix.
+- Any other range that excludes the version gets ` || ^<version>` at the end: `>=1.0.0` becomes
+  `>=1.0.0 || ^1.2.0-beta.1`. One that admits it stays, unless the version is stable and every
+  alternative of the range has a lower or exact bound on a pre-release: then
+  `>=1.2.0-beta.1 <2.0.0` becomes `>=1.2.0-beta.1 <2.0.0 || ^1.2.0`.
+- A last alternative that is a caret on a pre-release is replaced by the next pre-release the range
+  excludes. When the sibling is stable it is dropped, if the rest of the range admits the version,
+  and otherwise becomes `^<version>`.
+- A range that bounds nothing, such as `>=0.0.0`, excludes every pre-release. In an npm workspace
+  `*` and an empty specifier are the exception, admitting every version, and any other such range
+  that excludes the version becomes `*`. yarn links none of them to a pre-release, so in a yarn
+  workspace `*` and an empty specifier exclude it too, and each becomes `^<version>`: the `*` does
+  not return on promotion. Behind `workspace:`, `*` admits every version in both, and any other
+  such range that excludes the version becomes `workspace:*`.
+
+A package that toleo doesn't release gets the new range and nothing else, and only when its range
+excludes the version.
+
+A caret without a pre-release of its own excludes every pre-release, so one beta takes such
+dependents onto a beta. Their `^1.1.0` becomes `^1.2.0-beta.1`, and they can't release a stable
+version until the sibling is promoted. A range written like `^1.1.0 || ^1.2.0-beta.1` admits the
+beta and keeps a stable alternative: its module doesn't join and can release as stable. When that
+module releases together with the stable `1.2.0`, the last alternative is dropped and the remaining
+single version moves, giving `^1.2.0`.
+
+## Stable versions and pre-releases
+
+A module planned at a stable version never requires a pre-release of a sibling. `toleo release`,
+`toleo check --release` and `toleo publish` refuse it with the guardrail `prerelease-dependency`,
+which names the module, the requirement and the fix: release the sibling as stable too, or, when
+it is already tagged at a stable version at or above that pre-release, move the requirement to it
+in an ordinary change first. When the sibling releases as stable in the same plan and the range is
+one toleo leaves as it is, as in a pnpm workspace, edit the range to accept that version, such as
+by adding `|| ^1.2.0`. A module planned at a pre-release may require pre-releases.
+
+- A Go requirement counts when the version it requires is a pre-release.
+- A TypeScript requirement, in any dependency section, on a TypeScript module of the same
+  workspace counts when every alternative of its range has a lower or exact bound on a
+  pre-release, so `>=1.0.0 || ^1.2.0-beta.1` does not. A bare `workspace:*`, `workspace:^` or
+  `workspace:~` counts when the `version` in the sibling's `package.json` is a pre-release. A
+  requirement on a workspace package that is not a TypeScript module is not judged.
 
 ## First releases
 
@@ -159,8 +273,9 @@ and neither does a `typescript` package, whose name pins no major.
 
 A release of a `typescript` package stamps its `version` in `package.json`, moves its requirements on
 the other released packages (`^1.2.0` to `^1.3.0`, an exact version to the new exact version, and
-`workspace:`, `file:`, `link:` and `*` untouched) and edits the workspace lockfile of npm, pnpm or
-yarn to match. See [configuration](config.md#language).
+`workspace:*`, `workspace:^`, `workspace:~`, `file:`, `link:` and, outside yarn, `*` untouched; see
+[how a range changes](#how-the-range-changes)) and edits the workspace lockfile of npm, pnpm or yarn
+to match. See [configuration](config.md#language).
 
 ## Floating major tags
 

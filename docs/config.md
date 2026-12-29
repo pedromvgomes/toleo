@@ -260,15 +260,21 @@ A `typescript` module is a package of an npm, pnpm or yarn workspace (yarn v1 or
   berry by its header. A workspace with no lockfile, with more than one, or with one of another
   manager (`bun.lock`, `npm-shrinkwrap.json`) is an error that names the files.
 - A release stamps each released package's `version`, moves the specifier of each requirement on
-  another released package to its planned version keeping its form (`^1.2.0` becomes `^1.3.0`, an
-  exact version stays exact, and `workspace:`, `file:`, `link:` and `*` are left as they are), and
+  another released package to its planned version keeping its form (`^1.2.0` and `workspace:^1.2.0`
+  become `^1.3.0` and `workspace:^1.3.0`, an exact version stays exact), extends a range that
+  excludes that version (see [how the range changes](versioning.md#how-the-range-changes)), and
   edits the lockfile so that `npm ci`, `pnpm install --frozen-lockfile` and
-  `yarn install --immutable` accept the tree. Only the entries of workspace packages change, and
-  no package manager runs: the lockfile is edited, never regenerated. `lerna.json` is ignored, so
-  a lerna repository works when lerna runs on one of the three managers with its own versioning off.
+  `yarn install --immutable` accept the tree. Only the entries of workspace packages change,
+  and an npm or yarn lockfile loses the registry copy of a sibling that a moved requirement
+  resolved to; a yarn berry one also loses what only that copy needed, and a yarn one keeps a copy
+  that another package needs. An installed package that the release leaves on a version it excludes
+  [is reported](versioning.md#installed-packages-that-exclude-the-new-version) in an npm workspace,
+  and makes yarn berry refuse the lockfile.
+  No package manager runs: the lockfile is edited, never regenerated. `lerna.json` is
+  ignored, so a lerna repository works when lerna runs on one of the three managers with its own
+  versioning off.
 - `toleo init` lists the packages that the root's `workspaces` (or `pnpm-workspace.yaml`
-  `packages`) globs match. Resolve, check and registry verification do nothing for the language
-  yet.
+  `packages`) globs match.
 
 ### `distribution`
 

@@ -494,7 +494,9 @@ delete it; release v0.1.1 through the pipeline.
 - **Release guardrails.** `toleo check` (the `release-guardrails` check), `toleo release` and
   `toleo publish` (code `guard`) refuse a `go.mod` with any of these violations:
   `replace-directive`, `local-path`, `pseudo-version`, `unreleased-dependency`,
-  `stale-dependency`, `go-directive-lower` and `major-path-mismatch`.
+  `stale-dependency`, `go-directive-lower` and `major-path-mismatch`. They also refuse, with
+  `prerelease-dependency`, a Go or TypeScript module planned at a stable version that
+  [requires a sibling's pre-release](versioning.md#stable-versions-and-pre-releases).
 - **`replace` lines in a tracked `go.work`.** When the repository tracks its `go.work`, `toleo release`
   adds a `replace <module> <version> => ./<dir>` for each releasing Go module distributed as `registry`,
   so the release pull request builds against the planned versions. The lines are not part of the

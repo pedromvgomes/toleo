@@ -240,6 +240,13 @@ func TestFakeMatchesExec(t *testing.T) {
 		case "show file at unknown rev":
 			b, err := g.ShowFile("nope", "a/x.txt")
 			return pair(string(b), err != nil)
+		case "hash file carried forward":
+			return hashesEqual(g, rev(3), "HEAD", "a/x.txt")
+		case "hash file changed since":
+			return hashesEqual(g, "v1.0.0", "HEAD", "a/x.txt")
+		case "hash missing file":
+			h, err := g.TreeHash("HEAD", "nope.txt")
+			return pair(h, err != nil)
 		case "older is ancestor":
 			ok, err := g.IsAncestor(rev(1), "HEAD")
 			return pair(ok, err != nil)
@@ -271,6 +278,7 @@ func TestFakeMatchesExec(t *testing.T) {
 		"last commit touching unknown path", "last commit touching unknown rev",
 		"show file at head", "show file carried forward", "show file at older rev",
 		"show missing file", "show file at unknown rev",
+		"hash file carried forward", "hash file changed since", "hash missing file",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			fake, exec := outcome(worlds["fake"], scenario), outcome(worlds["exec"], scenario)
@@ -279,6 +287,14 @@ func TestFakeMatchesExec(t *testing.T) {
 			}
 		})
 	}
+}
+
+// hashesEqual reports whether path has one hash at both revisions. The fake and git hash with
+// different algorithms, so they agree on which contents differ and not on a hash.
+func hashesEqual(g git.Git, a, b, path string) result {
+	first, err := g.TreeHash(a, path)
+	second, secondErr := g.TreeHash(b, path)
+	return result{Value: first == second, Failed: err != nil || secondErr != nil}
 }
 
 type result struct {

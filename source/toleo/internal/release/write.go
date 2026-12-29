@@ -13,11 +13,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/git"
 	"github.com/pedromvgomes/toleo/internal/gosum"
 	"github.com/pedromvgomes/toleo/internal/language"
 	"github.com/pedromvgomes/toleo/internal/notes"
 	"github.com/pedromvgomes/toleo/internal/output"
+	"github.com/pedromvgomes/toleo/internal/plan"
 	"github.com/pedromvgomes/toleo/internal/planfile"
 	"github.com/pedromvgomes/toleo/internal/workspace"
 )
@@ -108,7 +110,8 @@ func (osFiles) RemoveAll(path string) error                   { return os.Remove
 // major-version migrations, pins the requires of the releasing modules to the planned
 // versions, rewrites the hashes of the go.sum lines
 // of planned versions that go mod tidy keeps, inserting none, and writes
-// [planfile.FileName] with the git tree hash of each released directory. The go.sum hashes
+// [planfile.FileName] with the git tree hash of each released directory and the files the
+// release writes outside the modules it releases. The go.sum hashes
 // are those of the module zips the go command will build from the release commit, and the
 // tree hashes are those of that commit, so both are computed from trees that hold the
 // written files, before anything is written.
@@ -173,9 +176,10 @@ func (w *Writer) Write(p Prepared) error {
 //
 // Each language that releases prepares its modules through the stages registered for it:
 // it pins the requires of its releasing modules in the migrated tree, which is then
-// reloaded as a workspace and judged by every language's guardrails, and it seals each
-// release level with the integrity data of the level's modules, computed from a commit of
-// a scratch repository that holds the lower levels' data.
+// reloaded as a workspace and judged by every language's guardrails. Then, one language at
+// a time in the order of [sealOrder], it seals each of its release levels with the integrity
+// data of the level's modules, computed from a commit of a scratch repository that holds the
+// data sealed so far.
 func (w *Writer) compute(p Prepared) (_ []Change, err error) {
 	s := &staging{base: w.fsys, at: map[string]int{}}
 	for _, rel := range p.Result.Releases {
@@ -232,32 +236,12 @@ func (w *Writer) compute(p Prepared) (_ []Change, err error) {
 	if err != nil {
 		return nil, err
 	}
+	// The files first staged from here on are lock data; those staged before are not.
+	manifests := len(s.changes)
 	tree := &releaseTree{w: w, s: s, sc: sc, licence: licence}
-	releases := p.Result.Releases
-	for len(releases) > 0 {
-		n := 1
-		for n < len(releases) && releases[n].Level == releases[0].Level {
-			n++
-		}
-		level := releases[0].Level
-		releases = releases[n:]
-		for _, l := range langs {
-			var units []language.Unit
-			for _, u := range l.units {
-				if u.Level == level {
-					units = append(units, u)
-				}
-			}
-			if len(units) == 0 {
-				continue
-			}
-			changes, err := l.session.Seal(units, tree)
-			if err != nil {
-				return nil, err
-			}
-			for _, c := range changes {
-				s.add(Change(c))
-			}
+	for _, l := range sealOrder(langs) {
+		if err := l.seal(s, tree); err != nil {
+			return nil, err
 		}
 	}
 
@@ -271,18 +255,47 @@ func (w *Writer) compute(p Prepared) (_ []Change, err error) {
 			return nil, err
 		}
 	}
-	var plan bytes.Buffer
+	if f.Written, err = sc.writtenOutside(ws, f.Releases, commit, s.changes, manifests); err != nil {
+		return nil, err
+	}
+	var data bytes.Buffer
 	// Encoding a File into a bytes.Buffer cannot fail: every field is a string, an int or
 	// a slice of structs of them.
-	_ = planfile.Write(&plan, f)
+	_ = planfile.Write(&data, f)
 	before, err := s.before(planfile.FileName)
 	if err != nil {
 		return nil, err
 	}
-	s.add(Change{File: planfile.FileName, Before: before, After: plan.Bytes()})
+	s.add(Change{File: planfile.FileName, Before: before, After: data.Bytes()})
 	// A stage can change a file that a later one puts back, such as a go.sum whose hashes
 	// Seal restores. The commits need that change, since the index holds the earlier content.
 	return slices.DeleteFunc(s.changes, func(c Change) bool { return bytes.Equal(c.Before, c.After) }), nil
+}
+
+// writtenOutside lists the files of changes that belong to no module of releases, with the
+// blob each has in commit. The changes from the index manifests on are lockfiles and get no
+// blob: a package manager may rewrite one on the release branch.
+func (sc *scratch) writtenOutside(ws *workspace.Workspace, releases []planfile.Release, commit string, changes []Change, manifests int) ([]planfile.Written, error) {
+	var dirs []string
+	for _, m := range ws.Modules {
+		dirs = append(dirs, m.Dir)
+	}
+	var out []planfile.Written
+	for i, c := range changes {
+		owner := plan.Owner(c.File, dirs)
+		if slices.ContainsFunc(releases, func(r planfile.Release) bool { return r.Path == owner }) {
+			continue
+		}
+		w := planfile.Written{Path: c.File}
+		if i < manifests {
+			var err error
+			if w.Blob, err = sc.repo.TreeHash(commit, c.File); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, w)
+	}
+	return out, nil
 }
 
 // preparation is the release of the modules of one language.
@@ -291,6 +304,41 @@ type preparation struct {
 	session language.Session
 	// units are the language's modules that release, in release order.
 	units []language.Unit
+}
+
+// sealOrder returns langs with Go last. A Go module's zip can hold any file under its
+// directory, so every file another language seals is staged before a Go module is hashed;
+// otherwise the go.sum of its dependents holds the hash of a tree no commit has. The levels
+// of different languages are independent, since a requirement links modules of one language.
+func sealOrder(langs []preparation) []preparation {
+	var others, golang []preparation
+	for _, l := range langs {
+		if l.units[0].Language == config.LanguageGo {
+			golang = append(golang, l)
+		} else {
+			others = append(others, l)
+		}
+	}
+	return append(others, golang...)
+}
+
+// seal stages the changes that seal each release level of l, lowest first.
+func (l preparation) seal(s *staging, tree language.Tree) error {
+	for units := l.units; len(units) > 0; {
+		n := 1
+		for n < len(units) && units[n].Level == units[0].Level {
+			n++
+		}
+		changes, err := l.session.Seal(units[:n], tree)
+		if err != nil {
+			return err
+		}
+		for _, c := range changes {
+			s.add(Change(c))
+		}
+		units = units[n:]
+	}
+	return nil
 }
 
 // prepare starts the preparation of every language that releases a module of p, ordered by
@@ -306,6 +354,10 @@ func (w *Writer) prepare(s *staging, p Prepared) ([]preparation, error) {
 		u.Name, u.Level = rel.Module, rel.Level
 		units = append(units, u)
 	}
+	tracked, err := trackedAt(git.NewWithRunner(w.root, w.run), p.Result.Head)
+	if err != nil {
+		return nil, err
+	}
 	var out []preparation
 	for _, g := range language.GroupBy(units, func(u language.Unit) string { return u.Language }) {
 		stages, err := language.RequireStages(g.Language)
@@ -314,7 +366,7 @@ func (w *Writer) prepare(s *staging, p Prepared) ([]preparation, error) {
 		}
 		session, err := stages.Prepare(language.PrepareRequest{FS: s, Config: p.Config, Units: g.Items, Run: w.gorun, Getenv: w.Getenv, TempDir: w.TempDir,
 			Files:   func(dir string) ([]string, error) { return w.releaseFiles(s, p.Result.Head, dir) },
-			Tracked: w.tracked(p.Result.Head)})
+			Tracked: tracked})
 		if err != nil {
 			return nil, err
 		}
@@ -338,20 +390,17 @@ func (w *Writer) releaseFiles(s *staging, head, dir string) ([]string, error) {
 	return files, nil
 }
 
-// tracked returns the predicate of the files head tracks. The listing is read on first use; a
-// failed listing leaves every file untracked.
-func (w *Writer) tracked(head string) func(string) bool {
-	var set map[string]bool
-	return func(path string) bool {
-		if set == nil {
-			set = map[string]bool{}
-			files, _ := git.NewWithRunner(w.root, w.run).ListTree(head, ".")
-			for _, f := range files {
-				set[f] = true
-			}
-		}
-		return set[path]
+// trackedAt returns the predicate of the files the commit rev tracks.
+func trackedAt(g git.Git, rev string) (func(string) bool, error) {
+	files, err := g.ListTree(rev, ".")
+	if err != nil {
+		return nil, err
 	}
+	set := map[string]bool{}
+	for _, f := range files {
+		set[f] = true
+	}
+	return func(path string) bool { return set[path] }, nil
 }
 
 // releaseTree is the [language.Tree] of a release: the scratch repository with the staged

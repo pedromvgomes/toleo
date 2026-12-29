@@ -3,6 +3,7 @@
 package gittest
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"path"
@@ -380,8 +381,9 @@ func (f *Fake) ListTree(rev, dir string) ([]string, error) {
 	return files, nil
 }
 
-// TreeHash returns the hash SetTreeHash set for dir at rev.
-func (f *Fake) TreeHash(rev, dir string) (string, error) {
+// TreeHash returns the hash SetTreeHash set for path at rev, or the SHA-256 blob hash of the
+// contents SetFile gave path at rev or at an earlier commit.
+func (f *Fake) TreeHash(rev, path string) (string, error) {
 	if err := f.fail("TreeHash"); err != nil {
 		return "", err
 	}
@@ -389,11 +391,15 @@ func (f *Fake) TreeHash(rev, dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	hash, ok := f.trees[f.commits[idx].SHA+"\x00"+rootDir(dir)]
-	if !ok {
-		return "", fmt.Errorf("no tree for %q in %q", dir, rev)
+	hash, ok := f.trees[f.commits[idx].SHA+"\x00"+rootDir(path)]
+	if ok {
+		return hash, nil
 	}
-	return hash, nil
+	data, err := f.ShowFile(rev, path)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "blob %d\x00%s", len(data), data))), nil
 }
 
 // IsShallow reports the flag SetShallow set.

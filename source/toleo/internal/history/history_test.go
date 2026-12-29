@@ -1,6 +1,7 @@
 package history
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path"
@@ -14,6 +15,7 @@ import (
 	"github.com/pedromvgomes/toleo/internal/git/gittest"
 	"github.com/pedromvgomes/toleo/internal/language/gomod"
 	"github.com/pedromvgomes/toleo/internal/language/languagetest"
+	"github.com/pedromvgomes/toleo/internal/planfile"
 	"github.com/pedromvgomes/toleo/internal/workspace"
 )
 
@@ -576,5 +578,128 @@ func TestCollectTakesTheLatestTagOfAnyMajorForAGenericModule(t *testing.T) {
 	tagged := load()
 	if tagged.Version != "v2.0.0" || tagged.StartKind != FromTag || !reflect.DeepEqual(shas(tagged.Commits), []string{c4}) {
 		t.Errorf("tagged = %+v, want v2.0.0 as the latest version", summarise(History{Modules: []Module{tagged}}))
+	}
+}
+
+// planWith renders a plan that records written.
+func planWith(t *testing.T, written ...planfile.Written) string {
+	t.Helper()
+	var b bytes.Buffer
+	if err := planfile.Write(&b, planfile.File{Version: planfile.SchemaVersion, Written: written}); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+// countingGit counts the listings of a revision's files.
+type countingGit struct {
+	git.Git
+	listings int
+}
+
+func (c *countingGit) ListTree(rev, dir string) ([]string, error) {
+	c.listings++
+	return c.Git.ListTree(rev, dir)
+}
+
+func TestCollectLeavesOutOfACommitOfThePlanTheFilesThePlanRecordsAsTheyAreThere(t *testing.T) {
+	r := gittest.NewRepo(t)
+	r.Write("a/go.mod", "module example.com/r/a\n")
+	r.Write("b/go.mod", "module example.com/r/b\n")
+	r.Write("a/gone.lock", "gone\n")
+	r.Write("a/moved.json", "moved\n")
+	r.Commit("chore: start", ".")
+	r.Tag("a/v1.0.0")
+	r.Tag("b/v1.0.0")
+	r.Write("a/moved.json", "moved further\n")
+	moved := r.Run("hash-object", "a/moved.json")
+	r.Write("a/edited.json", "written\n")
+	edited := r.Run("hash-object", "a/edited.json")
+	r.Write("a/edited.json", "edited\n")
+	r.Write("a/x.lock", "lock\n")
+	r.Write("a/unrecorded.lock", "lock\n")
+	r.Write("b/late.go", "package b\n")
+	r.Run("rm", "-q", "a/gone.lock")
+	r.Write(planfile.FileName, planWith(t,
+		planfile.Written{Path: "a/edited.json", Blob: edited},
+		planfile.Written{Path: "a/gone.lock"},
+		planfile.Written{Path: "a/moved.json", Blob: moved},
+		planfile.Written{Path: "a/x.lock"},
+	))
+	release := r.Commit("chore: release", ".")
+	r.Write("a/x.lock", "later\n")
+	later := r.Commit("chore: install", ".")
+
+	g := &countingGit{Git: r.Git()}
+	h, err := Collect(g, workspace.Workspace{Modules: []*workspace.Module{module("a", "a/", ""), module("b", "b/", "")}}, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := []string{"a/edited.json", "a/gone.lock", "a/unrecorded.lock", "b/late.go"}
+	a, b := h.Modules[0].Commits, h.Modules[1].Commits
+	if !reflect.DeepEqual(shas(a), []string{later, release}) || !reflect.DeepEqual(a[0].Files, []string{"a/x.lock"}) || !reflect.DeepEqual(a[1].Files, kept) {
+		t.Errorf("commits of a = %+v", a)
+	}
+	if !reflect.DeepEqual(shas(b), []string{release}) || !reflect.DeepEqual(b[0].Files, kept) {
+		t.Errorf("commits of b = %+v", b)
+	}
+	if want := map[string][]string{release: {planfile.FileName, "a/moved.json", "a/x.lock"}}; !reflect.DeepEqual(h.ReleaseWrites, want) {
+		t.Errorf("ReleaseWrites = %v, want %v", h.ReleaseWrites, want)
+	}
+	if g.listings != 1 {
+		t.Errorf("the plan of the commit both modules share is read %d times", g.listings)
+	}
+}
+
+func TestCollectLeavesOutThePlanAloneWhenItRecordsNothing(t *testing.T) {
+	for name, plan := range map[string]string{
+		"no list":        planWith(t),
+		"does not parse": "version: 1\nunknown: true\nwritten:\n  - path: a/x.lock\n",
+		"deleted":        "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := gittest.NewRepo(t)
+			r.Write("a/go.mod", "module example.com/r/a\n")
+			r.Write(planfile.FileName, planWith(t, planfile.Written{Path: "a/x.lock"}))
+			r.Commit("chore: start", ".")
+			r.Tag("a/v1.0.0")
+			r.Write("a/x.lock", "lock\n")
+			r.Write(planfile.FileName, plan)
+			if plan == "" {
+				r.Run("rm", "-qf", planfile.FileName)
+			}
+			sha := r.Commit("chore: release", ".")
+
+			h, err := Collect(r.Git(), workspace.Workspace{Modules: []*workspace.Module{module("a", "a/", "")}}, "HEAD")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := h.Modules[0].Commits; len(got) != 1 || !reflect.DeepEqual(got[0].Files, []string{"a/x.lock"}) {
+				t.Errorf("Commits = %+v", got)
+			}
+			if want := map[string][]string{sha: {planfile.FileName}}; !reflect.DeepEqual(h.ReleaseWrites, want) {
+				t.Errorf("ReleaseWrites = %v, want %v", h.ReleaseWrites, want)
+			}
+		})
+	}
+}
+
+func TestCollectFailsWhenGitCannotReadThePlanOfACommit(t *testing.T) {
+	boom := errors.New("boom")
+	for _, method := range []string{"ListTree", "ShowFile", "TreeHash"} {
+		t.Run(method, func(t *testing.T) {
+			f := gittest.NewFake()
+			sha := f.AddCommit("feat(a): add a", "", "a/go.mod", "a/m.json", planfile.FileName)
+			f.SetFile(sha, "a/m.json", []byte("m"))
+			f.SetFile(sha, planfile.FileName, []byte(planWith(t, planfile.Written{Path: "a/m.json", Blob: "x"})))
+			f.FailNext(method, boom)
+			h, err := Collect(f, workspace.Workspace{Modules: []*workspace.Module{module("a", "a/", "")}}, "HEAD")
+			if !errors.Is(err, boom) || !strings.HasPrefix(err.Error(), "release plan of commit "+sha+": ") {
+				t.Errorf("Collect error = %v", err)
+			}
+			if !reflect.DeepEqual(h, History{}) {
+				t.Errorf("Collect history = %+v, want the zero History", h)
+			}
+		})
 	}
 }

@@ -157,6 +157,15 @@ rewrites its dependents once confirmed, or with `--migrate` ([versioning](versio
 at least a patch, with the reason `override` ([versioning](versioning.md#forced-releases)). A
 forced module is not offered in the selection, and one that was also skipped is refused.
 
+A module of an npm or yarn workspace whose requirement on a releasing sibling excludes the new
+version joins the release, whether or not it changed and even when `--skip` names it or it was
+deselected ([versioning](versioning.md#joining-a-release)). Its version and notes are confirmed
+like any other module's, so a scripted run answers them with `--bump` and `--notes`, or `--yes`.
+The output and the pull request say which sibling and range made it join, and which packages that
+are not TypeScript modules only have their range updated. They also list the installed packages of an
+npm workspace that the release leaves on
+[a version they exclude](versioning.md#installed-packages-that-exclude-the-new-version).
+
 On a terminal it asks each question; with `--yes`, or when standard input is not a terminal, it
 answers from the flags and fails naming the flag that would have answered a question it cannot.
 
@@ -182,7 +191,10 @@ toleo release --no-pr --yes
 | `--dry-run` | Report what would change without changing it. |
 | `--json` | Print the result as a JSON document. |
 
-A release whose `go.mod` files the guardrails reject fails with the code `guard`. A `--force` that
+A release whose `go.mod` files the guardrails reject fails with the code `guard`, and so does one
+that gives a module a stable version while it requires a sibling's pre-release, the guardrail
+`prerelease-dependency` of Go and TypeScript modules
+([versioning](versioning.md#stable-versions-and-pre-releases)). A `--force` that
 names a directory that is not a module of the workspace fails with the code `force`; one that
 names no module at all, or also names a skipped module, fails with the code `usage`. A file the
 release would write that is a symbolic link, or lies under a symlinked directory, fails with the code
@@ -255,7 +267,8 @@ HEAD, not at the release commit, so a later commit that brings it up to date let
 again. `--finalize`, `--verify-only` and `--cleanup` are never refused this way, nor is a repository
 without that file.
 
-A module whose tree moved since it was planned, or whose `go.mod` breaks a guardrail, refuses the
+A module whose tree moved since it was planned, or whose manifest breaks a guardrail
+(`prerelease-dependency` among them), refuses the
 whole release and nothing is tagged. A tag that cannot be created or pushed deletes the tags the run
 created, so nothing reaches `origin`. A failure after the push leaves tags without published
 Releases, which the next run finishes.

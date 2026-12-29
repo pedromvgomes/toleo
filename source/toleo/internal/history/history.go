@@ -12,6 +12,7 @@ import (
 	"golang.org/x/mod/semver"
 
 	"github.com/pedromvgomes/toleo/internal/git"
+	"github.com/pedromvgomes/toleo/internal/planfile"
 	"github.com/pedromvgomes/toleo/internal/workspace"
 )
 
@@ -51,6 +52,9 @@ type History struct {
 	Head string
 	// Modules holds one entry per workspace module, sorted by Dir.
 	Modules []Module
+	// ReleaseWrites holds, by SHA, the files [LeaveOutReleaseWrites] leaves out of each
+	// commit that touches the plan file, that file included.
+	ReleaseWrites map[string][]string
 }
 
 // Module is one module's release state and the commits made to it since.
@@ -77,7 +81,8 @@ type Module struct {
 	// a module nested inside Dir is among them too: telling a nested module's commits
 	// apart is left to the caller, which knows every module's directory. Each commit's
 	// Files lists every file the commit touched, in any module, so a commit that touches
-	// several modules appears, with the same Files, in each of their histories.
+	// several modules appears, with the same Files, in each of their histories. Only what
+	// [LeaveOutReleaseWrites] leaves out is missing from it.
 	Commits []git.Commit
 }
 
@@ -100,7 +105,72 @@ func Collect(g git.Git, ws workspace.Workspace, head string) (History, error) {
 		h.Modules = append(h.Modules, hm)
 	}
 	slices.SortFunc(h.Modules, func(a, b Module) int { return strings.Compare(a.Dir, b.Dir) })
+	if err := LeaveOutReleaseWrites(g, &h); err != nil {
+		return History{}, err
+	}
 	return h, nil
+}
+
+// LeaveOutReleaseWrites removes, from the Files of every commit in h that touches the plan
+// file, the plan file and the files that the plan of that commit records as written outside
+// the modules it releases, and sets h.ReleaseWrites. A recorded file stays in Files when the
+// commit deletes it, or when its blob at the commit is not the one the plan records: the
+// release did not leave it so. A plan the commit deletes, or that does not parse, records
+// nothing.
+func LeaveOutReleaseWrites(g git.Git, h *History) error {
+	h.ReleaseWrites = map[string][]string{}
+	for _, m := range h.Modules {
+		for i, c := range m.Commits {
+			if !slices.Contains(c.Files, planfile.FileName) {
+				continue
+			}
+			if h.ReleaseWrites[c.SHA] == nil {
+				files, err := releaseWrites(g, c.SHA)
+				if err != nil {
+					return fmt.Errorf("release plan of commit %s: %w", c.SHA, err)
+				}
+				h.ReleaseWrites[c.SHA] = files
+			}
+			m.Commits[i].Files = slices.DeleteFunc(c.Files, func(f string) bool {
+				return slices.Contains(h.ReleaseWrites[c.SHA], f)
+			})
+		}
+	}
+	return nil
+}
+
+// releaseWrites returns the plan file and the files the plan as of the commit sha records
+// that hold there what the release wrote. A file recorded without a hash only has to exist.
+func releaseWrites(g git.Git, sha string) ([]string, error) {
+	out := []string{planfile.FileName}
+	tree, err := g.ListTree(sha, ".")
+	if err != nil || !slices.Contains(tree, planfile.FileName) {
+		return out, err
+	}
+	data, err := g.ShowFile(sha, planfile.FileName)
+	if err != nil {
+		return nil, err
+	}
+	f, err := planfile.Parse(data)
+	if err != nil {
+		return out, nil
+	}
+	for _, w := range f.Written {
+		if !slices.Contains(tree, w.Path) {
+			continue
+		}
+		if w.Blob != "" {
+			blob, err := g.TreeHash(sha, w.Path)
+			if err != nil {
+				return nil, err
+			}
+			if blob != w.Blob {
+				continue
+			}
+		}
+		out = append(out, w.Path)
+	}
+	return out, nil
 }
 
 func collectModule(g git.Git, m *workspace.Module, head string) (Module, error) {

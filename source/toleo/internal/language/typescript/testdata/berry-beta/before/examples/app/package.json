@@ -1,0 +1,7 @@
+{
+  "name": "@acme/app",
+  "private": true,
+  "dependencies": {
+    "@acme/a": ">=1.0.0"
+  }
+}
