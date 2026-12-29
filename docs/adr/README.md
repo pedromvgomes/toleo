@@ -40,5 +40,5 @@ another is recorded as a new ADR that supersedes it.
 | [0032](0032-release-tidies-the-go-modules-and-a-bot-app-cleans-up-go-work.md) | Release tidies the Go modules, and a bot app cleans up go.work | accepted |
 | [0033](0033-a-forced-release-re-releases-an-unchanged-module.md) | A forced release re-releases an unchanged module | accepted |
 | [0034](0034-releases-have-a-channel-and-a-base.md) | A release has a channel and a base | accepted |
-| [0035](0035-a-release-from-another-branch-runs-the-default-branchs-workflow.md) | A release from another branch runs the default branch's workflow | proposed |
+| [0035](0035-a-release-from-another-branch-runs-the-default-branchs-workflow.md) | A release from another branch runs the default branch's workflow | accepted |
 | [0036](0036-the-release-plan-tells-the-ship-stage-the-channel.md) | The release plan tells the ship stage the channel | accepted |

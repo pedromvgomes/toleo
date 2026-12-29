@@ -1,7 +1,6 @@
 # 0035. A release from another branch runs the default branch's workflow
 
-Status: proposed. It is accepted once the `hotfix/*` ruleset is proven too; "What was proven" has the
-rest. Relates to [0028](0028-the-release-pipeline-is-a-job-chain-per-module-over-two-seams.md)
+Status: accepted. Relates to [0028](0028-the-release-pipeline-is-a-job-chain-per-module-over-two-seams.md)
 and [0034](0034-releases-have-a-channel-and-a-base.md).
 
 Date: 2026-12-27
@@ -112,8 +111,11 @@ In a public scratch repository, with a dummy secret in an environment limited to
    writable scopes`. A run on `main` [finds neither key](https://github.com/pedromvgomes/toleo-hotfix-proof/actions/runs/52246147398).
 4. **Tag and Release: passes.** `GITHUB_TOKEN` [creates both](https://github.com/pedromvgomes/toleo-hotfix-proof/actions/runs/52245820171) at a commit whose workflow
    files differ from `main`'s, so a hotfix does not need `TOLEO_TOKEN` for that.
-5. **Ruleset on `hotfix/*`: not run.** That it stops an actor who may not bypass it from creating such a
-   branch, or pushing to one, is unproven.
+5. **Ruleset on `hotfix/*`: passes with the right rules.** With "Restrict creations" and "Require a pull
+   request before merging", an actor who may not bypass the ruleset [is refused both](https://github.com/pedromvgomes/toleo-hotfix-proof/actions/runs/52415857056):
+   creating a branch that holds a new commit with `Reference update failed`, and pushing to an existing one
+   with `Changes must be made through a pull request`. A maintainer on the bypass list can still create one.
+   A ruleset that only blocks deletions and force pushes [stops neither](https://github.com/pedromvgomes/toleo-hotfix-proof/actions/runs/52300051870).
 6. **actionlint: fails, with a workaround.** 1.7.12 [rejects both keys](https://github.com/pedromvgomes/toleo-hotfix-proof/actions/runs/52254783357): `unexpected key
    "cache-mode" for "job" section` and `unexpected key "queue" for "concurrency" section`. It passes with an
    `-ignore` for each.
