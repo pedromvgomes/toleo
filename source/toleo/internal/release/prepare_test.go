@@ -102,7 +102,8 @@ type fake struct {
 	reasons  map[string][]string
 }
 
-func (f *fake) ConfirmVersion(module, current, suggested string, reasons []string) (string, error) {
+func (f *fake) ConfirmVersion(module string, v prompt.Version, reasons []string) (string, error) {
+	current, suggested := v.Current, v.Suggested
 	f.asked = append(f.asked, "version "+module)
 	f.versions = append(f.versions, []string{module, current, suggested})
 	if f.reasons == nil {
@@ -678,18 +679,24 @@ func TestDecideReportsNoReleaseAlongsideAnError(t *testing.T) {
 		name string
 		p    *fake
 		step string
+		// confirmed is the version confirmVersion returns, empty when it is the step that fails.
+		confirmed string
 	}{
-		{"version unanswered", &fake{versionFn: func(string, string, string) (string, error) { return "", boom }}, StepPrompt},
-		{"version not greater", &fake{versionFn: func(string, string, string) (string, error) { return "v0.0.9", nil }}, StepVersion},
+		{"version unanswered", &fake{versionFn: func(string, string, string) (string, error) { return "", boom }}, StepPrompt, ""},
+		{"version not greater", &fake{versionFn: func(string, string, string) (string, error) { return "v0.0.9", nil }}, StepVersion, ""},
 		{"migration declined", &fake{
 			versionFn: func(string, string, string) (string, error) { return "v2.0.0", nil },
 			confirmFn: func(string) (bool, error) { return false, nil },
-		}, StepMigrate},
-		{"notes unanswered", &fake{notesFn: func(string, string, string) (string, error) { return "", boom }}, StepPrompt},
+		}, StepMigrate, "v2.0.0"},
+		{"notes unanswered", &fake{notesFn: func(string, string, string) (string, error) { return "", boom }}, StepPrompt, "v0.2.0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := newDecider(Deps{FS: fsys, Prompter: tc.p, Now: func() time.Time { return now }}, cfg, ws)
-			rel, ok, err := d.decide(plan.Module{Dir: "libs/a", Current: "v0.1.0", Next: "v0.2.0", Changed: true}, nil)
+			pm := plan.Module{Dir: "libs/a", Current: "v0.1.0", Target: "v0.2.0", Next: "v0.2.0", Changed: true}
+			if v, err := d.confirmVersion(pm, ws.Module(pm.Dir), "v0.2.0", nil); v != tc.confirmed || (err == nil) != (v != "") {
+				t.Errorf("confirmVersion = %q, %v, want %q", v, err, tc.confirmed)
+			}
+			rel, ok, err := d.decide(pm, nil)
 			var e *Error
 			if !errors.As(err, &e) || e.Step != tc.step {
 				t.Errorf("err = %v, want an *Error at step %q", err, tc.step)

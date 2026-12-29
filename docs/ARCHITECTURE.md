@@ -36,7 +36,7 @@ flowchart LR
 | `config` | loads and validates `.toleo.yaml` | nothing internal |
 | `git` | the one way to reach a repository: an interface over the `git` binary | nothing internal |
 | `workspace` | the graph of **Module**s, their levels and requirements | `config`, `language` |
-| `history` | each **Module**'s latest tag and the commits since, without what a release wrote outside its modules | `git`, `planfile`, `workspace` |
+| `history` | each **Module**'s latest tag, its last stable one and the commits since each, without what a release wrote outside its modules | `git`, `planfile`, `version`, `workspace` |
 | `commits`, `version`, `plan`, `notes` | the pure decisions: what changed, the next version, the notes | each other, and the types of `config`, `git`, `history` and `workspace` |
 | `planfile` | reads, writes and validates `.toleo/release.yaml` | `workspace` |
 | `language` | the contract of a **Language adapter**, and its registry | `config`, `git`, `output` |

@@ -122,17 +122,25 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   body's last-paragraph footers count; a squash commit's bullet list is ignored. It does no I/O.
 - `internal/version` is the pure version arithmetic: `Suggest` maps `commits.Message`s to the
   largest `Bump` (none, patch, minor, major), `Next` applies a bump to a semver (with the 0.x and
-  pre-release rules), `Initial` gives a never-released module its first version, `Validate` checks
+  pre-release rules), `Core` drops a version's suffixes, `Target` is the stable version a bump leads
+  to from the last stable one without going below a floor, `Initial` gives a never-released module its first version, `Validate` checks
   that a proposed version is valid semver and greater than the current one, and `NeedsMigration`
   reports whether it enters a major of 2 or higher, which changes the module path. `Channel` is
   `Stable`, or `Beta` for a version with a pre-release suffix of any kind, `NextBeta` gives the
-  pre-release of a version that follows the latest release, and `StableAbove` reports whether a
+  pre-release of a version that follows the latest release and is not among the taken versions, and `StableAbove` reports whether a
   module's tag names a stable version higher than a given one. It does no I/O.
 - `internal/history` reads git through `git.Git`: `Collect` gives every workspace module its latest
   release tag within the major its name pins (a Go `/vN` path takes only vN tags; no suffix
-  takes v0 and v1; major 0 takes any) and the commits since. A module with none within its major
+  takes v0 and v1; major 0 takes any) and the commits since. A pre-release tag whose commit is not in
+  the history of the head is ignored, in any major; a stable one counts wherever it is. `Taken` holds
+  the versions of all the module's tags, the ignored ones and those of any major included. A module with none within its major
   starts after the latest tag of an earlier major, else at a bootstrap start or at the first commit
-  adding its manifest (its directory when the language has none). `LeaveOutReleaseWrites`, which
+  adding its manifest (its directory when the language has none). It also gives the last stable tag,
+  version and the commits since (`Stable`, `StableVersion`, `SinceStable`), which differ from the
+  latest ones only for a module on a beta, bar `SinceStable`, which also differs when a module with
+  no tag in its major starts after a beta of an earlier one. A beta's own release commit is left out
+  of both commit lists.
+  `LeaveOutReleaseWrites`, which
   `Collect` runs, removes from the files of a commit that touches `.toleo/release.yaml` the plan and each
   file the plan as of that commit records under `written`, unless the commit deletes it or its blob
   differs from the recorded one; `History.ReleaseWrites` keeps what was removed, by SHA. It decides
@@ -141,22 +149,30 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   a `history.History` and returns, per module, whether it changed, which changed modules affect it
   through requires, whether it cascades, and its suggested next version. `MajorMigration` is set when that version enters a major of 2 or
   higher that the module name does not pin yet, and never for a module that pins none. Every
-  file `history` lists in a commit counts for its innermost module (`Owner`). It does no I/O.
+  file `history` lists in a commit counts for its innermost module (`Owner`). `Target` is the stable
+  version a module leads to (from `SinceStable`, never below the core of the latest release).
+  `ComputeForced` also takes the channel and the forced modules: under `version.Beta` the next
+  version is `version.NextBeta` of the target, and under `version.Stable` a module on a beta
+  `Promotes`, releasing whether or not it changed. It does no I/O.
 - `internal/planfile` is the release plan a release pull request carries at `.toleo/release.yaml`
   (`FileName`, `SchemaVersion`): `Read` parses it from an `fs.FS` (`IsNoPlan` tells a missing file
   from a bad one) and `Parse` from bytes, `Write` renders it in a stable order so equal plans give equal bytes, `Validate`
-  checks it against a `workspace.Workspace` (a release's reason is `changed`, `cascade`, `override`
-  or `joined`), and `Pending` returns the releases whose tags are not yet in a given tag list. Its optional
+  checks it against a `workspace.Workspace` (a release's reason is `changed`, `cascade`, `promotion`,
+  `override` or `joined`), and `Pending` returns the releases whose tags are not yet in a given tag list. Its optional
   `written` list names the files the release writes outside the modules it releases, each with its git
   `blob` hash, except a lockfile, which has none. It does no git I/O.
 - `internal/prompt` asks the release questions through the `Prompter` interface (`ConfirmVersion`,
-  `EditNotes`, `Confirm`, `SelectModules`). `New` returns the `huh`-based `Interactive` prompter when
+  `EditNotes`, `Confirm`, `SelectModules`). `ConfirmVersion` takes a `Version` (current, last stable,
+  floor, suggestion, whether the answer has to be a pre-release, and the taken versions), whose `Check` is
+  the one judge of an answer: `Interactive` asks again for what it refuses, and `release` turns its
+  error (`ErrStable`, `ErrTaken`) into a step. `New` returns the `huh`-based `Interactive` prompter when
   stdin is a terminal and `--yes` is not set, drawing on stderr so stdout carries only the result,
   and `Scripted` otherwise, which answers from `ScriptedAnswers` (flags) and errors naming the flag
   that would have answered a question it has no answer for. `Scripted` also has `ConfirmMigration`, found by a type assertion rather than declared on
   the interface, which `--migrate` (`ScriptedAnswers.Migrate`) answers for the named modules.
 - `internal/statuscmd` is `toleo status`: a read-only view of what every module would release at
-  HEAD (current and next version, bump, level, and whether it changed, cascades or is affected),
+  HEAD (current, last stable, next and next beta version, bump, level, and whether it changed,
+  cascades, is affected or is promoted),
   built from `internal/workspace`, `internal/history` and `internal/plan`; `--json` carries
   `major_migration` for a module that crosses into a new major. `--since` starts every
   module's history at one revision, `-v` lists the commits of changed modules, `--json` prints
@@ -169,7 +185,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   `Dir` and `LookupEnv`, and `internal/app` registers `pipeline-drift` and `ship-contract` (both
   `Release` checks; `ship-contract` reports the planned, untagged pre-releases and stable versions of
   an older line that
-  `githubactions.ShipRefusal` refuses). The `changed-not-planned` check also leaves out the
+  `githubactions.ShipRefusal` refuses). `changed-not-planned` also reports, under a plan with no
+  pre-release, a module on a beta that is neither released nor skipped. It leaves out the
   commits that touch `.toleo/release.yaml` (those in `History.ReleaseWrites`), for the modules the plan releases only: they hold what the
   release wrote in a module, which would cascade from one that only joined. Each finding has
   a stable id, so ids are part of the `--json` interface. The built-in `release-guardrails` check
@@ -186,7 +203,7 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
 - `internal/verifycmd` is `toleo verify`: a read-only, network-free check that HEAD is consistent
   with the existing tags. It reports the violations of each language's `Check` stage, resolves each exact workspace
   require against the tags that exist, lists the modules changed since their latest tag, and gives
-  the order a release would tag them in. It exits non-zero (code `failed`) on a violation or an
+  the order a plain release would tag them in, promoted modules included. It exits non-zero (code `failed`) on a violation or an
   unresolved require; `--json` prints the envelope.
 - `internal/execcmd` is `toleo exec -- <command>`: it runs the command in each selected module's
   directory in `workspace.Levels` order, sequentially or, with `--parallel` (`--jobs` bounds it),
@@ -280,7 +297,10 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   new version joins, in level order, and cascades its `bump_on` dependents; the suggested version is a
   pre-release where the module will require one; `Result.UpdatedRanges` lists the ranges moved in
   packages that are no TypeScript modules, and `Result.UnmetRequirements` the requirements of installed
-  packages left on a version they exclude) and hands it to a `Writer`, which applies it to the
+  packages left on a version they exclude; `Options.Beta` (`--beta`) makes every release a
+  pre-release, refusing a typed stable version and, before the first question, a ship workflow that
+  `githubactions.ShipRefusal` refuses; without it, modules on a beta are promoted, with notes since
+  the last stable version) and hands it to a `Writer`, which applies it to the
   working tree atomically (the manifests and lock data each language's `Prepare` session pins and
   seals, changelogs and `.toleo/release.yaml`). Its `compute` runs changelogs, migrations, each
   session's `Pin` (for Go this runs `go mod tidy`, restaging files whose staged content changes in the

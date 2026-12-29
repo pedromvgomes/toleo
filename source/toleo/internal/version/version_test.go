@@ -238,8 +238,62 @@ func TestNextBetaFollowsTheLatestRelease(t *testing.T) {
 		{"", "v0.1.0-rc.1", "v0.1.0-rc.1"},
 		{"v0.1.0-rc.1", "v0.1.0-rc.1", "v0.1.0-rc.2"},
 	} {
-		if got := NextBeta(c.latest, c.target); got != c.want {
+		if got := NextBeta(c.latest, c.target, nil); got != c.want {
 			t.Errorf("NextBeta(%q, %q) = %q, want %q", c.latest, c.target, got, c.want)
 		}
+	}
+}
+
+func TestNextBetaSkipsTheTakenVersions(t *testing.T) {
+	for _, c := range []struct {
+		latest, target string
+		taken          []string
+		want           string
+	}{
+		{"v1.0.0", "v1.1.0", []string{"v1.0.0", "v1.1.0-beta.2"}, "v1.1.0-beta.1"},
+		{"v1.0.0", "v1.1.0", []string{"v1.1.0-beta.3", "v1.1.0-beta.1", "v1.1.0-beta.2"}, "v1.1.0-beta.4"},
+		{"v1.1.0-rc.1", "v1.1.0", []string{"v1.1.0-rc.1", "v1.1.0-rc.2"}, "v1.1.0-rc.3"},
+		{"", "v0.1.0-rc", []string{"v0.1.0-rc", "v0.1.0-rc.1"}, "v0.1.0-rc.2"},
+	} {
+		if got := NextBeta(c.latest, c.target, c.taken); got != c.want {
+			t.Errorf("NextBeta(%q, %q, %v) = %q, want %q", c.latest, c.target, c.taken, got, c.want)
+		}
+	}
+}
+
+func TestCoreDropsTheSuffixes(t *testing.T) {
+	for v, want := range map[string]string{
+		"v1.2.0":              "v1.2.0",
+		"v1.2.0-beta.1":       "v1.2.0",
+		"v1.2.0-rc.1+build.5": "v1.2.0",
+		"v1.2.0+build.5":      "v1.2.0",
+		"":                    "",
+	} {
+		if got := Core(v); got != want {
+			t.Errorf("Core(%q) = %q, want %q", v, got, want)
+		}
+	}
+}
+
+func TestTargetIsNeverBelowTheFloor(t *testing.T) {
+	for _, c := range []struct {
+		stable, floor string
+		bump          Bump
+		want          string
+	}{
+		{"v1.1.0", "v1.1.0", Patch, "v1.1.1"},
+		{"v1.1.0", "v1.2.0", Patch, "v1.2.0"},
+		{"v1.1.0", "v1.2.0", Minor, "v1.2.0"},
+		{"v1.1.0", "v1.2.0", Major, "v2.0.0"},
+		{"v0.9.0", "v1.0.0", Major, "v1.0.0"},
+		{"v1.1.0", "", Patch, "v1.1.1"},
+		{"v1.1.0", "garbage", Patch, "v1.1.1"},
+	} {
+		if got, err := Target(c.stable, c.floor, c.bump); err != nil || got != c.want {
+			t.Errorf("Target(%q, %q, %v) = %q, %v, want %q", c.stable, c.floor, c.bump, got, err, c.want)
+		}
+	}
+	if got, err := Target("garbage", "v1.0.0", Patch); err == nil || got != "" {
+		t.Errorf("Target of an invalid version = %q, %v, want an error", got, err)
 	}
 }

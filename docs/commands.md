@@ -86,6 +86,11 @@ A read-only view of what every module would release at HEAD: its latest version,
 would release as and why. A module is `changed` (commits of its own), `cascade` (a `bump_on`
 dependency releases), `affected` (a dependency changed but the module does not release) or clean.
 
+`next` is the version a plain `toleo release` gives. A module on a beta also says what it is promoted
+to, as in `beta, promotes to v1.2.0` or `changed, beta, promotes to v1.2.0`. `--json` adds its last
+stable version (`stable`), the version `toleo release --beta` would give it (`next_beta`) and
+`promotes`.
+
 ```sh
 toleo status
 toleo status -v
@@ -94,7 +99,7 @@ toleo status --since v1.4.0 --json
 
 | Flag | Meaning |
 |---|---|
-| `--since` | Count the commits after this revision for every module, instead of after each module's latest release. |
+| `--since` | Count the commits after this revision for every module, instead of after its latest release and its last stable version. |
 | `-v`, `--verbose` | List the commits of every changed module. |
 | `--json` | Print the result as a JSON document. |
 
@@ -108,7 +113,9 @@ The CI gate. It runs every check of the workspace (`unlisted-module`, `bump-on-e
 `ship-contract` is an error when the release plan holds a pre-release, or a stable version of an
 older line (one below a tagged stable version of its module), that has no tag yet and
 `toleo-ship.yml` names a scaffold contract below 3, or none; a repository without that file, or
-without a release plan, has no finding. It exits non-zero when a check reports an error.
+without a release plan, has no finding. `changed-not-planned` reports a module that changed since its
+latest release, or that a `bump_on` dependency cascades to, and that the plan neither releases nor
+skips; under a plan with no pre-release it also reports such a module that is on a beta. It exits non-zero when a check reports an error.
 
 ```sh
 toleo check
@@ -129,7 +136,7 @@ module's `go.mod` against the release guardrails (replace directives, local path
 pseudo-versions, unreleased or stale workspace dependencies, a release whose major disagrees with
 its module path, a lower `go` directive than a dependency's), resolves every workspace require
 against the tags that exist, reports the modules changed since their latest tag, and gives the
-order a release would tag them in. It exits non-zero on a violation or a require that names no tag.
+order a plain release would tag them in, modules it promotes from a beta included. It exits non-zero on a violation or a require that names no tag.
 
 ```sh
 toleo verify
@@ -149,6 +156,19 @@ with `origin`: it commits, force-pushes the branch and opens the release pull re
 the one already open. With `--no-pr` it writes the release to the working tree instead and leaves
 the commit to the caller. With `--dry-run` it prints the plan, the diff of every file, the commit and
 the pull request instead of changing anything.
+
+With `--beta` every releasing module gets the next beta, such as `1.2.0-beta.1` and then
+`1.2.0-beta.2`, computed from every commit since its last stable version. The modules that release
+are those changed since their latest release, and the ones cascading, joining or forced. A release
+without `--beta` also promotes every module on a beta to stable, changed or not, with the reason
+`promotion`. A `--bump` keyword counts from the last stable version, and never leads below the
+version the latest beta leads to. A stable version given to a `--beta` run is refused with the code
+`usage`, and so is `--beta` with a `--base` other than the default branch of `origin`, or
+`--beta --no-pr` while another branch is checked out.
+
+The notes of a beta list the commits since the latest release, and those of a stable version
+everything since the last stable one; the beta sections stay in the `CHANGELOG.md`. The pull request
+of a release holding pre-releases says so, and that a plain `toleo release` makes them final.
 
 A version entering a major version of 2 or higher moves the module to the path of that major and
 rewrites its dependents once confirmed, or with `--migrate` ([versioning](versioning.md#major-migrations)).
@@ -180,6 +200,7 @@ toleo release --no-pr --yes
 
 | Flag | Meaning |
 |---|---|
+| `--beta` | Release the next beta of each module instead of a stable version. |
 | `--base` | The branch the release pull request merges into. The default branch of `origin` when unset. |
 | `--bump` | Versions as `module=major\|minor\|patch\|vX.Y.Z`, comma-separated. |
 | `--skip` | Modules to leave out of the release, comma-separated. |

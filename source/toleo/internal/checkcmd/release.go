@@ -8,6 +8,7 @@ import (
 	"github.com/pedromvgomes/toleo/internal/history"
 	"github.com/pedromvgomes/toleo/internal/plan"
 	"github.com/pedromvgomes/toleo/internal/planfile"
+	"github.com/pedromvgomes/toleo/internal/version"
 )
 
 // The stable ids of the release checks.
@@ -52,8 +53,10 @@ func planInvalid(c *Context) ([]Finding, error) {
 	return out, nil
 }
 
-// changedNotPlanned reports every module that releases at HEAD, changed or
-// cascading, which the plan file neither releases nor skips. On the release
+// changedNotPlanned reports every module that releases at HEAD, changed,
+// cascading or on a beta, which the plan file neither releases nor skips. A plan
+// that releases a pre-release is a beta's, which promotes nothing, so a module
+// on a beta releases under it only when changed or cascading. On the release
 // branch, or with --strict, that is an error; elsewhere the plan is not yet
 // expected to cover every change, so it is information. Without a plan file
 // there is nothing to compare: off the release branch that is the usual state,
@@ -77,8 +80,12 @@ func changedNotPlanned(c *Context) ([]Finding, error) {
 		return nil, err
 	}
 	covered := map[string]bool{}
+	channel := version.Stable
 	for _, r := range f.Releases {
 		covered[r.Path] = true
+		if version.Channel(r.Version) == version.Beta {
+			channel = version.Beta
+		}
 	}
 	for i, hm := range hist.Modules {
 		if covered[hm.Dir] {
@@ -95,18 +102,22 @@ func changedNotPlanned(c *Context) ([]Finding, error) {
 		sev = Error
 	}
 	var out []Finding
-	for _, pm := range plan.Compute(*c.Workspace, c.Config, hist).Modules {
-		if covered[pm.Dir] || (!pm.Changed && !pm.Cascade) {
+	for _, pm := range plan.ComputeForced(*c.Workspace, c.Config, hist, channel, nil).Modules {
+		if covered[pm.Dir] || pm.Bump == version.None {
 			continue
 		}
-		why := "changed"
-		if !pm.Changed {
-			why = "cascades from a bump_on dependency"
+		why := "changed since its latest release"
+		switch {
+		case pm.Changed:
+		case pm.Cascade:
+			why = "cascades from a bump_on dependency since its latest release"
+		default:
+			why = "is on a beta (" + pm.Current + ")"
 		}
 		out = append(out, Finding{
 			Severity: sev,
 			Module:   pm.Dir,
-			Message:  why + " since its latest release but is neither released nor skipped by " + planfile.FileName,
+			Message:  why + " but is neither released nor skipped by " + planfile.FileName,
 		})
 	}
 	return out, nil

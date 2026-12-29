@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -518,5 +519,16 @@ func TestARequireIsNotResolvedAgainstAModuleOfAnotherWorkspaceRoot(t *testing.T)
 	got := execute(t, r.Path(), "--json")
 	if res := data(t, got.stdout); got.code != 0 || len(res.Requires) != 0 {
 		t.Errorf("exit %d, requires = %+v; want none, stderr %q", got.code, res.Requires, got.stderr)
+	}
+}
+
+func TestOrderHoldsAModuleAPlainReleasePromotes(t *testing.T) {
+	r := tagged(t)
+	r.Write("libs/a/a.go", "package a\n")
+	r.Commit("feat: add a", "libs/a")
+	r.Tag("libs/a/v0.2.0-beta.1")
+	res := data(t, execute(t, r.Path(), "--json").stdout)
+	if res.Modules[0].ChangedSinceTag || len(res.Order) != 2 || !slices.Equal(res.Order[0], []string{"libs/a"}) || !slices.Equal(res.Order[1], []string{"libs/b"}) {
+		t.Errorf("result = %+v, want libs/a promoted and libs/b cascading", res)
 	}
 }

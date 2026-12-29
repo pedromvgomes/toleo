@@ -13,7 +13,7 @@ description: |
 # toleo
 
 toleo releases each module of the repository, Go, TypeScript or generic, on its own version. `toleo release`
-proposes the next versions from the Conventional Commits since each module's latest release and
+proposes the next versions from the Conventional Commits since each module's last stable version and
 opens a release pull request carrying the updated `go.mod` and `go.sum` files of Go modules, the
 changelogs and the release plan. Merging that pull request is the release: CI tags every planned module in
 dependency order and creates its GitHub Release.
@@ -73,7 +73,9 @@ Read state through toleo, as JSON, rather than from `git tag` or `git log`:
 `toleo status` gives each module a reason: `changed` (commits of its own), `cascade` (a
 `bump_on` dependency releases), `affected` (a dependency changed but the module does not
 release) or `clean`. `--since <rev>` counts commits after a revision instead of after each
-module's latest release. `toleo check` exits non-zero on an error; `--strict` makes warnings
+module's latest release and last stable version. A module on a beta (a latest release with a pre-release suffix) is also
+shown as promoting; in JSON, `next` is what a plain release gives, `next_beta` what
+`toleo release --beta` gives, `stable` the last stable version and `promotes` true. `toleo check` exits non-zero on an error; `--strict` makes warnings
 errors, and `--release` adds the checks that run on the release branch.
 
 ## Releasing
@@ -122,6 +124,23 @@ look: `updated_ranges` are workspace packages that only had their range moved, a
 `unmet_requirements` are installed packages of an npm workspace that the release leaves on a version
 they exclude. A stable version that requires a sibling's pre-release is refused, in Go modules too.
 
+### Betas and promotion
+
+`toleo release --beta` releases the next beta (`v1.2.0-beta.1`, then `-beta.2`) of each module
+changed since its latest release, or cascading, joining or forced, computed from every commit since
+its last stable version. A plain `toleo release` promotes every module on a beta to stable, changed
+or not, with notes covering everything since the last stable version; `--skip` leaves one on its
+beta. Make a beta only when the user asks for one.
+
+`--beta` is refused with the code `ship-contract`, before any question, until
+`.github/workflows/toleo-ship.yml` handles channels and names `# toleo-scaffold-contract: 3`; a
+repository without that file is not refused. It is also refused with a `--base` other than the
+default branch, or with `--no-pr` on another branch, and so is a stable version typed for it.
+
+A stable version that requires a sibling still on a pre-release is refused
+(`prerelease-dependency`): release the sibling as stable in the same run (do not skip it), or, if
+the sibling is already tagged stable, move the requirement to that version in an ordinary change.
+
 ### Release notes
 
 Each module's notes are a section of `<folder>/CHANGELOG.md`, written by the release pull
@@ -134,7 +153,7 @@ on it. `CHANGELOG.md` lies inside the module directory whose tree the plan recor
 
 ## bump_on
 
-Without `bump_on`, a module releases only on changes of its own. `bump_on` on a module, or under
+Without `bump_on`, a module releases only on changes of its own, or to promote its beta. `bump_on` on a module, or under
 `defaults:` for every module that sets none, lists the workspace dependencies whose release
 gives the module an automatic patch release: a list of module folders, or `all` for every
 workspace dependency. Each entry must be a listed module the module directly requires in its

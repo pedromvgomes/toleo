@@ -42,7 +42,7 @@ func TestInteractiveConfirmVersion(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			p, out := scripted(tc.input)
-			got, err := p.ConfirmVersion("libs/a", "v1.2.3", "v1.3.0", []string{"feat: a", "fix: b"})
+			got, err := p.ConfirmVersion("libs/a", released, []string{"feat: a", "fix: b"})
 			checkErr(t, err, tc.errHas)
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("error = %v, want %v", err, tc.wantErr)
@@ -56,6 +56,62 @@ func TestInteractiveConfirmVersion(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestInteractiveConfirmVersionOfABeta(t *testing.T) {
+	p, out := scripted("v1.2.0\nv1.2.0-rc.1\n")
+	v := Version{Current: "v1.2.0-beta.2", Stable: "v1.1.0", Floor: "v1.2.0", Suggested: "v1.2.0-beta.3", Beta: true}
+	got, err := p.ConfirmVersion("libs/a", v, nil)
+	if err != nil || got != "v1.2.0-rc.1" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	for _, s := range []string{"(current v1.2.0-beta.2, last stable v1.1.0)", "v1.2.0 is stable"} {
+		if !strings.Contains(out.String(), s) {
+			t.Errorf("output %q does not contain %q", out.String(), s)
+		}
+	}
+}
+
+func TestInteractiveAsksAgainForATakenVersion(t *testing.T) {
+	// An empty line accepts the suggestion, which is judged like a typed answer.
+	for _, taken := range []string{"v2.0.0", ""} {
+		p, out := scripted(taken + "\nv1.4.0\n")
+		v := Version{Current: "v1.2.3", Stable: "v1.2.3", Suggested: "v2.0.0", Taken: []string{"v1.2.3", "v2.0.0"}}
+		got, err := p.ConfirmVersion("libs/a", v, nil)
+		if err != nil || got != "v1.4.0" {
+			t.Errorf("%q: got %q, %v, want v1.4.0", taken, got, err)
+		}
+		if want := "v2.0.0 is already tagged: enter a version that is free"; !strings.Contains(out.String(), want) {
+			t.Errorf("%q: output %q does not contain %q", taken, out.String(), want)
+		}
+	}
+}
+
+func TestVersionCheck(t *testing.T) {
+	stable := Version{Current: "v1.2.0", Suggested: "v1.3.0", Taken: []string{"v1.2.0", "v1.3.0-beta.1", "v2.0.0"}}
+	beta := stable
+	beta.Beta, beta.Suggested = true, "v1.3.0-beta.2"
+	for _, c := range []struct {
+		v      Version
+		answer string
+		is     error
+		errHas string
+	}{
+		{stable, "v1.3.0", nil, ""},
+		{stable, "v1.3.0-beta.2", nil, ""},
+		{stable, "v1.2.0", nil, "is not greater than v1.2.0"},
+		{stable, "v2.0.0", ErrTaken, "v2.0.0 is already tagged"},
+		{stable, "v1.3.0-beta.1", ErrTaken, "v1.3.0-beta.1 is already tagged"},
+		{beta, "v1.3.0-beta.2", nil, ""},
+		{beta, "v1.3.0-beta.1", ErrTaken, "v1.3.0-beta.1 is already tagged"},
+		{beta, "v1.3.0", ErrStable, "v1.3.0 is stable: a beta release needs a pre-release such as v1.3.0-beta.2"},
+	} {
+		err := c.v.Check(c.answer)
+		checkErr(t, err, c.errHas)
+		if c.is != nil && !errors.Is(err, c.is) {
+			t.Errorf("Check(%q), beta %v = %v, want %v", c.answer, c.v.Beta, err, c.is)
+		}
 	}
 }
 
@@ -146,7 +202,7 @@ func TestInteractiveAnswersSuccessiveQuestionsFromOneInput(t *testing.T) {
 	if ok, err := p.Confirm("go?"); err != nil || !ok {
 		t.Fatalf("Confirm = %v, %v", ok, err)
 	}
-	if v, err := p.ConfirmVersion("libs/a", "v1.2.3", "v1.3.0", nil); err != nil || v != "v2.0.0" {
+	if v, err := p.ConfirmVersion("libs/a", released, nil); err != nil || v != "v2.0.0" {
 		t.Fatalf("ConfirmVersion = %q, %v", v, err)
 	}
 	mods, err := p.SelectModules("modules", []string{"libs/a", "libs/b"}, []string{"libs/a"})

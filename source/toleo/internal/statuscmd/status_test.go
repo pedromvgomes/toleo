@@ -469,3 +469,85 @@ func TestTypeScriptPackageShowsItsNextVersionAndAffectsItsDependents(t *testing.
 		t.Errorf("b = %+v, want a tag-distributed package cascading to v0.4.1", b)
 	}
 }
+
+func TestAModuleOnABetaShowsWhatItPromotesToAndItsNextBeta(t *testing.T) {
+	r := gittest.NewRepo(t)
+	for name, content := range modules {
+		r.Write(name, content)
+	}
+	r.Commit("chore: start", ".")
+	for _, p := range []string{"libs/a/", "libs/b/", "libs/c/"} {
+		r.Tag(p + "v0.1.0")
+	}
+	r.Write("libs/a/a.go", "package a\n")
+	r.Commit("feat: add a", "libs/a")
+	r.Tag("libs/a/v0.2.0-beta.1")
+
+	rows := func() ([]string, Result) {
+		t.Helper()
+		var rows []string
+		for _, line := range strings.Split(execute(t, r.Path()).stdout, "\n") {
+			rows = append(rows, strings.Join(strings.Fields(line), " "))
+		}
+		var env struct {
+			Data Result `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(execute(t, r.Path(), "--json").stdout), &env); err != nil {
+			t.Fatal(err)
+		}
+		return rows, env.Data
+	}
+
+	got, res := rows()
+	for _, want := range []string{
+		"libs/a v0.2.0-beta.1 v0.2.0 minor 0 beta, promotes to v0.2.0",
+		"libs/b v0.1.0 v0.1.1 patch 1 cascade",
+		"libs/c v0.1.0 - none 1 clean",
+	} {
+		if !slices.Contains(got, want) {
+			t.Errorf("rows lack %q: %q", want, got)
+		}
+	}
+	a, b := res.Modules[0], res.Modules[1]
+	if a.Stable != "v0.1.0" || a.Next != "v0.2.0" || a.NextBeta != "" || !a.Promotes || a.Changed {
+		t.Errorf("libs/a = %+v, want an unchanged beta promoting to v0.2.0", a)
+	}
+	if b.Stable != "v0.1.0" || b.NextBeta != "" || b.Promotes {
+		t.Errorf("libs/b = %+v, want a cascade with no beta", b)
+	}
+
+	r.Write("libs/a/b.go", "package a\n")
+	r.Commit("fix: repair a", "libs/a")
+	got, res = rows()
+	if want := "libs/a v0.2.0-beta.1 v0.2.0 minor 0 changed, beta, promotes to v0.2.0"; !slices.Contains(got, want) {
+		t.Errorf("rows lack %q: %q", want, got)
+	}
+	if a := res.Modules[0]; a.NextBeta != "v0.2.0-beta.2" {
+		t.Errorf("libs/a next_beta = %q, want v0.2.0-beta.2", a.NextBeta)
+	}
+}
+
+func TestSinceDecidesTheBumpOfAModuleWithoutBetas(t *testing.T) {
+	r := gittest.NewRepo(t)
+	for name, content := range modules {
+		r.Write(name, content)
+	}
+	r.Commit("chore: start", ".")
+	for _, p := range []string{"libs/a/", "libs/b/", "libs/c/"} {
+		r.Tag(p + "v1.0.0")
+	}
+	r.Write("libs/a/a.go", "package a\n")
+	feat := r.Commit("feat: add a", "libs/a")
+	r.Write("libs/a/b.go", "package a\n")
+	r.Commit("fix: repair b", "libs/a")
+
+	var env struct {
+		Data Result `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(execute(t, r.Path(), "--json", "--since", feat).stdout), &env); err != nil {
+		t.Fatal(err)
+	}
+	if a := env.Data.Modules[0]; a.Bump != "patch" || a.Next != "v1.0.1" {
+		t.Errorf("libs/a = %+v, want the patch of the commits after --since", a)
+	}
+}

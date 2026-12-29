@@ -16,14 +16,18 @@ import (
 )
 
 // mod describes one workspace module of a fixture. requires and bumpOn name module
-// directories; bumpOnAll sets bump_on: all.
+// directories; bumpOnAll sets bump_on: all. stable is the last stable version of a module
+// whose version is a pre-release, and released names the commits that pre-release holds.
 type mod struct {
 	dir       string
 	version   string
+	stable    string
+	released  []string
 	requires  []string
 	bumpOn    []string
 	bumpOnAll bool
 	initial   string
+	taken     []string
 }
 
 // commit is a fixture commit; history fixtures list them newest first.
@@ -67,12 +71,19 @@ func build(t *testing.T, f fixture) (workspace.Workspace, config.Config, history
 			BumpOn:         config.BumpOn{All: m.bumpOnAll, Modules: m.bumpOn},
 			InitialVersion: m.initial,
 		})
-		hm := history.Module{Dir: m.dir, Version: m.version}
+		hm := history.Module{Dir: m.dir, Version: m.version, StableVersion: m.version, Taken: m.taken}
+		if version.Channel(m.version) == version.Beta {
+			hm.StableVersion = m.stable
+		}
 		for _, c := range f.commits {
 			if slices.ContainsFunc(c.files, func(file string) bool {
 				return m.dir == "." || strings.HasPrefix(file, m.dir+"/")
 			}) {
-				hm.Commits = append(hm.Commits, git.Commit{SHA: c.sha, Subject: c.subject, Files: c.files})
+				gc := git.Commit{SHA: c.sha, Subject: c.subject, Files: c.files}
+				hm.SinceStable = append(hm.SinceStable, gc)
+				if !slices.Contains(m.released, c.sha) {
+					hm.Commits = append(hm.Commits, gc)
+				}
 			}
 		}
 		hist.Modules = append(hist.Modules, hm)
@@ -322,9 +333,9 @@ func TestComputeFlagsMajorMigration(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			cs := []git.Commit{{SHA: "c1", Subject: c.subject, Files: []string{"libs/a/x.go"}}}
 			hist := history.History{Head: "head", Modules: []history.Module{{
-				Dir: "libs/a", Version: c.current,
-				Commits: []git.Commit{{SHA: "c1", Subject: c.subject, Files: []string{"libs/a/x.go"}}},
+				Dir: "libs/a", Version: c.current, StableVersion: c.current, Commits: cs, SinceStable: cs,
 			}}}
 			got := Compute(*ws, cfg, hist).Modules[0].MajorMigration
 			if !reflect.DeepEqual(got, c.want) {
@@ -445,9 +456,9 @@ func TestComputeNeverMigratesAModuleWhoseNamePinsNoMajor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cs := []git.Commit{{SHA: "c1", Subject: "feat!: break", Files: []string{"s/x.txt"}}}
 	hist := history.History{Head: "head", Modules: []history.Module{{
-		Dir: "s", Version: "v2.1.0",
-		Commits: []git.Commit{{SHA: "c1", Subject: "feat!: break", Files: []string{"s/x.txt"}}},
+		Dir: "s", Version: "v2.1.0", StableVersion: "v2.1.0", Commits: cs, SinceStable: cs,
 	}}}
 	got := Compute(*ws, cfg, hist).Modules[0]
 	if got.Next != "v3.0.0" || got.MajorMigration != nil {
@@ -467,7 +478,7 @@ func TestComputeForcedReleasesAnUnchangedModuleAndCascadesFromIt(t *testing.T) {
 		},
 		commits: []commit{{"c1", "feat: new", []string{"libs/f/x.go"}}},
 	})
-	p := ComputeForced(ws, cfg, hist, []string{"libs/a", "libs/e", "libs/f", "libs/missing"})
+	p := ComputeForced(ws, cfg, hist, version.Stable, []string{"libs/a", "libs/e", "libs/f", "libs/missing"})
 	type got struct {
 		Forced, Cascade, Changed bool
 		Bump                     version.Bump
@@ -498,5 +509,183 @@ func TestComputeForcesNothingByDefault(t *testing.T) {
 	ws, cfg, hist := build(t, fixture{mods: []mod{{dir: "libs/a", version: "v1.0.0"}}})
 	if m := Compute(ws, cfg, hist).Modules[0]; m.Forced || m.Bump != version.None {
 		t.Errorf("module = %+v, want unforced and not releasing", m)
+	}
+}
+
+func TestComputeForcedVersionsBetasAndPromotions(t *testing.T) {
+	const a = "libs/a"
+	feat := commit{"feat", "feat: add", []string{"libs/a/x.go"}}
+	fix := commit{"fix", "fix: repair", []string{"libs/a/x.go"}}
+	breaking := commit{"breaking", "feat!: break", []string{"libs/a/x.go"}}
+	foreign := commit{"foreign", "feat!: other", []string{"libs/a/sub/x.go"}}
+	cases := []struct {
+		name string
+		mod  mod
+		// commits are those since the last stable version, newest first.
+		commits      []commit
+		forced       bool
+		target       string
+		stable, beta string
+	}{
+		{"a feat after a stable version", mod{version: "v1.1.0"}, []commit{feat}, false, "v1.2.0", "v1.2.0", "v1.2.0-beta.1"},
+		{"a stable module with nothing new", mod{version: "v1.1.0"}, nil, false, "v1.1.1", "", ""},
+		{"a beta with nothing new", mod{version: "v1.2.0-beta.1", stable: "v1.1.0", released: []string{"feat"}}, []commit{feat}, false, "v1.2.0", "v1.2.0", ""},
+		{"a fix after a beta", mod{version: "v1.2.0-beta.1", stable: "v1.1.0", released: []string{"feat"}}, []commit{fix, feat}, false, "v1.2.0", "v1.2.0", "v1.2.0-beta.2"},
+		{"a feat after a beta of a fix", mod{version: "v1.1.1-beta.1", stable: "v1.1.0", released: []string{"fix"}}, []commit{feat, fix}, false, "v1.2.0", "v1.2.0", "v1.2.0-beta.1"},
+		{"a breaking change after a beta", mod{version: "v1.2.0-beta.2", stable: "v1.1.0", released: []string{"fix", "feat"}}, []commit{breaking, fix, feat}, false, "v2.0.0", "v2.0.0", "v2.0.0-beta.1"},
+		{"a breaking change after a beta of 0.x", mod{version: "v0.3.1-beta.1", stable: "v0.3.0", released: []string{"fix"}}, []commit{breaking, fix}, false, "v0.4.0", "v0.4.0", "v0.4.0-beta.1"},
+		{"a module never released", mod{}, []commit{feat}, false, "v0.1.0", "v0.1.0", "v0.1.0-beta.1"},
+		{"a module never released with nothing new", mod{}, nil, false, "v0.1.0", "", ""},
+		{"a module whose only release is a beta", mod{version: "v0.1.0-beta.1", released: []string{"feat"}}, []commit{feat}, false, "v0.1.0", "v0.1.0", ""},
+		{"a breaking change after the only beta", mod{version: "v0.1.0-beta.1", released: []string{"feat"}}, []commit{breaking, feat}, false, "v0.1.0", "v0.1.0", "v0.1.0-beta.2"},
+		{"a configured initial version", mod{initial: "v1.0.0"}, []commit{feat}, false, "v1.0.0", "v1.0.0", "v1.0.0-beta.1"},
+		{"a beta of a configured initial version", mod{version: "v1.0.0-beta.1", initial: "v1.0.0", released: []string{"feat"}}, []commit{fix, feat}, false, "v1.0.0", "v1.0.0", "v1.0.0-beta.2"},
+		{"an only beta above the initial version", mod{version: "v0.5.0-beta.1", released: []string{"feat"}}, []commit{fix, feat}, false, "v0.5.0", "v0.5.0", "v0.5.0-beta.2"},
+		{"a pre-release initial version", mod{initial: "v0.1.0-rc.1"}, []commit{feat}, false, "v0.1.0-rc.1", "v0.1.0-rc.1", "v0.1.0-rc.1"},
+		{"a beta below a pre-release initial version", mod{version: "v0.1.0-beta.1", initial: "v0.2.0-rc.1"}, []commit{feat}, false, "v0.2.0", "v0.2.0", "v0.2.0-beta.1"},
+		{"a beta with no commits since the stable version", mod{version: "v1.0.1-beta.1", stable: "v1.0.0"}, nil, false, "v1.0.1", "v1.0.1", ""},
+		{"a beta whose version was typed above the computed target", mod{version: "v2.0.0-beta.1", stable: "v1.1.0", released: []string{"fix"}}, []commit{feat, fix}, false, "v2.0.0", "v2.0.0", "v2.0.0-beta.2"},
+		{"a 0.x module on a typed beta of v1", mod{version: "v1.0.0-beta.1", stable: "v0.9.0"}, []commit{breaking}, false, "v1.0.0", "v1.0.0", "v1.0.0-beta.2"},
+		{"a release candidate with nothing new", mod{version: "v1.3.0-rc.1", stable: "v1.2.0", released: []string{"feat"}}, []commit{feat}, false, "v1.3.0", "v1.3.0", ""},
+		{"a feat after a release candidate", mod{version: "v1.3.0-rc.1", stable: "v1.2.0", released: []string{"fix"}}, []commit{feat, fix}, false, "v1.3.0", "v1.3.0", "v1.3.0-rc.2"},
+		{"a beta tagged outside the history", mod{version: "v1.1.0", taken: []string{"v1.1.0", "v1.2.0-beta.1"}}, []commit{feat}, false, "v1.2.0", "v1.2.0", "v1.2.0-beta.2"},
+		{"a taken stable version", mod{version: "v1.1.0", taken: []string{"v1.1.0", "v2.0.0"}}, []commit{breaking}, false, "v2.0.0", "v2.0.0", "v2.0.0-beta.1"},
+		{"a taken pre-release initial version", mod{initial: "v0.1.0-rc.1", taken: []string{"v0.1.0-rc.1"}}, []commit{feat}, false, "v0.1.0-rc.1", "v0.1.0-rc.2", "v0.1.0-rc.2"},
+		{"a forced stable module", mod{version: "v1.1.0"}, nil, true, "v1.1.1", "v1.1.1", "v1.1.1-beta.1"},
+		{"a forced beta", mod{version: "v1.2.0-beta.1", stable: "v1.1.0", released: []string{"feat"}}, []commit{feat}, true, "v1.2.0", "v1.2.0", "v1.2.0-beta.2"},
+		{"a commit of a nested module", mod{version: "v1.2.0-beta.1", stable: "v1.1.0", released: []string{"feat"}}, []commit{foreign, feat}, false, "v1.2.0", "v1.2.0", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			c.mod.dir = a
+			ws, cfg, hist := build(t, fixture{mods: []mod{c.mod, {dir: "libs/a/sub", version: "v1.0.0"}}, commits: c.commits})
+			var forced []string
+			if c.forced {
+				forced = []string{a}
+			}
+			for channel, want := range map[string]string{version.Stable: c.stable, version.Beta: c.beta} {
+				m := ComputeForced(ws, cfg, hist, channel, forced).Modules[0]
+				if m.Next != want || m.Target != c.target || (m.Bump == version.None) != (want == "") {
+					t.Errorf("%s: Next = %q, Target = %q, Bump = %v, want %q and %q", channel, m.Next, m.Target, m.Bump, want, c.target)
+				}
+				if promotes := channel == version.Stable && strings.Contains(c.mod.version, "-"); m.Promotes != promotes {
+					t.Errorf("%s: Promotes = %v, want %v", channel, m.Promotes, promotes)
+				}
+			}
+		})
+	}
+}
+
+func TestComputeGivesNoBetaOfAnInvalidVersion(t *testing.T) {
+	ws, cfg, hist := build(t, fixture{mods: []mod{{dir: "libs/a", version: "bad"}}, commits: []commit{{"c1", "feat: a", []string{"libs/a/x.go"}}}})
+	if m := ComputeForced(ws, cfg, hist, version.Beta, nil).Modules[0]; m.Target != "" || m.Next != "" {
+		t.Errorf("Target = %q, Next = %q, want neither", m.Target, m.Next)
+	}
+}
+
+func TestComputeCarriesTheTakenVersions(t *testing.T) {
+	taken := []string{"v1.0.0", "v2.0.0"}
+	ws, cfg, hist := build(t, fixture{mods: []mod{{dir: "libs/a", version: "v1.0.0", taken: taken}}})
+	if got := Compute(ws, cfg, hist).Modules[0].Taken; !slices.Equal(got, taken) {
+		t.Errorf("Taken = %v, want %v", got, taken)
+	}
+}
+
+func TestComputeSplitsTheCommitsOfAModuleOnABeta(t *testing.T) {
+	ws, cfg, hist := build(t, fixture{
+		mods: []mod{{dir: "libs/a", version: "v1.2.0-beta.1", stable: "v1.1.0", released: []string{"c1"}}, {dir: "libs/a/sub", version: "v1.0.0"}},
+		commits: []commit{
+			{"c3", "feat!: sub", []string{"libs/a/sub/x.go"}},
+			{"c2", "fix: a", []string{"libs/a/x.go"}},
+			{"c1", "feat: a", []string{"libs/a/x.go"}},
+		},
+	})
+	m := Compute(ws, cfg, hist).Modules[0]
+	shas := func(cs []git.Commit) (out []string) {
+		for _, c := range cs {
+			out = append(out, c.SHA)
+		}
+		return out
+	}
+	if got := shas(m.Commits); !slices.Equal(got, []string{"c2"}) {
+		t.Errorf("Commits = %v, want c2", got)
+	}
+	if got := shas(m.SinceStable); !slices.Equal(got, []string{"c2", "c1"}) {
+		t.Errorf("SinceStable = %v, want c2 and c1", got)
+	}
+	if m.Stable != "v1.1.0" || m.Current != "v1.2.0-beta.1" || m.Bump != version.Minor {
+		t.Errorf("Stable = %q, Current = %q, Bump = %v, want v1.1.0, v1.2.0-beta.1 and minor", m.Stable, m.Current, m.Bump)
+	}
+}
+
+func TestComputeForcedCascadesBetasAndPromotions(t *testing.T) {
+	chain := func(a, b, c mod) []mod {
+		a.dir, b.dir, c.dir = "libs/a", "libs/b", "libs/c"
+		b.requires, b.bumpOn = []string{"libs/a"}, []string{"libs/a"}
+		c.requires, c.bumpOn = []string{"libs/b"}, []string{"libs/b"}
+		return []mod{a, b, c}
+	}
+	feat := []commit{{"feat", "feat: a", []string{"libs/a/x.go"}}}
+	fixAndFeat := append([]commit{{"fix", "fix: a", []string{"libs/a/x.go"}}}, feat...)
+	onBeta := mod{version: "v1.1.0-beta.1", stable: "v1.0.0", released: []string{"feat"}}
+	cascaded := mod{version: "v1.0.1-beta.1", stable: "v1.0.0"}
+	stable := mod{version: "v1.0.0"}
+	cases := []struct {
+		name    string
+		mods    []mod
+		commits []commit
+		channel string
+		next    []string
+		cascade []bool
+	}{
+		{"a beta cascades betas", chain(stable, stable, stable), feat, version.Beta,
+			[]string{"v1.1.0-beta.1", "v1.0.1-beta.1", "v1.0.1-beta.1"}, []bool{false, true, true}},
+		{"the next beta cascades to betas made by a cascade", chain(onBeta, cascaded, cascaded), fixAndFeat, version.Beta,
+			[]string{"v1.1.0-beta.2", "v1.0.1-beta.2", "v1.0.1-beta.2"}, []bool{false, true, true}},
+		{"betas made by a cascade are promoted", chain(onBeta, cascaded, cascaded), feat, version.Stable,
+			[]string{"v1.1.0", "v1.0.1", "v1.0.1"}, []bool{false, true, true}},
+		{"a promotion cascades to stable modules", chain(onBeta, stable, stable), feat, version.Stable,
+			[]string{"v1.1.0", "v1.0.1", "v1.0.1"}, []bool{false, true, true}},
+		{"an unchanged beta cascades nothing in the beta channel", chain(onBeta, stable, stable), feat, version.Beta,
+			[]string{"", "", ""}, []bool{false, false, false}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ws, cfg, hist := build(t, fixture{mods: c.mods, commits: c.commits})
+			for i, m := range ComputeForced(ws, cfg, hist, c.channel, nil).Modules {
+				if m.Next != c.next[i] || m.Cascade != c.cascade[i] {
+					t.Errorf("%s: Next = %q, Cascade = %v, want %q and %v", m.Dir, m.Next, m.Cascade, c.next[i], c.cascade[i])
+				}
+			}
+		})
+	}
+}
+
+func TestComputeForcedMigratesWhenTheBetaEntersTheMajor(t *testing.T) {
+	breaking := []git.Commit{{SHA: "c1", Subject: "feat!: break", Files: []string{"libs/a/x.go"}}}
+	cases := []struct {
+		name, path, current, channel, next string
+		commits                            []git.Commit
+		want                               *MajorMigration
+	}{
+		{"the first beta of v2", "example.com/r/libs/a", "v1.2.0-beta.2", version.Beta, "v2.0.0-beta.1", breaking, &MajorMigration{From: 1, To: 2}},
+		{"the next beta of v2", "example.com/r/libs/a/v2", "v2.0.0-beta.1", version.Beta, "v2.0.0-beta.2", breaking, nil},
+		{"the promotion to v2", "example.com/r/libs/a/v2", "v2.0.0-beta.1", version.Stable, "v2.0.0", nil, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cfg := config.Config{Modules: []config.Module{{Path: "libs/a"}}}
+			ws, err := workspace.Load(fstest.MapFS{"libs/a/go.mod": {Data: []byte("module " + c.path + "\n\ngo 1.27.4\n")}}, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hist := history.History{Modules: []history.Module{{
+				Dir: "libs/a", Version: c.current, StableVersion: "v1.1.0", Commits: c.commits, SinceStable: breaking,
+			}}}
+			m := ComputeForced(*ws, cfg, hist, c.channel, nil).Modules[0]
+			if m.Next != c.next || !reflect.DeepEqual(m.MajorMigration, c.want) {
+				t.Errorf("Next = %q, MajorMigration = %+v, want %q and %+v", m.Next, m.MajorMigration, c.next, c.want)
+			}
+		})
 	}
 }

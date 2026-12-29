@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/pedromvgomes/toleo/internal/history"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/plan"
+	"github.com/pedromvgomes/toleo/internal/version"
 	"github.com/pedromvgomes/toleo/internal/workspace"
 )
 
@@ -44,7 +46,7 @@ const shortSHA = 7
 // The flags of "status".
 var (
 	// SinceFlag overrides where every module's history starts.
-	SinceFlag = spec.StringFlag("since", "count the commits after this revision for every module, instead of after each module's latest release")
+	SinceFlag = spec.StringFlag("since", "count the commits after this revision for every module, instead of after its latest release and its last stable version")
 	// VerboseFlag lists the commits of every changed module.
 	VerboseFlag = spec.BoolFlag("verbose", "list the commits of every changed module", spec.Shorthand("v"))
 )
@@ -71,9 +73,17 @@ type Module struct {
 	Distribution string `json:"distribution"`
 	// Current is the module's latest released version, empty when it has none.
 	Current string `json:"current"`
-	// Next is the version the module would release as, empty when it does not
-	// release.
+	// Stable is the module's last stable version, empty when it has none.
+	Stable string `json:"stable"`
+	// Next is the version a plain release would give the module, empty when it
+	// does not release.
 	Next string `json:"next"`
+	// NextBeta is the version a beta release would give the module, empty when
+	// it would not release in one.
+	NextBeta string `json:"next_beta"`
+	// Promotes is true when the module is on a beta, which a plain release
+	// makes stable.
+	Promotes bool `json:"promotes"`
 	// Bump is "none", "patch", "minor" or "major".
 	Bump string `json:"bump"`
 	// MajorMigration is set when the next release crosses into a major version
@@ -127,7 +137,9 @@ func Command() *spec.Command {
 		Summary: "Show what every module would release",
 		Description: "Show every module's latest version, the version it would release as and why:\n" +
 			"changed (commits of its own), cascade (a bump_on dependency releases),\n" +
-			"affected (a dependency changed but the module does not release) or clean.",
+			"affected (a dependency changed but the module does not release) or clean.\n" +
+			"A module on a beta also shows the version a plain release promotes it to,\n" +
+			"and --json gives its last stable version and its next beta.",
 		Flags: []spec.Flag{output.JSONFlag, SinceFlag, VerboseFlag},
 		Run: func(_ context.Context, inv *spec.Invocation) error {
 			p := output.PrinterFor(inv)
@@ -176,10 +188,11 @@ func build(fsys fs.FS, g git.Git, since string) (Result, error) {
 	if err != nil {
 		return Result{}, &output.Error{Code: CodeGit, Message: err.Error()}
 	}
-	return describe(ws, plan.Compute(*ws, cfg, hist)), nil
+	return describe(ws, plan.Compute(*ws, cfg, hist), plan.ComputeForced(*ws, cfg, hist, version.Beta, nil)), nil
 }
 
-// restart replaces the commits of every module of hist with those after since, which leave
+// restart replaces the commits of every module of hist, those since its latest release and
+// those since its last stable one, with those after since, which leave
 // out what a release wrote outside its modules as those of [history.Collect] do.
 func restart(g git.Git, hist history.History, since string) error {
 	for i, hm := range hist.Modules {
@@ -191,19 +204,20 @@ func restart(g git.Git, hist history.History, since string) error {
 		if err != nil {
 			return err
 		}
-		hist.Modules[i].Commits = cs
+		hist.Modules[i].Commits, hist.Modules[i].SinceStable = cs, slices.Clone(cs)
 	}
 	return history.LeaveOutReleaseWrites(g, &hist)
 }
 
-// describe returns the [Result] of p.
-func describe(ws *workspace.Workspace, p plan.Plan) Result {
+// describe returns the [Result] of p, the plan of a plain release, and beta, that of a
+// beta release of the same workspace and history.
+func describe(ws *workspace.Workspace, p, beta plan.Plan) Result {
 	byDir := map[string]*workspace.Module{}
 	for _, m := range ws.Modules {
 		byDir[m.Dir] = m
 	}
 	res := Result{Head: p.Head, Modules: []Module{}}
-	for _, pm := range p.Modules {
+	for i, pm := range p.Modules {
 		m := byDir[pm.Dir]
 		out := Module{
 			Path:         pm.Dir,
@@ -212,7 +226,10 @@ func describe(ws *workspace.Workspace, p plan.Plan) Result {
 			Language:     m.Config.Language,
 			Distribution: m.Config.Distribution,
 			Current:      pm.Current,
+			Stable:       pm.Stable,
 			Next:         pm.Next,
+			NextBeta:     beta.Modules[i].Next,
+			Promotes:     pm.Promotes,
 			Bump:         pm.Bump.String(),
 			Level:        pm.Level,
 			Changed:      pm.Changed,
@@ -233,10 +250,19 @@ func describe(ws *workspace.Workspace, p plan.Plan) Result {
 }
 
 // state says why a module releases, or that it does not: changed, cascade or
-// affected, the last two naming the modules behind it, or clean. A major
-// migration is appended.
+// affected, the last two naming the changed modules behind it, or clean. A module
+// on a beta says what it promotes to, after the reason when there is one, and a
+// major migration is appended.
 func (m Module) state() string {
 	s := m.reason()
+	if m.Promotes {
+		beta := "beta, promotes to " + m.Next
+		if s == "clean" {
+			s = beta
+		} else {
+			s += ", " + beta
+		}
+	}
 	if mm := m.MajorMigration; mm != nil {
 		s += fmt.Sprintf(", major migration v%d -> v%d", mm.From, mm.To)
 	}
@@ -247,6 +273,9 @@ func (m Module) reason() string {
 	switch {
 	case m.Changed:
 		return "changed"
+	case m.Cascade && len(m.AffectedBy) == 0:
+		// The dependency behind it releases only to be promoted.
+		return "cascade"
 	case m.Cascade:
 		return "cascade (" + strings.Join(m.AffectedBy, ", ") + ")"
 	case len(m.AffectedBy) > 0:

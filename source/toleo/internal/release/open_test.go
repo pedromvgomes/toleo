@@ -424,3 +424,11 @@ func TestOpenReportsAWorkspaceThatCannotBeReleasedBeforeResettingTheReleaseBranc
 		t.Errorf("resets %v, switches %v: the release branch was touched", g.ResetBranches, g.Switches)
 	}
 }
+
+func TestAnUnknownDefaultBranchNamesNoBranch(t *testing.T) {
+	g := gittest.NewFake()
+	g.SetDefaultBranch("")
+	if got, err := defaultBranch(g, ""); got != "" || stepOf(err) != StepBase {
+		t.Errorf("defaultBranch = %q, %v, want no branch and step %s", got, err, StepBase)
+	}
+}

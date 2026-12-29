@@ -26,6 +26,7 @@ import (
 	"github.com/pedromvgomes/toleo/internal/language"
 	"github.com/pedromvgomes/toleo/internal/output"
 	"github.com/pedromvgomes/toleo/internal/plan"
+	"github.com/pedromvgomes/toleo/internal/version"
 	"github.com/pedromvgomes/toleo/internal/workspace"
 )
 
@@ -55,8 +56,8 @@ type Result struct {
 	Requires []Require `json:"requires"`
 	// Modules are ordered by directory.
 	Modules []Module `json:"modules"`
-	// Order is the dependency levels of the modules a release would tag: those
-	// that changed or cascade. Levels with no such module are left out.
+	// Order is the dependency levels of the modules a plain release would tag: those
+	// that changed, cascade or are promoted from a beta. Levels with no such module are left out.
 	Order [][]string `json:"order"`
 	// OK is true when there is no violation and every require is resolved.
 	OK bool `json:"ok"`
@@ -290,12 +291,11 @@ func changedSince(g git.Git, head string, hm history.Module) (changed bool, err 
 	return now != then, nil
 }
 
-// order is the dependency levels restricted to the modules p marks changed or
-// cascading, without the levels that leave empty.
+// order is the dependency levels restricted to the modules that release in p, without the levels that leave empty.
 func order(levels [][]*workspace.Module, p plan.Plan) [][]string {
 	releasing := map[string]bool{}
 	for _, pm := range p.Modules {
-		releasing[pm.Dir] = pm.Changed || pm.Cascade
+		releasing[pm.Dir] = pm.Bump != version.None
 	}
 	out := [][]string{}
 	for _, level := range levels {

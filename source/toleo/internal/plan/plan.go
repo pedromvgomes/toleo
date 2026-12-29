@@ -4,6 +4,7 @@
 package plan
 
 import (
+	"cmp"
 	"path"
 	"slices"
 	"strconv"
@@ -44,26 +45,45 @@ type Module struct {
 	Dir string
 	// Current is the module's latest released version, empty when it has none.
 	Current string
+	// Stable is the module's last stable version, empty when it has none. It equals Current
+	// unless the module is on a beta, that is, Current has a pre-release suffix.
+	Stable string
+	// Taken holds the versions the module's tags already name, those Current leaves out
+	// included: see [history.Module].
+	Taken []string
 	// Commits are the commits since Current that touch a file the module owns, newest
 	// first, in the order the history lists them.
 	Commits []git.Commit
-	// Changed is true when the module has commits of its own.
+	// SinceStable are the commits since Stable that touch a file the module owns, in the
+	// order of Commits.
+	SinceStable []git.Commit
+	// Changed is true when Commits is not empty.
 	Changed bool
 	// AffectedBy lists the changed modules the module reaches through any chain of
 	// requires, sorted by directory. A module can be affected without releasing: only
-	// its own commits, Cascade and Forced make it release.
+	// its own commits, Cascade, Forced and Promotes make it release.
 	AffectedBy []string
 	// Cascade is true when a dependency the module's bump_on names releases in this plan,
-	// whether that dependency changed, cascaded or was forced itself.
+	// whether that dependency changed, cascaded, was forced or is promoted itself.
 	Cascade bool
 	// Forced is true when the module was named to release whether or not it changed.
 	Forced bool
-	// Bump is the suggested bump: the one the module's commits call for, at least Patch
-	// under Cascade or Forced, and None when the module does not release.
+	// Promotes is true when the module is on a beta and the plan is for the stable channel,
+	// which releases it as stable whether or not it changed.
+	Promotes bool
+	// Bump is the largest bump the commits in SinceStable call for, at least Patch, and None
+	// when the module does not release.
 	Bump version.Bump
-	// Next is the version the module would release as, empty when Bump is None. An
-	// untagged module releases as its initial_version. Next is also empty when Current is
-	// not a valid version, which no history of release tags reports.
+	// Target is the stable version the module leads to, whether or not it releases: Stable
+	// moved by the bump of SinceStable, at least a patch, and never below the core of
+	// Current. A module with no stable version leads to its initial_version, with the same
+	// floor; one never released leads to it as configured, a pre-release suffix included.
+	// Target is empty when Stable is not a valid version, which no history of release tags
+	// reports.
+	Target string
+	// Next is the version the module would release as, empty when Bump is None: Target in
+	// the stable channel, taken or not, and the next free pre-release of Target in the beta
+	// channel or when Target is itself a pre-release.
 	Next string
 	// MajorMigration is set when Next has a major version of 2 or more that differs from
 	// the module path's major; it is nil otherwise.
@@ -73,7 +93,8 @@ type Module struct {
 	Level int
 }
 
-// Compute builds the plan for every module in ws.
+// Compute builds the plan of a plain release, one in the stable channel that forces nothing,
+// for every module in ws.
 //
 // A commit counts for a module when one of the files it touches belongs to the module. A
 // file belongs to the innermost directory containing it among the workspace modules and the
@@ -87,14 +108,14 @@ type Module struct {
 // Go modules nested in a module directory that are neither workspace modules nor excluded
 // are not visible from these values; their files count for the enclosing module.
 func Compute(ws workspace.Workspace, cfg config.Config, hist history.History) Plan {
-	return ComputeForced(ws, cfg, hist, nil)
+	return ComputeForced(ws, cfg, hist, version.Stable, nil)
 }
 
-// ComputeForced is [Compute] with the modules in forced, named by directory, released whether
-// or not they changed: each releases as at least a patch, and counts as a releasing
+// ComputeForced is [Compute] for channel, [version.Stable] or [version.Beta], with the modules
+// in forced, named by directory, released whether or not they changed: each releases as at least a patch, and counts as a releasing
 // dependency for the modules whose bump_on names it. A directory that is not a workspace
 // module is ignored.
-func ComputeForced(ws workspace.Workspace, cfg config.Config, hist history.History, forced []string) Plan {
+func ComputeForced(ws workspace.Workspace, cfg config.Config, hist history.History, channel string, forced []string) Plan {
 	modules := slices.Clone(ws.Modules)
 	slices.SortFunc(modules, func(a, b *workspace.Module) int { return strings.Compare(a.Dir, b.Dir) })
 
@@ -111,11 +132,15 @@ func ComputeForced(ws workspace.Workspace, cfg config.Config, hist history.Histo
 	entries := map[*workspace.Module]*Module{}
 	for _, m := range modules {
 		hm := byDir[m.Dir]
-		e := &Module{Dir: m.Dir, Current: hm.Version, Level: -1}
-		for _, c := range hm.Commits {
-			if touches(c, m.Dir, owners) {
-				e.Commits = append(e.Commits, c)
-			}
+		e := &Module{
+			Dir:         m.Dir,
+			Current:     hm.Version,
+			Stable:      hm.StableVersion,
+			Taken:       hm.Taken,
+			Commits:     owned(hm.Commits, m.Dir, owners),
+			SinceStable: owned(hm.SinceStable, m.Dir, owners),
+			Promotes:    channel == version.Stable && version.Channel(hm.Version) == version.Beta,
+			Level:       -1,
 		}
 		e.Changed = len(e.Commits) > 0
 		e.Forced = forcedDirs[m.Dir]
@@ -144,12 +169,23 @@ func ComputeForced(ws workspace.Workspace, cfg config.Config, hist history.Histo
 	p := Plan{Head: hist.Head}
 	for _, m := range modules {
 		e := entries[m]
-		e.Bump = suggest(e)
-		e.Next = next(e, m, cfg)
+		bump := max(suggest(e.SinceStable), version.Patch)
+		e.Target = target(e, bump, cmp.Or(m.Config.InitialVersion, cfg.Defaults.InitialVersion))
+		if e.releases() {
+			e.Bump, e.Next = bump, e.Target
+			if e.Target != "" && (channel == version.Beta || version.Channel(e.Target) == version.Beta) {
+				e.Next = version.NextBeta(e.Current, e.Target, e.Taken)
+			}
+		}
 		e.MajorMigration = migration(e.Next, m.Major())
 		p.Modules = append(p.Modules, *e)
 	}
 	return p
+}
+
+// releases reports whether the module releases in the plan.
+func (m *Module) releases() bool {
+	return m.Changed || m.Cascade || m.Forced || m.Promotes
 }
 
 // cascade marks every module that a bump_on dependency's release forces to release. It
@@ -162,7 +198,7 @@ func cascade(ws *workspace.Workspace, modules []*workspace.Module, entries map[*
 				continue
 			}
 			for _, dep := range ws.BumpOn(m) {
-				if d := entries[dep]; d.Changed || d.Cascade || d.Forced {
+				if entries[dep].releases() {
 					entries[m].Cascade = true
 					marked = true
 					break
@@ -172,34 +208,28 @@ func cascade(ws *workspace.Workspace, modules []*workspace.Module, entries map[*
 	}
 }
 
-func suggest(e *Module) version.Bump {
-	msgs := make([]commits.Message, len(e.Commits))
-	for i, c := range e.Commits {
+// suggest returns the largest bump the commits cs call for.
+func suggest(cs []git.Commit) version.Bump {
+	msgs := make([]commits.Message, len(cs))
+	for i, c := range cs {
 		msgs[i] = commits.Parse(c.Subject, c.Body)
 	}
-	b := version.Suggest(msgs)
-	if e.Cascade || e.Forced {
-		b = max(b, version.Patch)
-	}
-	return b
+	return version.Suggest(msgs)
 }
 
-func next(e *Module, m *workspace.Module, cfg config.Config) string {
-	if e.Bump == version.None {
-		return ""
-	}
-	if e.Current == "" {
-		initial := m.Config.InitialVersion
-		if initial == "" {
-			initial = cfg.Defaults.InitialVersion
-		}
+// target returns the Target of e, whose commits since its last stable version call for bump
+// and whose configured initial version is initial, empty for the default one.
+func target(e *Module, bump version.Bump, initial string) string {
+	floor := version.Core(e.Current)
+	switch {
+	case e.Stable != "":
+		// An invalid Stable leaves the target empty.
+		v, _ := version.Target(e.Stable, floor, bump)
+		return v
+	case e.Current == "":
 		return version.Initial(initial)
 	}
-	v, err := version.Next(e.Current, e.Bump)
-	if err != nil {
-		return ""
-	}
-	return v
+	return slices.MaxFunc([]string{version.Core(version.Initial(initial)), floor}, semver.Compare)
 }
 
 // migration reports the major migration of releasing next from a module name that pins
@@ -226,6 +256,17 @@ func ownerDirs(modules []*workspace.Module, exclude []string) []string {
 		dirs = append(dirs, path.Clean(e))
 	}
 	return dirs
+}
+
+// owned returns the commits among cs that touch a file whose owner is dir.
+func owned(cs []git.Commit, dir string, owners []string) []git.Commit {
+	var out []git.Commit
+	for _, c := range cs {
+		if touches(c, dir, owners) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // touches reports whether c touches a file whose owner is dir.

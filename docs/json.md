@@ -129,14 +129,17 @@ Each module:
 | `language` | string | The module's language. |
 | `distribution` | string | How the module's releases reach their consumers. |
 | `current` | string | The latest released version, empty when there is none. |
-| `next` | string | The version the module would release as, empty when it does not release. |
+| `stable` | string | The last stable version, empty when there is none. It differs from `current` when the module is on a beta. |
+| `next` | string | The version a plain `toleo release` would give the module, empty when it does not release. For a module on a beta it is the version the beta is promoted to. |
+| `next_beta` | string | The version `toleo release --beta` would give the module, empty when it would not release. |
+| `promotes` | boolean | The module is on a beta, which a plain release makes stable. |
 | `bump` | string | `none`, `patch`, `minor` or `major`. |
 | `major_migration` | object or `null` | Set when `next` enters a major the module path does not carry: `from` (integer, the path's major, 1 without a suffix) and `to` (integer). |
 | `level` | integer | The dependency level, `-1` when a dependency cycle leaves the workspace without levels. |
-| `changed` | boolean | The module has commits of its own. |
+| `changed` | boolean | The module has commits of its own since its latest release. |
 | `cascade` | boolean | A `bump_on` dependency's release forces a release. |
-| `affected_by` | list of string | The changed modules the module reaches through requires. |
-| `commits` | list of commit | The module's own commits, newest first. |
+| `affected_by` | list of string | The changed modules the module reaches through requires. It names every changed one, whether or not it causes a `cascade`: a `cascade` that a promotion causes has the promoted module's name only when that module changed too. |
+| `commits` | list of commit | The module's own commits since its latest release, newest first. |
 
 Each commit: `sha`, `subject`, `type` (the Conventional Commit type, empty when the subject is not
 conventional) and `breaking` (boolean).
@@ -183,7 +186,7 @@ Error codes: `config`, `workspace`, `git`, `failed`.
 | `violations` | list of violation | Guardrail violations at HEAD, sorted by module. |
 | `requires` | list of require | Every require of a workspace module on another. |
 | `modules` | list of module | Ordered by directory. |
-| `order` | list of list of string | The dependency levels a release would tag, leaving out levels with no changed or cascading module. |
+| `order` | list of list of string | The dependency levels a release would tag, leaving out levels with no changed, cascading or promoted module. |
 | `ok` | boolean | True when there is no violation and every require is resolved. |
 
 A violation has `id` (the guardrail id), `module` (the directory) and `detail`. A require has
@@ -234,7 +237,7 @@ Error codes: `usage`, `guard`, `force` (`--force` names a module that is not in 
 | `head` | string | The SHA the release is prepared at. |
 | `dry_run` | boolean | True when nothing was written. |
 | `releases` | list of release | Ordered by level, then directory. Empty when nothing releases. |
-| `skipped` | list of skip | The modules that changed or that a `bump_on` dependency's release cascades to, and that do not release, ordered by directory. |
+| `skipped` | list of skip | The modules that changed, that a `bump_on` dependency's release cascades to, or that are on a beta in a run without `--beta`, and that do not release, ordered by directory. |
 | `unreleased_dependents` | list of dependent | The direct dependents of a forced module that do not release with it, so they still require the version it replaces. Empty when there are none. |
 | `updated_ranges` | list of dependent | The requirements, of workspace packages that are not TypeScript modules and whose `package.json` git tracks, that exclude a released version: their ranges are updated and the packages are not released. Empty when there are none. |
 | `unmet_requirements` | list of dependent | The requirements, of installed packages and local `file:` directories of an npm workspace, that held what they resolved to and that the release leaves on a [version they exclude](versioning.md#installed-packages-that-exclude-the-new-version). Empty when there are none. |
@@ -251,11 +254,11 @@ Each release:
 | `path` | string | The module's directory. |
 | `module` | string | The module path it publishes under: the new path of a migrated module. |
 | `migrated_from` | string | The module path before a major migration. Absent for any other release. |
-| `previous` | string | The previous version. |
+| `previous` | string | The latest released version, a beta included. |
 | `version` | string | The version being released. |
 | `level` | integer | The dependency level. |
 | `tree` | string | The git tree hash of the module directory in the release commit. |
-| `reason` | string | `changed`, `cascade`, `override` for a module released only because it was forced with `--force`, or `joined` for a module released only because a requirement of its excludes a sibling's new version. More values may appear without a `schema` bump. |
+| `reason` | string | `changed`, `cascade`, `promotion` for a module released only to make its beta stable, `override` for a module released only because it was forced with `--force`, or for a module on a beta given another pre-release without changes, or `joined` for a module released only because a requirement of its excludes a sibling's new version. More values may appear without a `schema` bump. |
 | `notes` | string | The release notes. |
 | `joined` | list of dependent | The requirements that make the module [join the release](versioning.md#joining-a-release). Empty when there are none. |
 
