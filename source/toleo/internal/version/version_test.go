@@ -269,6 +269,8 @@ func TestTargetIsNeverBelowTheFloor(t *testing.T) {
 		{"v1.1.0", "v1.2.0", Minor, "v1.2.0"},
 		{"v1.1.0", "v1.2.0", Major, "v2.0.0"},
 		{"v0.9.0", "v1.0.0", Major, "v1.0.0"},
+		{"v1.1.0", "", Patch, "v1.1.1"},
+		{"v1.1.0", "garbage", Patch, "v1.1.1"},
 	} {
 		if got, err := Target(c.stable, c.floor, c.bump); err != nil || got != c.want {
 			t.Errorf("Target(%q, %q, %v) = %q, %v, want %q", c.stable, c.floor, c.bump, got, err, c.want)

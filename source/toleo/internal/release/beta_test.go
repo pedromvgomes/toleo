@@ -9,6 +9,7 @@ import (
 
 	"github.com/pedromvgomes/toleo/internal/config"
 	"github.com/pedromvgomes/toleo/internal/git/gittest"
+	"github.com/pedromvgomes/toleo/internal/plan"
 	"github.com/pedromvgomes/toleo/internal/planfile"
 	"github.com/pedromvgomes/toleo/internal/platform/githubactions"
 	"github.com/pedromvgomes/toleo/internal/workspace"
@@ -327,4 +328,14 @@ func mustWorkspace(t *testing.T) *workspace.Workspace {
 		t.Fatal(err)
 	}
 	return ws
+}
+
+func TestABetaDecisionOnAStableVersionReleasesNothing(t *testing.T) {
+	d := newDecider(deps(workspaceFiles(), tagged(), versions(map[string]string{"libs/d": "v0.2.0"}), &writes{}),
+		config.Config{}, mustWorkspace(t))
+	d.beta = true
+	_, ok, err := d.decide(plan.Module{Dir: "libs/d", Current: "v0.1.0", Target: "v0.1.1", Changed: true}, nil)
+	if ok || stepOf(err) != CodeUsage {
+		t.Errorf("decide = %v, %v, want false and step %s", ok, err, CodeUsage)
+	}
 }

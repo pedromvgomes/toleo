@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -135,10 +136,11 @@ func Core(v string) string {
 // own core, which exceeds what b gives when its version was typed or came from a migration.
 func Target(stable, floor string, b Bump) (string, error) {
 	next, err := Next(stable, b)
-	if err == nil && semver.Compare(floor, next) > 0 {
-		return floor, nil
+	if err != nil {
+		return "", err
 	}
-	return next, err
+	// An empty or invalid floor orders below every version.
+	return slices.MaxFunc([]string{next, floor}, semver.Compare), nil
 }
 
 // NextBeta returns the pre-release of target, a valid version, that follows latest, the latest
