@@ -1,17 +1,276 @@
 {
   "branch": "claude/epic-einstein-kdzyxg",
   "created": "2026-12-29T00:57:59Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "5c543bd49d902a1aefd8d14a2df6fdc16dd7a2bb",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/git/exec.go:119",
+        "source/toleo/internal/history/history.go:200-215"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 137,
+        "failure_scenario": "On main, libs/a is tagged v1.2.0, then a feat is released as v1.3.0-beta.1. A maintainer checks out release/1.2, which branched before the feat, commits a fix to libs/b, and runs `toleo release --base release/1.2 --yes`. checkBase (release/open.go:171) accepts any checked-out, up-to-date base. git.Exec.Tags (git/exec.go:118) runs `git tag --list` without `--merged`, so libs/a has Version v1.3.0-beta.1. It has no commits on this branch, but Promotes is true because the channel is stable. libs/a becomes a preselected candidate and is planned as v1.3.0 from the old tree, without the feat. Without the promotion rule, the unchanged libs/a would not release at all.",
+        "fingerprint": "8b320059ac28",
+        "issue": "Promotion is decided only from the highest tag of the module anywhere in the repository. It never checks that the beta's commit is in the history being released. A plain release from a maintenance branch (`--base`) therefore promotes betas made on the default branch. It plans a stable version whose tree does not hold the beta's code, while the reasons and notes claim it promotes that beta. A published stable version is immutable, so the wrong content cannot be repaired under that version.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/plan/plan.go",
+        "reviewed_head": "8b2b67e9896233480717a3b3130d350e72f4621c",
+        "roots": [
+          5080578710
+        ],
+        "severity": "RED",
+        "start_line": 137,
+        "suggestion": "Promote only when the beta's tagged commit is an ancestor of the head being released. For example, record in history whether Latest.Commit is reachable from head (git.Git already has IsAncestor) and require it for Promotes. Alternatively, limit promotion to runs from the default branch until versions are computed from the base's own tags, as ADR 0034 describes."
+      },
+      "fingerprint": "8b320059ac28",
+      "fix_files": [
+        "source/toleo/internal/history/history.go",
+        "source/toleo/internal/history/history_test.go",
+        "docs/versioning.md",
+        ".agentic-toolkit/repo.md"
+      ],
+      "gap_because": null,
+      "harm": "data",
+      "issue": null,
+      "line": 137,
+      "loses": "Consumers get an immutable stable version without the beta's changes it claims to make final",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/toleo/internal/plan/plan.go",
+      "reachable_by": "docs/commands.md:203",
+      "reason": "tags are listed repository-wide, so a release from another base took a beta it does not contain as the latest release, promoted it and based versions and notes on it. history now ignores a pre-release whose commit is not in the history of head, which also covers a changed module on that branch, as a check on promotion alone would not",
+      "risk": null,
+      "severity": "RED",
+      "test": "TestCollectIgnoresABetaWhoseCommitIsNotInTheHistoryOfHead",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:test-coverage",
+      "commit": "0fb417deb9242e6c7ddbee4b938e3e0ce0b9809b",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/release/write.go:186-191"
+      ],
+      "finding": {
+        "category": "correctness:test-coverage",
+        "end_line": 140,
+        "failure_scenario": "Someone changes the release Writer or Prepare so that a promotion drops or replaces the `## v1.2.0-beta.N` sections when it writes CHANGELOG.md. This test still passes, because it calls neither Prepare nor the Writer, and the loss of changelog history ships unnoticed.",
+        "fingerprint": "250ff07d7679",
+        "issue": "The test is named for the promotion behaviour but never performs a promotion. It calls the existing notes.Prepend helper three times on literal sections. It passes whether or not the release code keeps the beta sections in CHANGELOG.md, so the documented guarantee that they stay has no test through the release path here.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/release/beta_test.go",
+        "reviewed_head": "8b2b67e9896233480717a3b3130d350e72f4621c",
+        "roots": [
+          5080578715
+        ],
+        "severity": "AMBER",
+        "start_line": 132,
+        "suggestion": "Run a `--beta` release and then a plain release through the command or the Writer on a gittest repository, and assert that the resulting CHANGELOG.md holds both the stable and the beta sections."
+      },
+      "fingerprint": "250ff07d7679",
+      "fix_files": [
+        "source/toleo/internal/release/beta_test.go"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 132,
+      "loses": "Maintainers lose the protection the test's name promises",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/toleo/internal/release/beta_test.go",
+      "reachable_by": "source/toleo/internal/release/beta_test.go:173",
+      "reason": "the test called notes.Prepend on literals and never the release path",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestAPromotionKeepsTheBetaSectionsOfTheChangelog",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/release/command.go:284-290",
+        "docs/commands.md:156-157",
+        "source/toleo/internal/publish/publish.go:164-172",
+        "source/toleo/internal/publish/publish.go:194-196",
+        ".github/workflows/toleo.yml:112"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 283,
+        "failure_scenario": "A maintainer has feature/x checked out and runs `toleo release --beta --no-pr --yes`. `base` is empty, so checkBetaBase is skipped, and the NoPR path calls Prepare directly. The changelogs, manifests and a v1.2.0-beta.1 plan are written from feature/x. `--beta --base main --no-pr` on feature/x also passes, because \"main\" equals the default branch and the current branch is never compared. The new tests cover only `--base old`, so they do not catch this.",
+        "fingerprint": "f3a3900febfe",
+        "issue": "The default-branch rule for betas compares only the text of `--base` with the default branch. It never looks at the checked-out branch. With `--no-pr`, checkBase does not run either, so a beta can be prepared from any branch. docs/versioning.md says \"Betas are released from the default branch only\". The person running it gets a beta plan built from unmerged or old code, with no warning.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/release/command.go",
+        "reviewed_head": "8b2b67e9896233480717a3b3130d350e72f4621c",
+        "roots": [
+          5080578718
+        ],
+        "severity": "AMBER",
+        "start_line": 279,
+        "suggestion": "For `--beta --no-pr`, also compare git.CurrentBranch with the default branch and refuse a mismatch with the same `usage` error. If `--no-pr` is meant to be exempt, say so in docs/versioning.md and docs/commands.md."
+      },
+      "fingerprint": "f3a3900febfe",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 279,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "The path makes no commit, push, tag or pull request, and every way its output becomes a tag goes through publish's branch and tree checks. The outcome is uncommitted files on the branch the caller chose, so nobody loses anything; comparing the checked-out branch would also refuse a caller who prepares the release on a branch of their own.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "source/toleo/internal/release/command.go",
+      "reachable_by": null,
+      "reason": "--no-pr writes files to the caller's working tree and leaves the commit to them. publish refuses a release commit that the branch, main by default, does not reach, and a pending module whose tree differs from the plan, and the generated workflow passes the default branch. The documented refusal is of a --base naming another branch, which is enforced in both modes",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "833cfd2a11823c85521fd2752b7a6cbcf9213248",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/release/prepare.go:727-735",
+        "source/toleo/internal/prompt/scripted.go:61-64"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 665,
+        "failure_scenario": "libs/d is on v0.2.0-beta.1 with no commits since. The user runs `toleo release --bump libs/d=v0.2.0-rc.1 --yes`, which a plain run allows (TestNotesCoverTheCommitsOfTheirChannel covers a typed rc on a plain run, but only for a changed module). decide sets Reason to promotion, v is v0.2.0-rc.1, and `listed` becomes the empty pm.Commits. The plan records `reason: promotion` for a pre-release, and the changelog section is only a heading. Adding `--force libs/d` gives the same result, because the `Forced release; no changes since` line is skipped for any module with Promotes set.",
+        "fingerprint": "9b4ac15ea096",
+        "issue": "The reason `promotion` is chosen before the version is confirmed and is not revised when the confirmed version is a pre-release. The plan, the JSON and the pull request then record a promotion for a module that stays on a beta. docs/json.md defines the reason as \"released only to make its beta stable\". In the same case the release notes come out empty: the commit list is empty, the `Promotes` line needs a stable version, and the `Forced release` line is suppressed by `!pm.Promotes`.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/release/prepare.go",
+        "reviewed_head": "8b2b67e9896233480717a3b3130d350e72f4621c",
+        "roots": [
+          5080578720
+        ],
+        "severity": "AMBER",
+        "start_line": 664,
+        "suggestion": "Settle the reason and the fallback note after ConfirmVersion. Treat the release as a promotion only when version.Channel(v) is Stable; otherwise use `override` or `joined` as applicable. For an unchanged module moved to another pre-release, write a line saying there are no changes since pm.Current."
+      },
+      "fingerprint": "9b4ac15ea096",
+      "fix_files": [
+        "source/toleo/internal/release/prepare.go",
+        "source/toleo/internal/release/command.go",
+        "source/toleo/internal/planfile/planfile.go",
+        "source/toleo/internal/release/beta_test.go",
+        "docs/json.md"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 664,
+      "loses": "Readers of the changelog and Release get an empty section, and consumers of the plan are told a beta was made stable when it was not",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/toleo/internal/release/prepare.go",
+      "reachable_by": "docs/versioning.md:35",
+      "reason": "the reason was settled before the version was confirmed, and the empty-section fallback applied to stable versions only",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestAnUnchangedBetaGivenAnotherPreReleaseIsAnOverride",
+      "tracked": null
+    },
+    {
+      "category": "correctness:documentation",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "61bd9beb39b7",
+      "fix_files": [],
+      "line": 1,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 1,
+      "path": "docs/versioning.md",
+      "reason": "",
+      "severity": "GREEN"
+    }
+  ],
   "max": 5,
-  "open": {
-    "head": "8b2b67e9896233480717a3b3130d350e72f4621c",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-29T00:57:59Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "931241a060dae7d766b72c1b089dd58e3af2f3ba",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [
+        "5c543bd49d902a1aefd8d14a2df6fdc16dd7a2bb",
+        "833cfd2a11823c85521fd2752b7a6cbcf9213248",
+        "0fb417deb9242e6c7ddbee4b938e3e0ce0b9809b",
+        "e9c90b03c7d415aad5e95c8cef01f762304c7d1f"
+      ],
+      "fingerprints": [
+        "250ff07d7679",
+        "8b320059ac28",
+        "9b4ac15ea096",
+        "f3a3900febfe"
+      ],
+      "head_after": "e9c90b03c7d415aad5e95c8cef01f762304c7d1f",
+      "head_before": "8b2b67e9896233480717a3b3130d350e72f4621c",
+      "other_commits": [
+        {
+          "commit": "e9c90b03c7d415aad5e95c8cef01f762304c7d1f",
+          "reason": "kills the mutants lydite reported"
+        }
+      ],
+      "pass": 1,
+      "recorded": "2026-12-29T01:09:05Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
