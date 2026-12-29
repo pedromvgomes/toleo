@@ -616,16 +616,97 @@
       "path": "source/toleo/internal/statuscmd/status.go",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:documentation",
+      "commit": "3b877b7a2303265d2e202cabe43a0b3f72297c7a",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/history/history.go:228-237",
+        "source/toleo/internal/history/history_test.go:908-936",
+        ".agentic-toolkit/memory/candidates/20261227-since-stable-includes-release-commits.md:14"
+      ],
+      "finding": {
+        "category": "correctness:documentation",
+        "end_line": 14,
+        "failure_scenario": "v1.0.0 is on main. main then gets a feat and a beta release commit tagged a/v1.0.1-beta.1. A branch from v1.0.0 releases a/v1.0.1 stable. On main, Latest is v1.0.1, so `Commits` is `v1.0.1..main`, which contains the beta's release commit. TestCollectLeavesABetaReleaseCommitOutUnderAHigherStableTagOutsideHead (history_test.go) covers exactly this. A maintainer or agent who trusts the note and restricts the filter to SinceStable makes that release commit count as a change and appear in the notes under Other. No runtime trigger: the harm comes through the reader of the note.",
+        "fingerprint": "35c133ae5b3d",
+        "issue": "The rewritten memory note says `Commits` needs no beta-release-commit filter. The code in the same change does filter `Commits` (history.go:235 calls the filtering closure `commits`), and that filter is needed. When a higher stable tag sits outside the head's history, `Commits` starts at a tag that does not reach the beta's release commit. The note states the opposite of a rule the code depends on, and agents load it as repository knowledge. .agentic-toolkit/repo.md:139 repeats half of this by naming only `SinceStable`.",
+        "origin": "introduced",
+        "path": ".agentic-toolkit/memory/candidates/20261227-since-stable-includes-release-commits.md",
+        "reviewed_head": "a7419da86db4d9941fa09e8ed4e37598ca6289d5",
+        "roots": [
+          5080917133
+        ],
+        "severity": "AMBER",
+        "start_line": 14,
+        "suggestion": "Say that the filter applies to both lists, and that `Commits` needs it when the latest release is a stable tag outside the head's history. Correct the matching sentence in .agentic-toolkit/repo.md and the note's `about` line."
+      },
+      "fingerprint": "35c133ae5b3d",
+      "fix_files": [
+        ".agentic-toolkit/memory/candidates/20261227-since-stable-includes-release-commits.md",
+        ".agentic-toolkit/repo.md"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 14,
+      "loses": "Maintainers and agents who read the note are told the opposite of the rule the code depends on",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 4,
+      "path": ".agentic-toolkit/memory/candidates/20261227-since-stable-includes-release-commits.md",
+      "reachable_by": ".agentic-toolkit/memory/candidates/20261227-since-stable-includes-release-commits.md:14",
+      "reason": "the note said Commits needs no filter for a beta's own release commit, while the code filters both lists and needs to",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "none: documentation only; TestCollectLeavesABetaReleaseCommitOutUnderAHigherStableTagOutsideHead already holds the rule the note states",
+      "tracked": null
+    },
+    {
+      "category": "performance",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "76c997876e8f",
+      "fix_files": [],
+      "line": 311,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 4,
+      "path": "source/toleo/internal/history/history.go",
+      "reason": "",
+      "severity": "GREEN"
+    },
+    {
+      "category": "correctness",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "49a9b53bc8bf",
+      "fix_files": [],
+      "line": 207,
+      "origin": "preexisting",
+      "outcome": "left",
+      "pass": 4,
+      "path": "source/toleo/internal/statuscmd/status.go",
+      "reason": "",
+      "severity": "GREEN"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "a7419da86db4d9941fa09e8ed4e37598ca6289d5",
-    "pass": 4,
-    "review_base": "7a5ac1151fff310ae1bd804e407762855c4cdb82",
-    "started": "2026-12-29T01:46:23Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "931241a060dae7d766b72c1b089dd58e3af2f3ba",
   "phase": "pr",
   "steps": [
@@ -701,6 +782,21 @@
       ],
       "pass": 3,
       "recorded": "2026-12-29T01:46:11Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "3b877b7a2303265d2e202cabe43a0b3f72297c7a"
+      ],
+      "fingerprints": [
+        "35c133ae5b3d"
+      ],
+      "head_after": "3b877b7a2303265d2e202cabe43a0b3f72297c7a",
+      "head_before": "a7419da86db4d9941fa09e8ed4e37598ca6289d5",
+      "pass": 4,
+      "recorded": "2026-12-29T01:51:42Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
