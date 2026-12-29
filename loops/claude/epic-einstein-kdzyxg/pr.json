@@ -295,9 +295,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "performance",
+      "check_reason": "latestAt stops at the first stable version and at the first pre-release head contains, so the cost is bounded by the betas above the module's highest stable tag; every command calls history.Collect once. The reported counts need 30 to 100 unpromoted betas in each of 20 to 40 modules, which nothing in the docs or code shows. Only run time changes, not the result. Judged from the code, not measured.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/toleo/internal/history/history.go:300-315",
@@ -819,13 +820,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "f8c9107490846f39a625e5eec9991b80d24eb99a",
-    "pass": 5,
-    "review_base": null,
-    "started": "2026-12-29T02:04:30Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "931241a060dae7d766b72c1b089dd58e3af2f3ba",
   "phase": "pr",
   "steps": [
@@ -932,6 +927,19 @@
       "pass": 5,
       "recorded": "2026-12-29T02:04:21Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "76c997876e8f"
+      ],
+      "head_after": "f8c9107490846f39a625e5eec9991b80d24eb99a",
+      "head_before": "f8c9107490846f39a625e5eec9991b80d24eb99a",
+      "pass": 5,
+      "recorded": "2026-12-29T02:05:09Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
