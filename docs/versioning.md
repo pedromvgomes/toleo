@@ -93,7 +93,8 @@ gives the next beta under `--beta`: on `v1.2.0-beta.2` after `v1.1.0`, `patch` a
 `usage`.
 
 Betas are released from the default branch only: `--beta` with a `--base` naming another is refused
-with the code `usage`. The release pipeline also needs a
+with the code `usage`, and so is `--beta --no-pr` while another branch is checked out. The release
+pipeline also needs a
 [ship workflow that handles channels](ci.md#moving-a-ship-workflow-from-contract-2-to-3). Betas and
 stable releases share the release branch, so a run of one replaces the open pull request of the
 other.

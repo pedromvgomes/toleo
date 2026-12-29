@@ -170,7 +170,7 @@ func checkWorkspace(fsys fs.FS, cfg config.Config, force []string) error {
 // empty, once it is checked out and matches its remote-tracking branch.
 func checkBase(g git.Git, base string) (string, error) {
 	if base == "" {
-		b, err := defaultBranch(g)
+		b, err := defaultBranch(g, "pass --base, or ")
 		if err != nil {
 			return "", err
 		}
@@ -206,24 +206,37 @@ func checkBase(g git.Git, base string) (string, error) {
 	return base, nil
 }
 
-// defaultBranch returns the default branch of [Remote].
-func defaultBranch(g git.Git) (string, error) {
+// defaultBranch returns the default branch of [Remote]. The error for an unknown one puts
+// advice before the git command that records it.
+func defaultBranch(g git.Git, advice string) (string, error) {
 	b, err := g.DefaultBranch(Remote)
 	if err != nil {
 		return "", &Error{Step: StepBase, Err: fmt.Errorf(
-			"the default branch of %s is unknown: pass --base, or run `git remote set-head %s --auto`: %w", Remote, Remote, err)}
+			"the default branch of %s is unknown: %srun `git remote set-head %s --auto`: %w", Remote, advice, Remote, err)}
 	}
 	return b, nil
 }
 
 // checkBetaBase refuses a beta release from a base other than the default branch of [Remote].
-func checkBetaBase(g git.Git, base string) error {
-	def, err := defaultBranch(g)
+// An empty base is the default branch. With inPlace, the release is written on the checked-out
+// branch, which has to be the default branch too.
+func checkBetaBase(g git.Git, base string, inPlace bool) error {
+	def, err := defaultBranch(g, "")
 	if err != nil {
 		return err
 	}
-	if base != def {
+	if base != "" && base != def {
 		return &Error{Step: CodeUsage, Err: fmt.Errorf("--beta releases from the default branch %s only, not from --base %s", def, base)}
+	}
+	if !inPlace {
+		return nil
+	}
+	current, err := g.CurrentBranch()
+	if err != nil {
+		return &Error{Step: StepGit, Err: err}
+	}
+	if current != def {
+		return &Error{Step: CodeUsage, Err: fmt.Errorf("--beta releases from the default branch %s only, but %s is checked out", def, current)}
 	}
 	return nil
 }

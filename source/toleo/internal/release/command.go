@@ -206,7 +206,8 @@ func Command(d CommandDeps) *spec.Command {
 			"--beta releases the next beta of each module that changed since its latest\n" +
 			"release, such as 1.2.0-beta.1, computed from the last stable version. A release\n" +
 			"without it promotes every module on a beta to stable, changed or not. --beta is\n" +
-			"refused with a --base other than the default branch of origin.\n" +
+			"refused with a --base other than the default branch of origin, and with --no-pr\n" +
+			"while another branch is checked out.\n" +
 			"A --bump keyword counts from the last stable version.\n" +
 			"--force releases the modules it names as a new patch version although they have\n" +
 			"no changes, which is the remedy for a released version that cannot be used.\n" +
@@ -277,12 +278,14 @@ func run(d CommandDeps, inv *spec.Invocation) (Report, error) {
 	_, dry := fx.(*output.DryRun)
 	opts := Options{Force: force, Beta: BetaFlag.Get(inv)}
 	base := BaseFlag.Get(inv)
-	if opts.Beta && base != "" {
-		if err := checkBetaBase(deps.Git, base); err != nil {
+	noPR := NoPRFlag.Get(inv)
+	// Without --no-pr, Open holds the checked-out branch to the base itself.
+	if opts.Beta && (base != "" || noPR) {
+		if err := checkBetaBase(deps.Git, base, noPR); err != nil {
 			return Report{}, classify(err)
 		}
 	}
-	if NoPRFlag.Get(inv) {
+	if noPR {
 		res, err := Prepare(deps, opts)
 		if err != nil {
 			return Report{}, classify(err)

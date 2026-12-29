@@ -163,7 +163,8 @@ are those changed since their latest release, and the ones cascading, joining or
 without `--beta` also promotes every module on a beta to stable, changed or not, with the reason
 `promotion`. A `--bump` keyword counts from the last stable version, and never leads below the
 version the latest beta leads to. A stable version given to a `--beta` run is refused with the code
-`usage`, and so is `--beta` with a `--base` other than the default branch of `origin`.
+`usage`, and so is `--beta` with a `--base` other than the default branch of `origin`, or
+`--beta --no-pr` while another branch is checked out.
 
 The notes of a beta list the commits since the latest release, and those of a stable version
 everything since the last stable one; the beta sections stay in the `CHANGELOG.md`. The pull request

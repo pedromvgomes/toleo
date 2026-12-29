@@ -135,7 +135,7 @@ beta. Make a beta only when the user asks for one.
 `--beta` is refused with the code `ship-contract`, before any question, until
 `.github/workflows/toleo-ship.yml` handles channels and names `# toleo-scaffold-contract: 3`; a
 repository without that file is not refused. It is also refused with a `--base` other than the
-default branch, and so is a stable version typed for it.
+default branch, or with `--no-pr` on another branch, and so is a stable version typed for it.
 
 A stable version that requires a sibling still on a pre-release is refused
 (`prerelease-dependency`): release the sibling as stable in the same run (do not skip it), or, if

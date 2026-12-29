@@ -309,13 +309,62 @@ func TestReleaseBetaFromTheDefaultBranchWritesBetas(t *testing.T) {
 	}
 }
 
-func TestReleaseBetaWithABaseNeedsAKnownDefaultBranch(t *testing.T) {
-	r := commandRepo(t)
-	got := executeIn(t, r.Path(), "--beta", "--base", "main", "--no-pr", "--yes", "--json")
-	if got.code == 0 || errorCode(t, got.stdout) != StepBase {
+func TestReleaseBetaWithTheDefaultBranchAsBaseOpensAPullRequest(t *testing.T) {
+	r, _, gh := prRepo(t)
+	got := executeWith(t, prDeps(r, gh), r.Path(), "--beta", "--base", "main", "--yes", "--json")
+	if got.code != 0 {
+		t.Fatalf("%+v", got)
+	}
+	if rep := report(t, got.stdout); rep.Base != "main" || rep.Releases[0].Version != "v0.2.0-beta.1" || len(gh.PRs()) != 1 {
+		t.Errorf("report %+v, pull requests %+v", rep, gh.PRs())
+	}
+}
+
+func TestReleaseBetaNeedsAKnownDefaultBranch(t *testing.T) {
+	for _, args := range [][]string{{"--no-pr"}, {"--no-pr", "--base", "main"}, {"--base", "main"}} {
+		r := commandRepo(t)
+		got := executeIn(t, r.Path(), append([]string{"--beta", "--yes", "--json"}, args...)...)
+		if got.code == 0 || errorCode(t, got.stdout) != StepBase ||
+			!strings.Contains(got.stdout, "run `git remote set-head origin --auto`") || strings.Contains(got.stdout, "--base") {
+			t.Errorf("%v: %+v", args, got)
+		}
+		assertClean(t, r)
+	}
+}
+
+func TestReleaseBetaInPlaceIsRefusedOnABranchOtherThanTheDefaultBranch(t *testing.T) {
+	for _, args := range [][]string{nil, {"--base", "main"}} {
+		r, _, gh := prRepo(t)
+		r.Run("checkout", "-q", "-b", "side")
+		got := executeWith(t, prDeps(r, gh), r.Path(), append([]string{"--beta", "--no-pr", "--yes", "--json"}, args...)...)
+		if got.code == 0 || errorCode(t, got.stdout) != CodeUsage ||
+			!strings.Contains(got.stdout, "default branch main only, but side is checked out") {
+			t.Errorf("%v: %+v", args, got)
+		}
+		assertClean(t, r)
+	}
+}
+
+func TestReleaseBetaInPlaceNeedsACheckedOutBranch(t *testing.T) {
+	r, _, gh := prRepo(t)
+	r.Run("checkout", "-q", "--detach")
+	got := executeWith(t, prDeps(r, gh), r.Path(), "--beta", "--no-pr", "--yes", "--json")
+	if got.code == 0 || errorCode(t, got.stdout) != StepGit {
 		t.Errorf("%+v", got)
 	}
 	assertClean(t, r)
+}
+
+func TestReleaseStableInPlaceIsWrittenOnAnyBranch(t *testing.T) {
+	r, _, gh := prRepo(t)
+	r.Run("checkout", "-q", "-b", "side")
+	got := executeWith(t, prDeps(r, gh), r.Path(), "--no-pr", "--yes", "--json")
+	if got.code != 0 {
+		t.Fatalf("%+v", got)
+	}
+	if rel := report(t, got.stdout).Releases[0]; rel.Version != "v0.2.0" {
+		t.Errorf("release %+v", rel)
+	}
 }
 
 func mustWorkspace(t *testing.T) *workspace.Workspace {
