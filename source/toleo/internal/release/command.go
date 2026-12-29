@@ -451,7 +451,7 @@ func (r Report) human(w io.Writer) error {
 	case len(r.Releases) == 0 && len(r.Skipped) == 0:
 		b.WriteString("nothing to release\n")
 	case len(r.Releases) == 0:
-		b.WriteString("no module released: every changed module was skipped\n")
+		b.WriteString("no module released: every module that would release was skipped\n")
 	}
 	released := map[string]string{}
 	for _, rel := range r.Releases {
