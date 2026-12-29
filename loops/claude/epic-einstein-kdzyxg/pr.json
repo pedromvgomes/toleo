@@ -526,11 +526,60 @@
   ],
   "max": 5,
   "open": {
+    "findings": {
+      "45a4bdc41862": {
+        "category": "correctness",
+        "end_line": 239,
+        "failure_scenario": "A Go module is tagged v1.4.0. A `feat: X` lands and `toleo release --beta` tags v1.5.0-beta.1. A maintainer then changes the go.mod path to /v2 by hand in an ordinary commit. In collectModule pinned is 2, so Latest and Version are empty, and the earlier-major latestAt returns v1.5.0-beta.1 as the start. Version is empty, so line 236 returns with SinceStable equal to the commits after v1.5.0-beta.1 and StableVersion empty. `toleo release --bump libs/a=v2.0.0 --yes` then has Promotes false and lists only pm.Commits, so the v2.0.0 changelog and GitHub Release never mention `feat: X`. When toleo does the migration itself, the pinned major is still 1 at collection and the notes are complete. No in-tree trigger beyond a hand-edited module path was found.",
+        "fingerprint": "45a4bdc41862",
+        "issue": "A module whose name has moved to a new major with no tag in it takes this early return even when its history starts at a pre-release of the earlier major. SinceStable is then a copy of the commits since that pre-release, not since the last stable version. The stable release notes silently omit everything the beta already shipped, although docs/versioning.md states that the notes of a stable version list everything since the last stable one.",
+        "origin": "introduced",
+        "path": "source/toleo/internal/history/history.go",
+        "reviewed_head": "7a5ac1151fff310ae1bd804e407762855c4cdb82",
+        "roots": [
+          5080849562
+        ],
+        "severity": "AMBER",
+        "start_line": 236,
+        "suggestion": "When Version is empty and the chosen start tag is a pre-release of an earlier major, look up the highest stable tag of the earlier majors and collect SinceStable from it. Have the notes of a stable version use SinceStable in that case too."
+      }
+    },
     "head": "7a5ac1151fff310ae1bd804e407762855c4cdb82",
+    "locks": {
+      "45a4bdc41862": {
+        "category": "correctness",
+        "finding": "yes",
+        "needs": "The module path was moved to the new major in an ordinary commit instead of by toleo's own migration (docs/versioning.md:313)",
+        "not_dismissed": "yes",
+        "origin": "introduced",
+        "severity": "AMBER"
+      },
+      "67e1b7e334c2": {
+        "category": "correctness",
+        "finding": "yes",
+        "origin": "introduced",
+        "severity": "GREEN"
+      },
+      "821f2e76b321": {
+        "category": "correctness",
+        "finding": "yes",
+        "origin": "introduced",
+        "severity": "GREEN"
+      }
+    },
     "pass": 3,
     "review_base": "04caff884c4e64b976c09cd12d47ed4b9ce4e602",
     "started": "2026-12-29T01:37:07Z",
-    "step": "pass"
+    "step": "pass",
+    "violations": [
+      {
+        "at": "2026-12-29T01:45:54Z",
+        "errors": [
+          "commit 4029f1a821dd is in this step's range and neither a reported fix nor other_commits names it"
+        ],
+        "head": "a7419da86db4d9941fa09e8ed4e37598ca6289d5"
+      }
+    ]
   },
   "origin_base": "931241a060dae7d766b72c1b089dd58e3af2f3ba",
   "phase": "pr",
