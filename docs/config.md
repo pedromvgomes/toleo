@@ -273,6 +273,10 @@ A `typescript` module is a package of an npm, pnpm or yarn workspace (yarn v1 or
   No package manager runs: the lockfile is edited, never regenerated. `lerna.json` is
   ignored, so a lerna repository works when lerna runs on one of the three managers with its own
   versioning off.
+- A requirement on a package of another workspace is a requirement on a published package, even when
+  both packages are in the repository: it is no edge of the graph, and a release leaves its specifier
+  and lockfile entry alone, because the registry does not hold the new version yet. Move it once the
+  new version is published, as for any other dependency.
 - `toleo init` lists the packages that the root's `workspaces` (or `pnpm-workspace.yaml`
   `packages`) globs match.
 
