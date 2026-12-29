@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.7.0 - 2026-12-29
+
+### Features
+
+- **release:** release betas with --beta and promote them with a plain release (#222) (996c5f7)
+- **release:** release the npm and yarn dependents a new version excludes (#214) (5719b51)
+- **publish:** mark pre-releases on the forge and tell the ship stage the channel (#209) (d3574fc)
+
+### Fixes
+
+- **typescript:** keep pnpm lockfiles in step with a release (#220) (66139b3)
+- **publish:** refuse unfinished pre-releases while the ship workflow ignores channels (#211) (5b91562)
+
+### Other changes
+
+- **deps:** bump go.vipengele.org/update from 0.2.1 to 0.2.4 in /source/toleo (#216) (931241a)
+- **deps:** bump go.vipengele.org/cli/core from 0.4.0 to 0.7.0 in /source/toleo (#218) (9462f89)
+
 ## v0.6.1 - 2026-12-22
 
 ### Fixes
