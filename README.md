@@ -72,6 +72,10 @@ the `gh` CLI or a `GH_TOKEN` able to open pull requests on it.
 5. **Merge the release pull request.** The push to the default branch builds the release, tags
    every module, runs your ship stage and publishes its GitHub Release.
 
+To try a version before it is final, `toleo release --beta` releases `v1.2.0-beta.1`, then
+`v1.2.0-beta.2`, and a plain `toleo release` promotes it to `v1.2.0`. See
+[betas and promotion](docs/versioning.md#betas-and-promotion).
+
 ## How a release flows
 
 ```

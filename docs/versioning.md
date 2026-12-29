@@ -1,13 +1,13 @@
 # Versioning
 
-Every module has its own version. toleo reads the commits since a module's latest release,
-suggests the next version, and lets the person releasing confirm or override it
-(`toleo release --bump`).
+Every module has its own version. toleo reads a module's commits, suggests the next version, and
+lets the person releasing confirm or override it (`toleo release --bump`). A release is stable or a
+[beta](#betas-and-promotion).
 
 ## Bump rules
 
 toleo reads each commit as a [Conventional Commit](https://www.conventionalcommits.org). A module
-takes the largest bump among its commits:
+takes the largest bump among its commits since its last stable version:
 
 | Commit | Bump |
 |---|---|
@@ -22,7 +22,7 @@ bullet list is ignored.
 
 ### Below 1.0
 
-For a module whose current version is below `v1.0.0` ([ADR 0007](adr/0007-versioning-below-1-0.md)):
+For a module whose last stable version is below `v1.0.0` ([ADR 0007](adr/0007-versioning-below-1-0.md)):
 
 | Commit | Suggested bump |
 |---|---|
@@ -37,17 +37,6 @@ override; a version that is not valid semver, or not greater, is refused.
 
 Below 1.0, a consumer can read a minor bump as "may break" and a patch bump as "should not".
 
-### Pre-releases
-
-A patch bump of a pre-release drops the suffix and yields the release core: `v1.2.0-rc.1` becomes
-`v1.2.0`. A minor or major bump is computed from the core, so `v1.2.0-rc.1` becomes `v1.3.0` or
-`v2.0.0`. A bump alone never adds a suffix. A module that releases together with a
-sibling's pre-release is [suggested one](#suggested-pre-releases) when it joins that release or its
-requirement will need the pre-release. A pre-release is never given a floating major tag.
-
-A version with a pre-release suffix of any kind is on the `beta` channel, any other on the `stable`
-channel, and `toleo publish` marks the GitHub Release of a beta as a pre-release.
-
 ### Latest
 
 `toleo publish` asks GitHub to show a Release as "Latest" only when its version is stable and no
@@ -57,6 +46,65 @@ each time a Release is published.
 
 "Latest" on GitHub belongs to the whole repository, while this is decided per module. With several
 modules, the last newest-stable release published holds the mark.
+
+## Betas and promotion
+
+([ADR 0034](adr/0034-releases-have-a-channel-and-a-base.md).) `toleo release --beta` releases the
+next beta of each module, and a plain `toleo release` makes it final:
+
+| After | Command | Version |
+|---|---|---|
+| `v1.1.0` and a `feat` | `toleo release --beta` | `v1.2.0-beta.1` |
+| a `fix` | `toleo release --beta` | `v1.2.0-beta.2` |
+| a breaking change | `toleo release --beta` | `v2.0.0-beta.1` |
+| | `toleo release` | `v2.0.0` |
+
+A module is on a beta when its latest release has a pre-release suffix. It has two starting points,
+which are the same for a module that is not:
+
+- **Whether there is anything to release** depends on the commits since its latest release.
+- **Which version** depends on every commit since its last stable version: that version moved by
+  their largest bump, at least a patch, and never below the version the latest beta leads to, such
+  as `v2.0.0` for a typed `v2.0.0-beta.1`. A module with no stable version leads to its
+  [initial version](#first-releases), with the same floor: `v0.1.0-beta.1`, then `v0.1.0`.
+
+A beta's own release commit, one that touches `.toleo/release.yaml` and carries one of the module's
+pre-release tags, is not among the commits since the last stable version.
+
+With `--beta`, the modules that release are those changed since their latest release, and the ones
+cascading, joining, forced or moved by a [major migration](#major-migrations), each as a
+pre-release. With no such module there is nothing to release.
+
+A plain release also **promotes** every module on a beta, changed or not, with the reason
+`promotion` when nothing else releases it. A promoted module counts as releasing, so its
+[`bump_on`](#dependents-and-bump_on) dependents cascade. `--skip` or a deselection leaves a module
+on its beta.
+
+The notes of a beta list the commits since the latest release. Those of a stable version list
+everything since the last stable one, and the beta sections stay in the `CHANGELOG.md`.
+
+`--bump <module>=major|minor|patch` counts from the last stable version, with the same floor, and
+gives the next beta under `--beta`: on `v1.2.0-beta.2` after `v1.1.0`, `patch` and `minor` lead to
+`v1.2.0` and `major` to `v2.0.0`. A stable version typed for a `--beta` run is refused with the code
+`usage`.
+
+Betas are released from the default branch only: `--beta` with a `--base` naming another is refused
+with the code `usage`. The release pipeline also needs a
+[ship workflow that handles channels](ci.md#moving-a-ship-workflow-from-contract-2-to-3). Betas and
+stable releases share the release branch, so a run of one replaces the open pull request of the
+other.
+
+### Pre-releases and channels
+
+A version with a pre-release suffix of any kind is on the `beta` channel, any other on the `stable`
+channel, and `toleo publish` marks the GitHub Release of a beta as a pre-release. A pre-release is
+never given a floating major tag.
+
+A suffix other than `-beta.N`, such as `-rc.1`, is a beta too. When `-beta.1` would order below the
+latest release, the next beta increments the existing suffix: `toleo release --beta` after
+`v1.2.0-rc.1` gives `v1.2.0-rc.2`. A module whose latest tag is `v1.3.0-rc.1`, after `v1.2.0`, is
+on a beta: a plain release promotes it to `v1.3.0` without new commits, and a new `feat` leads to
+`v1.3.0`, not `v1.4.0`.
 
 ## What counts for a module
 
@@ -91,7 +139,8 @@ message includes the body.
 - `bump_on: [paths]` on a module, or in `defaults`, makes a release of any listed dependency give
   this module an automatic patch bump. `bump_on: all` does the same for every workspace dependency.
   `toleo status` shows such a module as `cascade`.
-- Without `bump_on`, a module bumps only on its own changes. A module that only has a changed
+- Without `bump_on`, a module releases only on its own changes, or to be
+  [promoted](#betas-and-promotion). A module that only has a changed
   dependency is shown as `affected` and does not release, unless it
   [joins the release](#joining-a-release).
 - Requires are always rewritten. When a module releases in the same plan as one of its dependencies,
@@ -109,8 +158,9 @@ immutable: the go command and the checksum database hold the bytes of the first 
 served files differ from what they recorded can never be repaired, and no newer version exists to
 move to while the module has no changes. `toleo release --force libs/foo` releases the module anyway.
 
-- A forced module releases as at least a patch of its latest version, or as its initial version when
-  it has none. `--bump` still chooses another version. A forced module is not offered in the
+- A forced module releases as at least a patch of its last stable version, or as its initial
+  version when it has none, and as the next beta of that under `--beta`. `--bump` still chooses
+  another version. A forced module is not offered in the
   selection.
 - Its changelog section says `Forced release; no changes since vX.Y.Z`, and the plan records the
   reason `override`. A forced module that also changed or cascades keeps that reason.
@@ -132,9 +182,9 @@ version a sibling releases as joins the release, with its range updated. This ov
 deselection and `bump_on`, and applies in turn to the modules that exclude its new version. In a
 pnpm workspace, and for Go and generic modules, nothing joins.
 
-- A joined module with no reason of its own releases with the reason `joined`, as the next patch of
-  its latest version, or as its initial version when it has none. `--bump` still chooses another
-  version.
+- A joined module with no reason of its own releases with the reason `joined`, as at least the next
+  patch of its last stable version, or as its initial version when it has none. `--bump` still
+  chooses another version.
 - A joined module counts as releasing, so its `bump_on` dependents cascade. `--skip` or a
   deselection leaves such a dependent out, unless it joins too.
 - When the sibling's version is a pre-release, the joined module is
@@ -216,7 +266,9 @@ A module planned at a stable version never requires a pre-release of a sibling. 
 `toleo check --release` and `toleo publish` refuse it with the guardrail `prerelease-dependency`,
 which names the module, the requirement and the fix: release the sibling as stable too, or, when
 it is already tagged at a stable version at or above that pre-release, move the requirement to it
-in an ordinary change first. When the sibling releases as stable in the same plan and the range is
+in an ordinary change first. In a [promotion](#betas-and-promotion), releasing the sibling as stable
+means not leaving it out with `--skip` or a deselection; toleo does not move the requirement to a
+sibling that does not release. When the sibling releases as stable in the same plan and the range is
 one toleo leaves as it is, as in a pnpm workspace, edit the range to accept that version, such as
 by adding `|| ^1.2.0`. A module planned at a pre-release may require pre-releases.
 
@@ -255,6 +307,9 @@ repository that imports it, not only a new tag. toleo automates it:
   rewrites the imports in the module itself and in its workspace dependents.
 - The module stays in its folder (the major-branch layout); no `vN/` subdirectory is created.
 - Tags are `<prefix>/vN.x.y`.
+
+Under `--beta`, the first beta of the new major migrates the module, and its promotion has nothing
+left to move. The last stable version of such a module is in the earlier major.
 
 A major release pull request carries the import-path rewrite, which reviewers see as part of the
 release. Consumers outside the repository still update their own imports, as Go requires. Tag names

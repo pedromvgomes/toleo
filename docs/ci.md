@@ -157,7 +157,8 @@ Contract 2 remains valid only for the newest stable version of a module. Under c
 
 A pre-release, or a stable version of an older line (one below a tagged stable version of its
 module), is refused with the code `ship-contract` until `toleo-ship.yml` names contract 3:
-by `toleo release`, by the `ship-contract` check of the release pull request, and by
+by `toleo release` (`toleo release --beta`, which makes [betas](versioning.md#betas-and-promotion),
+before its first question), by the `ship-contract` check of the release pull request, and by
 `toleo publish` before it tags. `publish --plan` and `publish --assets` also refuse such a version
 whose tag exists and whose Release is a draft or missing, before the ship stage gets it. Re-running
 only a failed `ship` job runs no toleo before it, so nothing checks it.
