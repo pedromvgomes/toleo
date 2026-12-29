@@ -1,6 +1,7 @@
 package release
 
 import (
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/pedromvgomes/toleo/internal/plan"
 	"github.com/pedromvgomes/toleo/internal/planfile"
 	"github.com/pedromvgomes/toleo/internal/platform/githubactions"
+	"github.com/pedromvgomes/toleo/internal/version"
 	"github.com/pedromvgomes/toleo/internal/workspace"
 )
 
@@ -337,5 +339,57 @@ func TestABetaDecisionOnAStableVersionReleasesNothing(t *testing.T) {
 	_, ok, err := d.decide(plan.Module{Dir: "libs/d", Current: "v0.1.0", Target: "v0.1.1", Changed: true}, nil)
 	if ok || stepOf(err) != CodeUsage {
 		t.Errorf("decide = %v, %v, want false and step %s", ok, err, CodeUsage)
+	}
+}
+
+func TestAVersionTaggedOnAnotherBranchIsRefusedUntilAFreeOneIsTyped(t *testing.T) {
+	r, _, gh := prRepo(t)
+	r.Run("checkout", "-q", "-b", "side")
+	r.Write("libs/a/side.go", "package a\n")
+	r.Commit("fix: mend the side", "libs/a")
+	r.Tag("libs/a/v0.2.0-beta.1")
+	r.Run("checkout", "-q", "main")
+
+	got := executeWith(t, prDeps(r, gh), r.Path(), "--beta", "--no-pr", "--yes", "--json")
+	if got.code == 0 || errorCode(t, got.stdout) != StepVersion || !strings.Contains(got.stdout, "libs/a/v0.2.0-beta.1 is already tagged") {
+		t.Fatalf("taken version: %+v", got)
+	}
+	assertClean(t, r)
+
+	got = executeWith(t, prDeps(r, gh), r.Path(), "--beta", "--no-pr", "--yes", "--json", "--bump", "libs/a=v0.2.0-beta.2")
+	if got.code != 0 {
+		t.Fatalf("free version: %+v", got)
+	}
+	if rel := report(t, got.stdout).Releases[0]; rel.Version != "v0.2.0-beta.2" {
+		t.Errorf("release %+v", rel)
+	}
+}
+
+func TestATakenVersionIsRefusedBeforeItsMigration(t *testing.T) {
+	g := tagged()
+	g.AddCommit("feat!: drop the old api", "", "libs/a/a.go")
+	// A path without a /v2 suffix takes no v2 tag as its release, and the name is taken all the same.
+	g.AddTag("libs/a/v2.0.0", "HEAD")
+	p := versions(map[string]string{"libs/a": "v2.0.0"})
+	w := &writes{}
+
+	_, err := Prepare(deps(migratingFiles(), g, p, w), Options{})
+	if stepOf(err) != StepVersion || len(w.calls) != 0 || slices.ContainsFunc(p.asked, func(q string) bool { return strings.HasPrefix(q, "confirm") }) {
+		t.Errorf("error %v, writes %d, asked %v", err, len(w.calls), p.asked)
+	}
+}
+
+func TestADecisionThatCannotTakeItsVersionReleasesNothing(t *testing.T) {
+	for step, arrange := range map[string]func(*gittest.Fake){
+		StepVersion: func(g *gittest.Fake) { g.AddTag("libs/d/v0.1.1", "HEAD") },
+		StepGit:     func(g *gittest.Fake) { g.FailNext("Tags", errors.New("boom")) },
+	} {
+		g := tagged()
+		arrange(g)
+		d := newDecider(deps(workspaceFiles(), g, &fake{}, &writes{}), config.Config{}, mustWorkspace(t))
+		_, ok, err := d.decide(plan.Module{Dir: "libs/d", Current: "v0.1.0", Target: "v0.1.1", Bump: version.Patch, Changed: true}, nil)
+		if ok || stepOf(err) != step {
+			t.Errorf("decide = %v, %v, want false and step %s", ok, err, step)
+		}
 	}
 }

@@ -712,6 +712,18 @@ func (d *decider) decide(pm plan.Module, joined []Dependent) (Release, bool, err
 			"version of %s: %s is stable and --beta releases pre-releases only: pass one such as %s, or release without --beta",
 			pm.Dir, v, suggested)}
 	}
+	// History leaves out some tags, such as a pre-release of another branch, so one passes the checks
+	// above, and publishing the merged plan would refuse it as a whole.
+	tag := m.Config.TagPrefix + v
+	tags, err := d.deps.Git.Tags(m.Config.TagPrefix)
+	if err != nil {
+		return Release{}, false, &Error{Step: StepGit, Err: err}
+	}
+	if slices.ContainsFunc(tags, func(t git.Tag) bool { return t.Name == tag }) {
+		return Release{}, false, &Error{Step: StepVersion, Err: fmt.Errorf(
+			"version of %s: %s is already tagged: pass --bump %s=<version> with a version that is free",
+			pm.Dir, tag, pm.Dir)}
+	}
 	// A valid version's major is "v" followed by digits.
 	to, _ := strconv.Atoi(strings.TrimPrefix(semver.Major(v), "v"))
 	// An untagged module's path is held to the same rule: a first release at v2.0.0 of a
