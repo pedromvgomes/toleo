@@ -326,7 +326,8 @@ per module, conventional-commit release pull requests, and dependency-ordered ta
   sits on another commit, a module whose tree drifted from the plan, or a manifest its language's
   `Check` stage rejects; it loads the workspace at the release commit through `git.FS`. It gives each
   release its `Channel` (`version.Channel`) and `Latest` (stable, with no higher stable tag of the
-  module), which are the `forge.Marks` of its GitHub Release. Before `--plan`, `--assets` or a bare run,
+  module), which are the `forge.Marks` of its GitHub Release, except that a module with `latest: false`
+  (`config.Module.NeverLatest`) is never marked latest, while its `Latest` stays as computed. Before `--plan`, `--assets` or a bare run,
   the command refuses a pending release that is not `Latest` with `ship-contract` when
   `githubactions.ShipRefusal` does so for the ship workflow at HEAD; `--plan` and `--assets` refuse
   the unfinished ones too, after `Plan` and before anything is written; `--finalize` does not check.

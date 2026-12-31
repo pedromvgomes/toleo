@@ -50,6 +50,7 @@ func TestParseFullFileAppliesEveryKey(t *testing.T) {
 				InitialVersion: "v0.2.0",
 				BootstrapSHA:   "0123abcdEF",
 				FloatMajor:     true,
+				NeverLatest:    true,
 				Language:       LanguageGo,
 				Distribution:   DistributionRegistry,
 			},

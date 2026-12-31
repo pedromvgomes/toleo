@@ -1,0 +1,2 @@
+.toleo.yaml:5: modules[0].latest: must be true or false
+.toleo.yaml:8: modules[1].latest: must be true or false

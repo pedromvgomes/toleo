@@ -181,6 +181,9 @@ type Module struct {
 	BootstrapSHA string
 	// FloatMajor moves a floating <prefix>vN tag on release.
 	FloatMajor bool
+	// NeverLatest keeps the module's GitHub Releases from being asked to be the
+	// repository's latest one. It is the negation of the latest key.
+	NeverLatest bool
 	// Language is the language of the module's ecosystem, one of the keys of
 	// [Distributions].
 	Language string

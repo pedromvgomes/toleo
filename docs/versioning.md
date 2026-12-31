@@ -47,6 +47,25 @@ each time a Release is published.
 "Latest" on GitHub belongs to the whole repository, while this is decided per module. With several
 modules, the last newest-stable release published holds the mark.
 
+To keep one module's Release the repository's "Latest", set [`latest: false`](config.md#latest) on
+every other module:
+
+```yaml
+modules:
+  - path: cli
+    language: go
+  - path: libs/core
+    language: go
+    latest: false
+```
+
+It has two limits:
+
+- A toleo release that does not know the key refuses a file that has it, so set it only once the
+  repository runs a release with it.
+- toleo only never asks for the mark. It removes none a Release already holds, and what GitHub shows
+  when no other Release holds it is GitHub's choice.
+
 ## Betas and promotion
 
 ([ADR 0034](adr/0034-releases-have-a-channel-and-a-base.md).) `toleo release --beta` releases the

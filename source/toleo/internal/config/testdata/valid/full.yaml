@@ -28,8 +28,10 @@ modules:
     initial_version: v0.2.0
     bootstrap_sha: 0123abcdEF
     float_major: true
+    latest: false
   - path: libs/b
     language: go
+    latest: true
   - path: libs/c
     language: go
     bump_on: []

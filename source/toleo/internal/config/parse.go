@@ -406,7 +406,7 @@ func (p *parser) modules(n *yaml.Node, cfg *Config) {
 	prefixes := map[string]int{}
 	for i, item := range items {
 		key := fmt.Sprintf("modules[%d]", i)
-		m, ok := p.mapping(item, key, "path", "tag_prefix", "bump_on", "initial_version", "bootstrap_sha", "float_major", "language", "distribution")
+		m, ok := p.mapping(item, key, "path", "tag_prefix", "bump_on", "initial_version", "bootstrap_sha", "float_major", "latest", "language", "distribution")
 		if !ok {
 			continue
 		}
@@ -470,6 +470,9 @@ func (p *parser) modules(n *yaml.Node, cfg *Config) {
 		}
 		if v, ok := m["float_major"]; ok {
 			mod.FloatMajor = p.boolean(v, key+".float_major")
+		}
+		if v, ok := m["latest"]; ok {
+			mod.NeverLatest = !p.boolean(v, key+".latest")
 		}
 		p.language(m, key, &mod, item)
 		cfg.Modules = append(cfg.Modules, mod)
