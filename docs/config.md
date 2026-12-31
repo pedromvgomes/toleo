@@ -235,8 +235,9 @@ A boolean, `false` unless set. When `true`, `toleo publish` moves a floating maj
 
 ### `latest`
 
-A boolean, `true` unless set. When `false`, `toleo publish` never asks GitHub to mark a Release of
-the module "Latest". See [versioning](versioning.md#latest).
+A boolean, `true` unless set. `toleo publish` reads it at the release commit, so setting it later
+does not affect a release already merged but not yet published. When `false`, `toleo publish` never
+asks GitHub to mark a Release of the module "Latest". See [versioning](versioning.md#latest).
 
 ### `language`
 

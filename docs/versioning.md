@@ -59,8 +59,10 @@ modules:
     latest: false
 ```
 
-It has two limits:
+It has three limits:
 
+- The key is read at the release commit, so a release whose plan merged before the key was set can
+  still take the mark when published. Move the mark by hand on GitHub then.
 - A toleo release that does not know the key refuses a file that has it, so set it only once the
   repository runs a release with it.
 - toleo only never asks for the mark. It removes none a Release already holds, and what GitHub shows
