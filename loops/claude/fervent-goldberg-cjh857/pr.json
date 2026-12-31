@@ -1,0 +1,17 @@
+{
+  "branch": "claude/fervent-goldberg-cjh857",
+  "created": "2026-12-31T20:17:23Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "e4ca710535df466473198e2b21d86a93d4153681",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-31T20:17:23Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
