@@ -110,8 +110,14 @@ func (f fixture) remoteTag(tag string) string {
 // before it is written.
 func newFixture(t *testing.T, edit func(*planfile.File)) fixture {
 	t.Helper()
+	return newConfiguredFixture(t, commandConfig, edit)
+}
+
+// newConfiguredFixture is [newFixture] with config as .toleo.yaml.
+func newConfiguredFixture(t *testing.T, config string, edit func(*planfile.File)) fixture {
+	t.Helper()
 	r := gittest.NewRepo(t)
-	r.Write(".toleo.yaml", commandConfig)
+	r.Write(".toleo.yaml", config)
 	r.Write("libs/a/go.mod", "module example.com/a\n\ngo 1.22\n")
 	r.Write("services/b/go.mod", "module example.com/b\n\ngo 1.22\n\nrequire example.com/a v0.1.0\n")
 	r.Commit("chore: start", ".")

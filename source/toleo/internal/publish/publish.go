@@ -115,11 +115,13 @@ type Release struct {
 	// Latest is true when Version is stable and no tag of the module holds a
 	// higher stable version, of any major.
 	Latest bool `json:"latest"`
+	// neverLatest keeps the GitHub Release from being asked to be the latest.
+	neverLatest bool
 }
 
 // marks is how the GitHub Release of r is presented.
 func (r Release) marks() forge.Marks {
-	return forge.Marks{Prerelease: r.Channel == version.Beta, Latest: r.Latest}
+	return forge.Marks{Prerelease: r.Channel == version.Beta, Latest: r.Latest && !r.neverLatest}
 }
 
 // Pending returns the releases whose tag does not exist yet, in level order.
@@ -293,6 +295,8 @@ func releases(f planfile.File, ws *workspace.Workspace, tags map[string][]git.Ta
 			Level:    r.Level,
 			Tag:      prefix(r.Path) + r.Version,
 			Tagged:   !pending[r.Path],
+
+			neverLatest: ws.Module(r.Path).Config.NeverLatest,
 		})
 	}
 	slices.SortStableFunc(out, func(a, b Release) int {

@@ -33,6 +33,7 @@ modules:
     initial_version: v0.1.0
     bootstrap_sha: 0123abcd
     float_major: true
+    latest: true
     language: go
     distribution: registry
   - path: libs/bar
@@ -168,6 +169,7 @@ not released, and `toleo check` reports it.
 | `initial_version` | semver string | `defaults.initial_version` | The first version suggested for the module. |
 | `bootstrap_sha` | hexadecimal commit id | unset | Where the history of an untagged module starts. |
 | `float_major` | boolean | `false` | Keep a floating major tag current. |
+| `latest` | boolean | `true` | Whether the module's GitHub Releases may be marked "Latest". |
 
 ### `path`
 
@@ -230,6 +232,12 @@ with history, so it does not inherit unrelated commits. Any other value is an er
 A boolean, `false` unless set. When `true`, `toleo publish` moves a floating major tag
 `<prefix>vN` (`vN` for an empty prefix) to each release of the module from `v1.0.0` on. See
 [versioning](versioning.md#floating-major-tags).
+
+### `latest`
+
+A boolean, `true` unless set. `toleo publish` reads it at the release commit, so setting it later
+does not affect a release already merged but not yet published. When `false`, `toleo publish` never
+asks GitHub to mark a Release of the module "Latest". See [versioning](versioning.md#latest).
 
 ### `language`
 
@@ -353,6 +361,7 @@ A problem is reported with the line it is on. Examples of messages:
 | `modules[0].bump_on[0]: "x" is not a listed module` | `bump_on` names an unlisted module. |
 | `exclude[0]: excludes the listed module "x"` | An exclusion covers a module. |
 | `modules[0].float_major: must be true or false` | A value of the wrong type. |
+| `modules[0].latest: must be true or false` | A value of the wrong type. |
 | `modules[0].bootstrap_sha: must be a hexadecimal commit id, not "main"` | A branch name instead of a commit. |
 | `defaults.initial_version: invalid semver "1.0"` | A version without the leading `v`. |
 | `pipeline.source: unknown key` | A key the pipeline no longer reads: `source`, `go_version`, `build_command` and `test_command` are removed. |
