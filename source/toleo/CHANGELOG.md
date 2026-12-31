@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.8.0 - 2026-12-31
+
+### Features
+
+- **publish:** let a module keep its releases from being marked latest (#227) (2776c9c)
+
 ## v0.7.0 - 2026-12-29
 
 ### Features
