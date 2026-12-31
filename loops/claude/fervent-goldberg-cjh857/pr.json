@@ -1,17 +1,85 @@
 {
   "branch": "claude/fervent-goldberg-cjh857",
   "created": "2026-12-31T20:17:23Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:documentation-contract",
+      "commit": "8a40936ede9ba1afb894f70d0ef8e74eef90184d",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/toleo/internal/publish/publish.go:176"
+      ],
+      "finding": {
+        "category": "correctness:documentation-contract",
+        "failure_scenario": "A repository has modules `cli` and `libs/core`. The release plan for `libs/core` is merged and tagged, but the ship stage fails, so its Release stays a draft. The maintainer merges a commit that sets `latest: false` on `libs/core` and does not touch .toleo/release.yaml, then runs the pipeline again. `toleo publish --finalize` (command.go:562) goes through `open` (command.go:430) to `Determine`. `LastCommitTouching` returns the older plan commit, where the key is absent, so `neverLatest` is false. `finish` (tag.go:179) then sends make_latest \"true\". `libs/core` becomes the repository's Latest although the configuration at HEAD says `latest: false`.",
+        "fingerprint": "e07b824dc9e9",
+        "issue": "The key is documented as absolute (\"When `false`, `toleo publish` never asks\"), and docs/versioning.md lists exactly \"two limits\". Neither says that the value is read from .toleo.yaml at the release commit, not at HEAD. `Determine` calls `loadAt(d.Git, commit)` with the last commit that touched the plan file (publish.go:162 and publish.go:176), and `releases` takes `NeverLatest` from that workspace. If `latest: false` is merged while a release is still pending or unfinished, that release ignores it and still takes the repository's \"Latest\". toleo does not remove the mark afterwards. Anything that follows /releases/latest then resolves to the wrong module's Release. The only hint is in an internal memory note (\"read at the release commit\").",
+        "origin": "introduced",
+        "path": "docs/config.md",
+        "reviewed_head": "e4ca710535df466473198e2b21d86a93d4153681",
+        "roots": [
+          5112453465
+        ],
+        "severity": "AMBER",
+        "start_line": 238
+      },
+      "fingerprint": "e07b824dc9e9",
+      "fix_files": [
+        "docs/config.md",
+        "docs/versioning.md"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 238,
+      "loses": "A maintainer setting latest: false while a release is unfinished sees that Release take the repository's Latest mark",
+      "needs": [
+        {
+          "condition": "A merged release is still pending or unfinished when the key is merged",
+          "line": "docs/ci.md:307"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "docs/config.md",
+      "reachable_by": "docs/ci.md:308",
+      "reason": "publish loads .toleo.yaml at the release commit and the docs did not say so",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "none: documentation only",
+      "tracked": null
+    }
+  ],
   "max": 5,
-  "open": {
-    "head": "e4ca710535df466473198e2b21d86a93d4153681",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-31T20:17:23Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "9c0924adcb72cf3cabd3d42242694e47f1ead1db",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [
+        "8a40936ede9ba1afb894f70d0ef8e74eef90184d"
+      ],
+      "fingerprints": [
+        "e07b824dc9e9"
+      ],
+      "head_after": "8a40936ede9ba1afb894f70d0ef8e74eef90184d",
+      "head_before": "e4ca710535df466473198e2b21d86a93d4153681",
+      "pass": 1,
+      "recorded": "2026-12-31T20:18:39Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
